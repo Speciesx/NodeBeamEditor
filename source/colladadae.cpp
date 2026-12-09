@@ -79,6 +79,7 @@ bool ColladaDae::ParseDae(QString file)
             }
         }
     }
+    return true;
 }
 
 //Parse Geometry
@@ -103,6 +104,7 @@ bool ColladaDae::ParseGeom(QXmlStreamReader &dae)
             ParseMesh(dae);
         }
     }
+    return true;
 }
 
 //Parse Mesh
@@ -129,6 +131,7 @@ bool ColladaDae::ParseMesh(QXmlStreamReader &dae)
             ParseSource(dae);
         }
     }
+    return true;
 }
 
 //Parse vertices
@@ -160,6 +163,7 @@ bool ColladaDae::ParseVert(QXmlStreamReader &dae)
         }
         dae.readNext();
     }
+    return true;
 }
 
 //Parse source
@@ -193,6 +197,7 @@ bool ColladaDae::ParseSource(QXmlStreamReader &dae)
             ParseFloatArray(dae, source_id);
         }
     }
+    return true;
 }
 
 //Parse float array in source
@@ -226,6 +231,7 @@ bool ColladaDae::ParseFloatArray(QXmlStreamReader &dae, QString source_id)
         }
         dae.readNext();
     }
+    return true;
 }
 
 //Pick vertices from the string and split the in xyz coordinates.

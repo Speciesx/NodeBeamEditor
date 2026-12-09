@@ -2651,6 +2651,7 @@ bool GLWidget::LoadRefMesh(QString filename)
         buffer.release();
         VAO.release();
     }
+    return true;
 }
 
 /* Load vertices, normals and faces from OBJ file and store in QVector */

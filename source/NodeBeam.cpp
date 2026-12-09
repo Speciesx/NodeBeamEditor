@@ -3026,6 +3026,7 @@ bool NodeBeam::JBEAM_ParseNodesArray(QJsonArray JbeamNodesArray)
 
         }
     }
+    return true;
 }
 
 bool NodeBeam::JBEAM_ParseBeamsArray(QJsonArray *JbeamBeamsArray)
@@ -3062,6 +3063,7 @@ bool NodeBeam::JBEAM_ParseBeamsArray(QJsonArray *JbeamBeamsArray)
             }
         }
     }
+    return true;
 }
 
 bool NodeBeam::JBEAM_ParseOtherArray(QJsonArray JbeamArray, int ListType_id)
@@ -3103,6 +3105,7 @@ bool NodeBeam::JBEAM_ParseOtherArray(QJsonArray JbeamArray, int ListType_id)
             }
         }
     }
+    return true;
 }
 
 /* Functions to fix JBEAM to valid JSON */
@@ -3574,6 +3577,7 @@ bool NodeBeam::Editing3D_CalculateSelectionCenter()
     SelectionCenterPos.setZ(MinZ+((MaxZ-MinZ)/2));
 
     //qDebug() << "Selection center is " << SelectionCenterPos.x() << ", " << SelectionCenterPos.y() << ", " << SelectionCenterPos.z();
+    return true;
 }
 
 /* Put selected nodes to delete queue, but don't delete */

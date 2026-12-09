@@ -2911,7 +2911,7 @@ void MainWindow::PrintNodePicked(int node_id)
 
 int MainWindow::JBEAM_AddComment(int CursorPos, QString Comment)
 {
-    this->JBEAMtextbox->JBEAM_AddComment(CursorPos, Comment);
+    return this->JBEAMtextbox->JBEAM_AddComment(CursorPos, Comment);
 }
 
 /* Update selected nodes in JBEAM edit widget */
