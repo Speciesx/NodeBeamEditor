@@ -841,7 +841,7 @@ void GLWidget::paintGL()
     {
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glLoadIdentity();
-        glTranslatef(0.0, 0.0, -10.0);
+        glTranslatef(0.0, 0.0, -10.0f*ZoomFactor);
         glRotatef(xRot / 16.0, 1.0, 0.0, 0.0);
         glRotatef(zRot / 16.0, 0.0, 0.0, 1.0);
         //glRotatef(yRot / 16.0, 0.0, 1.0, 0.0);
@@ -858,7 +858,7 @@ void GLWidget::paintGL()
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
     glLoadIdentity();
-    glTranslatef(0.0, 0.0, -10.0);
+    glTranslatef(0.0, 0.0, -10.0f*ZoomFactor); //Camera distance follows the zoom
     glRotatef(xRot / 16.0, 1.0, 0.0, 0.0); //Rotate 3D view
     glRotatef(zRot / 16.0, 0.0, 0.0, 1.0);
     //glRotatef(yRot / 16.0, 0.0, 1.0, 0.0);
@@ -868,7 +868,7 @@ void GLWidget::paintGL()
 
     //Adjust the world matrix for 3D reference mesh
     m_worldmatrix.setToIdentity();
-    m_worldmatrix.translate(0,0,-10);
+    m_worldmatrix.translate(0,0,-10.0f*ZoomFactor);
     m_worldmatrix.rotate(xRot / 16.0f, 1, 0, 0);
     m_worldmatrix.rotate(zRot / 16.0f, 0, 0, 1);
     m_worldmatrix.translate(ViewOffsetX, ViewOffsetY, ViewOffsetZ);
@@ -942,12 +942,15 @@ void GLWidget::resizeGL(int width, int height)
     glViewport(0, 0, width, height);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
+    // Zoom moves the camera (distance 10*ZoomFactor) instead of widening the
+    // field of view; near/far scale with the distance so the view at 100%
+    // stays the same as before and large vehicles are not distorted
     GLfloat x = (GLfloat(width) / height)*ZoomFactor;
-    glFrustum(-x, x, -ZoomFactor, ZoomFactor, 4.0, 1000.0);
+    glFrustum(-x, x, -ZoomFactor, ZoomFactor, 4.0*ZoomFactor, 1000.0*ZoomFactor);
     glMatrixMode(GL_MODELVIEW);
 
     m_projectionmatrix.setToIdentity();
-    m_projectionmatrix.frustum(-x, x, -ZoomFactor, ZoomFactor, 4.0, 1000.0);
+    m_projectionmatrix.frustum(-x, x, -ZoomFactor, ZoomFactor, 4.0*ZoomFactor, 1000.0*ZoomFactor);
 }
 
 void GLWidget::mousePressEvent(QMouseEvent *event)
@@ -1315,11 +1318,8 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
 
 void GLWidget::setZoom()
 {
-    glMatrixMode(GL_PROJECTION);
-    glLoadIdentity();
-    GLfloat x = (GLfloat(xWidth) / yHeight)*ZoomFactor;
-    glFrustum(-x, x, -ZoomFactor, ZoomFactor, 4.0, 55.0);
-    glMatrixMode(GL_MODELVIEW);
+    makeCurrent();
+    resizeGL(qRound(this->width()*devicePixelRatioF()), qRound(this->height()*devicePixelRatioF()));
     updateGL();
 }
 
@@ -1708,8 +1708,8 @@ void GLWidget::mouseReleaseEvent(QMouseEvent *event)
 void GLWidget::wheelEvent(QWheelEvent * event)
 {
     this->updateGL();
-    float NewZoom = ZoomFactor - event->delta()*0.001f;
-    if(NewZoom > 0) ZoomFactor = NewZoom;
+    float NewZoom = ZoomFactor * (1.0f - event->delta()*0.001f);
+    if(NewZoom > 0.05f) ZoomFactor = NewZoom;
     resizeGL(qRound(this->width()*devicePixelRatioF()), qRound(this->height()*devicePixelRatioF()));
     updateGL();
 }
