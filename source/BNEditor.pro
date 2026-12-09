@@ -4,7 +4,11 @@
 #
 #-------------------------------------------------
 
-QT       += core gui webkitwidgets
+QT       += core gui
+qtHaveModule(webkitwidgets) {
+    QT += webkitwidgets
+    DEFINES += HAVE_WEBKIT
+}
 QT       += opengl
 #QT       += testlib
 
@@ -69,10 +73,14 @@ RESOURCES += \
 
 RC_FILE = BNE.rc
 
-LIBS += \
-
-    win32:CONFIG(release, debug|release): LIBS += -L$$PWD/../lua/ -llua52
-    win32:CONFIG(debug, debug|release): LIBS += -L$$PWD/../lua/ -llua52
-
-    INCLUDEPATH += $$PWD/lua
-    DEPENDPATH += $$PWD/lua
+# Lua 5.2.3 wird direkt mitkompiliert (keine vorgebaute lua52-Bibliothek mehr noetig)
+INCLUDEPATH += $$PWD/lua
+DEPENDPATH += $$PWD/lua
+LUA_C = $$files($$PWD/lua/*.c)
+SOURCES += $$LUA_C
+DEFINES += LUA_COMPAT_ALL
+win32: DEFINES += _CRT_SECURE_NO_WARNINGS
+unix {
+    DEFINES += LUA_USE_LINUX
+    LIBS += -ldl
+}

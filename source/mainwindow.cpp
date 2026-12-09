@@ -2545,7 +2545,9 @@ void MainWindow::on_toolButton_18_clicked()
     arguments.append(AppSettings->readsetting("currentlevel"));
     arguments.append(" -vehicle ");
     arguments.append(AppSettings->readsetting("currentvehicle"));
+#ifdef Q_OS_WIN
     myProcess->setNativeArguments(arguments);
+#endif
     myProcess->start(program);
 
 }
@@ -2762,7 +2764,9 @@ void MainWindow::on_toolButton_27_clicked()
     arguments.append(AppSettings->readsetting("rormap"));
     arguments.append(" -truck ");
     arguments.append(AppSettings->readsetting("rorveh"));
+#ifdef Q_OS_WIN
     myProcess->setNativeArguments(arguments);
+#endif
     myProcess->start(program);
 }
 
@@ -2922,11 +2926,11 @@ void MainWindow::JBEAM_UpdateSelectedNodes()
 /* Update all nodes */
 void MainWindow::JBEAM_UpdateAllNodes()
 {
-    bool updated[CurrentNodeBeam->Nodes.size()] = { false };
+    QVector<bool> updated(CurrentNodeBeam->Nodes.size(), false);
 
     for(int i=0; i<JBEAMwidgets.size();i++)
     {
-        JBEAMwidgets.at(i)->JBEAM_UpdateAllNodes(&updated[0]);
+        JBEAMwidgets.at(i)->JBEAM_UpdateAllNodes(updated.data());
     }
 }
 

@@ -2,7 +2,10 @@
 #define HTMLINPUTDIALOG_H
 
 #include <QDialog>
+#include <QUrl>
+#ifdef HAVE_WEBKIT
 #include <QWebView>
+#endif
 
 namespace Ui {
 class HtmlInputDialog;
@@ -21,7 +24,9 @@ public:
 private:
     Ui::HtmlInputDialog *ui;
 
+#ifdef HAVE_WEBKIT
     QWebView * webview;
+#endif
     QUrl url_path;
 
 private slots:

@@ -235,7 +235,7 @@ void JBEAM_TextBox::JBEAM_UpdateAllNodes(bool *updated)
 void JBEAM_TextBox::JBEAM_UpdateSelectedNodes()
 {
     int pos1, length; //Position containers for parsing the textbox
-    bool updated[CurrentNodeBeam->Nodes.size()] = { false };
+    QVector<bool> updated(CurrentNodeBeam->Nodes.size(), false);
     int nodesBegin, nodesEnd = 0;
 
     QString TextBoxText = this->toPlainText();

@@ -7,6 +7,7 @@ HtmlInputDialog::HtmlInputDialog(QWidget *parent, QString html) :
 {
     //Create webview and add it in layout
     ui->setupUi(this);
+#ifdef HAVE_WEBKIT
     webview = new QWebView;
     ui->verticalLayout->addWidget(webview);
 
@@ -20,6 +21,7 @@ HtmlInputDialog::HtmlInputDialog(QWidget *parent, QString html) :
 
     //Connect signal
     QObject::connect(webview,SIGNAL(urlChanged(QUrl)),this,SLOT(UrlChanged(QUrl)));
+#endif
 }
 
 HtmlInputDialog::~HtmlInputDialog()
