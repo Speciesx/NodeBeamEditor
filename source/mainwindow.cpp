@@ -16,7 +16,7 @@
 #include "blueprints.h"
 #include "processbar.h"
 
-#define VERSION "0.37"
+#define VERSION "0.38-dev"
 
 MainWindow::MainWindow(QWidget *parent) :
     QMainWindow(parent),
