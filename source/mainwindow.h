@@ -11,6 +11,11 @@
 #include <QPointer>
 #include <QTabWidget>
 #include <QTextBrowser>
+#include <QScrollArea>
+#include <QVBoxLayout>
+#include <QDialog>
+#include <QLineEdit>
+#include <functional>
 #include <functional>
 #include <QTimer>
 #include <QAction>
@@ -294,7 +299,7 @@ private:
     void UpdateRoRTabsVisible();
     QTreeWidget *RoRIssueTree = nullptr;
     QTextBrowser *RoRInfoView = nullptr;
-    QTextBrowser *RoREngineView = nullptr;
+    QScrollArea *RoREngineView = nullptr;   //Engine tab (editable values)
     void UpdateRoREngine();
     void LoadRoRMeshesUI();
     void EditRoRMeshFolders();
@@ -334,6 +339,7 @@ private:
     /* RoR mode: a RoR file is open, BeamNG-only parts are hidden */
     bool RoRMode = false;
     QLabel *RoRModeChip = nullptr;
+    QLabel *RoRBeamLegend = nullptr;       //Beams tab: meaning of the RoR beam options
     void SetRoRMode(bool on);
 
     /* Wheels tab: add RoR wheels and axles by picking nodes */
@@ -355,6 +361,7 @@ private:
     /* Selecting and editing RoR elements */
     void SelectRoRElement(int kind, int index, bool fromTree);
     void OpenRoRElementDialog(int kind, int index);
+    void BuildRoRAxleEditor(QDialog *d, QVBoxLayout *main, const QString &line, std::function<QLineEdit*()> lineEdit);
     QPointer<class QLineEdit> RoRPendingNodeField; //dialog field waiting for a node pick
     bool RoRPendingPointerWas = false;
     void SetViewsOverlay(const QString &text);

@@ -1086,12 +1086,17 @@ void GLWidget::DrawRoRVisuals()
     QHash<QString, int> NodeIndex;
     NodeIndex.reserve(NBPointer->Nodes.size());
     for(int i=0; i<NBPointer->Nodes.size(); i++) NodeIndex.insert(NBPointer->Nodes.at(i).NodeName, i);
-    auto pos = [&](const QString &name, QVector3D &out) -> bool
+    auto nodePos = [&](const QString &name, QVector3D &out) -> bool
     {
         int i = NodeIndex.value(name, -1);
         if(i < 0) return false;
         out = QVector3D(NBPointer->Nodes.at(i).locX, NBPointer->Nodes.at(i).locY, NBPointer->Nodes.at(i).locZ);
         return true;
+    };
+    //also the nodes RoR generates for wheels and the cinecam (e.g. used by tire flexbodies)
+    auto pos = [&](const QString &name, QVector3D &out) -> bool
+    {
+        return nodePos(name, out) || NBPointer->RoRGeneratedNodePos(name, nodePos, out);
     };
     //Position relative to three nodes, as used by props, flexbodies and flares
     auto relpos = [&](const QString &r, const QString &x, const QString &y,
@@ -3486,12 +3491,17 @@ void GLWidget::BuildRoRPickables()
     QHash<QString, int> NodeIndex;
     NodeIndex.reserve(NBPointer->Nodes.size());
     for(int i=0; i<NBPointer->Nodes.size(); i++) NodeIndex.insert(NBPointer->Nodes.at(i).NodeName, i);
-    auto pos = [&](const QString &name, QVector3D &out) -> bool
+    auto nodePos = [&](const QString &name, QVector3D &out) -> bool
     {
         int i = NodeIndex.value(name, -1);
         if(i < 0) return false;
         out = QVector3D(NBPointer->Nodes.at(i).locX, NBPointer->Nodes.at(i).locY, NBPointer->Nodes.at(i).locZ);
         return true;
+    };
+    //also the nodes RoR generates for wheels and the cinecam (e.g. used by tire flexbodies)
+    auto pos = [&](const QString &name, QVector3D &out) -> bool
+    {
+        return nodePos(name, out) || NBPointer->RoRGeneratedNodePos(name, nodePos, out);
     };
     auto relpos = [&](const QString &r, const QString &x, const QString &y, float ox, float oy, float oz, QVector3D &out) -> bool
     {
@@ -3609,6 +3619,52 @@ void GLWidget::DrawRoRHighlights()
             if(pr.kind != k || pr.index != idx) continue;
             if(pr.point) { glBegin(GL_POINTS); RoRVertex(pr.a); glEnd(); }
             else { glBegin(GL_LINES); RoRVertex(pr.a); RoRVertex(pr.b); glEnd(); }
+        }
+    }
+    /* Selected camera or cinecam: arrow in the viewing direction. RoR
+       cameras look from the back node to the center node; the cinecam
+       looks in the direction of the first camera. */
+    if(selKind == RoRCameraKind || selKind == RoRCinecamKind)
+    {
+        const RoRExtras &e = NBPointer->RoRExtra;
+        auto pos = [this](const QString &name, QVector3D &out) -> bool
+        {
+            for(int i=0; i<NBPointer->Nodes.size(); i++)
+                if(NBPointer->Nodes.at(i).NodeName == name)
+                {
+                    out = QVector3D(NBPointer->Nodes.at(i).locX, NBPointer->Nodes.at(i).locY, NBPointer->Nodes.at(i).locZ);
+                    return true;
+                }
+            return false;
+        };
+        auto direction = [&](int camera, QVector3D &from, QVector3D &dir, float &len) -> bool
+        {
+            if(camera < 0 || camera >= e.Cameras.size()) return false;
+            QVector3D c, b, l;
+            if(!pos(e.Cameras.at(camera).Center, c) || !pos(e.Cameras.at(camera).Back, b)) return false;
+            dir = c - b;
+            if(dir.lengthSquared() < 1e-10f) return false;
+            from = c;
+            len = qMax(0.5f, 1.5f*dir.length());
+            dir.normalize();
+            return true;
+        };
+        QVector3D from, dir;
+        float len = 1.0f;
+        bool ok = false;
+        if(selKind == RoRCameraKind) ok = direction(selIndex, from, dir, len);
+        else if(selIndex >= 0 && selIndex < e.Cinecams.size())
+        {
+            QVector3D dummy;
+            ok = direction(0, dummy, dir, len);
+            from = e.Cinecams.at(selIndex).Position;
+            len = 1.0f;
+        }
+        if(ok)
+        {
+            glColor4f(1.0f, 0.55f, 0.0f, 1.0f);
+            glLineWidth(3.0f*devicePixelRatioF());
+            RoRArrow(from, dir, len);
         }
     }
     glEnable(GL_DEPTH_TEST);

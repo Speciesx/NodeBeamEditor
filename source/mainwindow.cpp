@@ -384,7 +384,7 @@ MainWindow::MainWindow(QWidget *parent) :
     LoadRoRViewOptions();
 
     //RoR tabs: Components, Checks and Info in the left tab row, the display
-    //settings as "RoR" in the top tool row. Visible only after a RoR import.
+    //settings as "Display" in the top tool row. Visible only after a RoR import.
 
     //Components: category check boxes switch the display, clicking an entry selects its nodes
     RoRTree = new QTreeWidget;
@@ -461,8 +461,9 @@ MainWindow::MainWindow(QWidget *parent) :
     ui->tabWidget->addTab(RoRInfoView, tr("Info"));
 
     //Engine: engine, gears, torque curve, brakes and propulsion
-    RoREngineView = new QTextBrowser;
-    RoREngineView->setOpenExternalLinks(false);
+    RoREngineView = new QScrollArea;
+    RoREngineView->setWidgetResizable(true);
+    RoREngineView->setFrameShape(QFrame::NoFrame);
     ui->tabWidget->addTab(RoREngineView, tr("Engine"));
 
     //Display settings in the top tool row
@@ -472,7 +473,7 @@ MainWindow::MainWindow(QWidget *parent) :
     displayScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     displayScroll->setWidget(BuildRoRDisplayPage());
     RoRDisplayTab = displayScroll;
-    ui->EditorTab->addTab(displayScroll, tr("RoR"));
+    ui->EditorTab->addTab(displayScroll, tr("Display"));
 
     UpdateRoRAll();
 
@@ -4095,69 +4096,232 @@ void MainWindow::UpdateRoRInfo()
     RoRInfoView->setHtml(html);
 }
 
-/* Engine tab: engine, engoption, gears, torque curve, brakes, propulsion */
+struct RoRTokenLine
+{
+    QString lead;          //white space before the first value
+    QStringList tok, sep;  //values and the separators after them
+    QString comment;       //";..." at the end
+};
+
+static RoRTokenLine RoRTokenize(const QString &line)
+{
+    RoRTokenLine t;
+    const int c = line.indexOf(';');
+    const QString data = c >= 0 ? line.left(c) : line;
+    t.comment = c >= 0 ? line.mid(c) : QString();
+    int i = 0;
+    while(i < data.size() && data.at(i).isSpace()) i++;
+    t.lead = data.left(i);
+    QRegularExpressionMatchIterator it = QRegularExpression("([^,\\s]+)([,\\s]*)").globalMatch(data, i);
+    while(it.hasNext())
+    {
+        QRegularExpressionMatch m = it.next();
+        t.tok << m.captured(1);
+        t.sep << m.captured(2);
+    }
+    return t;
+}
+
+static QString RoRJoin(RoRTokenLine t)
+{
+    //no empty values at the end (the rest of the line stays as it was)
+    bool trimmed = false;
+    while(!t.tok.isEmpty() && t.tok.last().isEmpty()) { t.tok.removeLast(); t.sep.removeLast(); trimmed = true; }
+    if(trimmed && !t.sep.isEmpty()) t.sep.last() = t.comment.isEmpty() ? QString() : QString(" ");
+    QString s = t.lead;
+    for(int i=0; i<t.tok.size(); i++) s += t.tok.at(i) + t.sep.at(i);
+    return s + t.comment;
+}
+
+static void RoRSetToken(RoRTokenLine &t, int i, const QString &value)
+{
+    while(t.tok.size() <= i)
+    {
+        if(!t.sep.isEmpty() && !t.sep.last().contains(',')) t.sep.last() = ", ";
+        t.tok << QString();
+        t.sep << QString();
+    }
+    t.tok[i] = value;
+}
+
+/* Number with at least as many decimals as the old value (min. 3) */
+static QString RoRNumber(double v, const QString &old)
+{
+    const int dot = old.indexOf('.');
+    const int decimals = qMax(3, dot >= 0 ? old.size() - dot - 1 : 0);
+    return QString::number(v, 'f', qMin(decimals, 6));
+}
+
+/* Engine tab: engine, engoption, gears, torque curve, brakes, propulsion.
+   The values are edited in place: each change replaces the value in the
+   line of the RoR text (WorkText), everything else of the line stays. */
 void MainWindow::UpdateRoREngine()
 {
     if(!RoREngineView) return;
     const RoRInfo &info = CurrentNodeBeam->RoRExtra.Info;
     const RoRExtras &e = CurrentNodeBeam->RoRExtra;
-    auto esc = [](const QString &t) { return t.toHtmlEscaped(); };
-    auto row = [&esc](const QString &k, const QString &v) { return v.isEmpty() ? QString() : QString("<tr><td><b>%1</b></td><td>%2</td></tr>").arg(esc(k), esc(v)); };
-    QString html = "<style>td{padding-right:10px;} th{text-align:left;padding-right:10px;} h3{margin-top:10px;margin-bottom:2px;}</style>";
+    const int scroll = RoREngineView->verticalScrollBar()->value();
+
+    QWidget *page = new QWidget;
+    QVBoxLayout *v = new QVBoxLayout(page);
+    v->setContentsMargins(6, 6, 6, 6);
+    auto heading = [v](const QString &text)
+    {
+        QLabel *l = new QLabel("<b>" + text.toHtmlEscaped() + "</b>");
+        QFont f = l->font(); f.setPointSizeF(f.pointSizeF()*1.2); l->setFont(f);
+        v->addSpacing(6);
+        v->addWidget(l);
+    };
+    //after a change: rebuild the page (not from inside the signal of its own widget)
+    auto refresh = [this]()
+    {
+        QTimer::singleShot(0, this, [this]() { UpdateRoRAll(); RefreshGLViews(); UndoCheckpoint(); });
+    };
+    //first data line of a section
+    auto sectionLine = [this](const QString &section) -> int
+    {
+        const QVector<int> lines = CurrentNodeBeam->RoRSectionLineNumbers(section);
+        for(int i=0; i<lines.size(); i++) if(RoRTokenize(CurrentNodeBeam->RoRLine(lines.at(i))).tok.size() >= 2) return lines.at(i);
+        return -1;
+    };
+    //value k of the line: write the text as typed (numbers checked)
+    auto setValue = [this, refresh](int line, int k, const QString &text, bool number) -> bool
+    {
+        const QString value = text.trimmed();
+        bool ok = !value.isEmpty() && !value.contains(',') && !value.contains(' ');
+        if(number) { value.toDouble(&ok); }
+        if(!ok || line < 0) return false;
+        RoRTokenLine t = RoRTokenize(CurrentNodeBeam->RoRLine(line));
+        if(k < t.tok.size() && t.tok.at(k) == value) return true;
+        RoRSetToken(t, k, value);
+        CurrentNodeBeam->RoRReplaceLine(line, RoRJoin(t));
+        refresh();
+        return true;
+    };
+    //line edit for value k of a line
+    auto edit = [setValue](int line, int k, const QString &value, bool number = true) -> QLineEdit*
+    {
+        QLineEdit *le = new QLineEdit(value);
+        le->setMaximumWidth(110);
+        QObject::connect(le, &QLineEdit::editingFinished, le, [le, setValue, line, k, value, number]()
+        {
+            if(le->text().trimmed() == value) return;
+            if(!setValue(line, k, le->text(), number)) le->setText(value);
+        });
+        return le;
+    };
+    auto form = [v]() { QFormLayout *f = new QFormLayout; f->setLabelAlignment(Qt::AlignLeft); v->addLayout(f); return f; };
 
     //engine: shift down rpm, shift up rpm, torque, differential, reverse, neutral, gears..., -1
-    QStringList en = info.Engine.split(", ", Qt::SkipEmptyParts);
-    double maxRpm = 0.0, torque = 0.0;
+    const int engineLine = sectionLine("engine");
+    const QStringList en = engineLine >= 0 ? RoRTokenize(CurrentNodeBeam->RoRLine(engineLine)).tok : QStringList();
+    double torque = 0.0;
     if(en.size() >= 6)
     {
-        maxRpm = en.at(1).toDouble();
         torque = en.at(2).toDouble();
-        double diff = en.at(3).toDouble();
-        html += "<h3>" + tr("Engine") + "</h3><table>";
-        html += row(tr("Shift down rpm"), en.at(0));
-        html += row(tr("Shift up rpm"), en.at(1));
-        html += row(tr("Torque"), en.at(2) + " Nm");
-        html += row(tr("Differential ratio"), en.at(3));
-        html += "</table>";
+        const double diff = en.at(3).toDouble();
+        heading(tr("Engine"));
+        QFormLayout *f = form();
+        f->addRow(tr("Shift down rpm"), edit(engineLine, 0, en.at(0)));
+        f->addRow(tr("Shift up rpm"), edit(engineLine, 1, en.at(1)));
+        f->addRow(tr("Torque (Nm)"), edit(engineLine, 2, en.at(2)));
+        f->addRow(tr("Differential ratio"), edit(engineLine, 3, en.at(3)));
 
-        QStringList gears = en.mid(6);
-        while(!gears.isEmpty() && gears.last().toDouble() <= 0.0) gears.removeLast();
-        html += "<h3>" + tr("Gears") + "</h3><table><tr><th>" + tr("Gear") + "</th><th>" + tr("Ratio") + "</th><th>"
-                + tr("Total (x differential)") + "</th></tr>";
-        auto gearRow = [&](const QString &name, const QString &ratio)
+        //gears up to the first value <= 0 (the -1 at the end)
+        int end = 6;
+        while(end < en.size() && en.at(end).toDouble() > 0.0) end++;
+        heading(tr("Gears"));
+        QGridLayout *g = new QGridLayout;
+        g->addWidget(new QLabel("<b>" + tr("Gear") + "</b>"), 0, 0);
+        g->addWidget(new QLabel("<b>" + tr("Ratio") + "</b>"), 0, 1);
+        g->addWidget(new QLabel("<b>" + tr("Total (x differential)") + "</b>"), 0, 2);
+        for(int k=4; k<end; k++)
         {
-            double r = ratio.toDouble();
-            return QString("<tr><td>%1</td><td>%2</td><td>%3</td></tr>").arg(esc(name), esc(ratio),
-                   diff > 0.0 && r != 0.0 ? QString::number(r*diff, 'f', 2) : QString("-"));
-        };
-        html += gearRow(tr("Reverse"), en.at(4));
-        html += gearRow(tr("Neutral"), en.at(5));
-        for(int i=0; i<gears.size(); i++) html += gearRow(QString::number(i+1), gears.at(i));
-        html += "</table>";
+            const int r = k - 3;
+            const QString name = k == 4 ? tr("Reverse") : k == 5 ? tr("Neutral") : QString::number(k - 5);
+            const double ratio = en.at(k).toDouble();
+            g->addWidget(new QLabel(name), r, 0);
+            g->addWidget(edit(engineLine, k, en.at(k)), r, 1);
+            g->addWidget(new QLabel(diff > 0.0 && ratio != 0.0 ? QString::number(ratio*diff, 'f', 2) : QString("-")), r, 2);
+        }
+        g->setColumnStretch(3, 1);
+        v->addLayout(g);
+        QHBoxLayout *gb = new QHBoxLayout;
+        QPushButton *addGear = new QPushButton(tr("Add gear"));
+        QPushButton *removeGear = new QPushButton(tr("Remove last gear"));
+        removeGear->setEnabled(end > 7);
+        gb->addWidget(addGear); gb->addWidget(removeGear); gb->addStretch();
+        v->addLayout(gb);
+        QObject::connect(addGear, &QPushButton::clicked, this, [this, engineLine, end, refresh]()
+        {
+            RoRTokenLine t = RoRTokenize(CurrentNodeBeam->RoRLine(engineLine));
+            const double last = t.tok.value(end - 1).toDouble();
+            const QString value = QString::number(end > 6 ? last*0.75 : 1.0, 'f', 2);
+            if(end < t.tok.size()) { t.tok.insert(end, value); t.sep.insert(end, ", "); }
+            else { RoRSetToken(t, end, value); }
+            CurrentNodeBeam->RoRReplaceLine(engineLine, RoRJoin(t));
+            refresh();
+        });
+        QObject::connect(removeGear, &QPushButton::clicked, this, [this, engineLine, end, refresh]()
+        {
+            RoRTokenLine t = RoRTokenize(CurrentNodeBeam->RoRLine(engineLine));
+            if(end - 1 < 7 || end - 1 >= t.tok.size()) return;
+            t.tok.removeAt(end - 1); t.sep.removeAt(end - 1);
+            CurrentNodeBeam->RoRReplaceLine(engineLine, RoRJoin(t));
+            refresh();
+        });
     }
-    else if(!info.Engine.isEmpty())
-        html += "<h3>" + tr("Engine") + "</h3><p>" + esc(info.Engine) + "</p>";
 
     //engoption: inertia, type, clutch force, shift time, clutch time, post shift time,
     //stall rpm, idle rpm, max idle mixture, min idle mixture, braking torque
-    if(!info.EngOption.isEmpty())
+    const int optionLine = sectionLine("engoption");
+    if(optionLine >= 0)
     {
-        QStringList eo = info.EngOption.split(", ");
+        const QStringList eo = RoRTokenize(CurrentNodeBeam->RoRLine(optionLine)).tok;
         static const char *names[] = {"Inertia", "Engine type", "Clutch force", "Shift time", "Clutch time", "Post shift time",
                                       "Stall rpm", "Idle rpm", "Max idle mixture", "Min idle mixture", "Braking torque"};
-        html += "<h3>" + tr("Engine options") + "</h3><table>";
+        heading(tr("Engine options"));
+        QFormLayout *f = form();
         for(int i=0; i<eo.size() && i<11; i++)
         {
-            QString v = eo.at(i);
-            if(i == 1) v = (v == "t") ? tr("t (truck)") : (v == "c") ? tr("c (car)") : (v == "e") ? tr("e (electric)") : v;
-            html += row(tr(names[i]), v);
+            if(i == 1)
+            {
+                //no change by the mouse wheel while scrolling the page
+                struct NoWheelCombo : public QComboBox { void wheelEvent(QWheelEvent *ev) override { ev->ignore(); } };
+                QComboBox *type = new NoWheelCombo;
+                type->addItem(tr("t (truck)"), "t"); type->addItem(tr("c (car)"), "c"); type->addItem(tr("e (electric)"), "e");
+                int idx = type->findData(eo.at(1));
+                if(idx < 0) { type->addItem(eo.at(1), eo.at(1)); idx = type->count() - 1; }
+                type->setCurrentIndex(idx);
+                type->setMaximumWidth(140);
+                QObject::connect(type, QOverload<int>::of(&QComboBox::activated), type, [type, setValue, optionLine]()
+                {
+                    setValue(optionLine, 1, type->currentData().toString(), false);
+                });
+                f->addRow(tr(names[i]), type);
+            }
+            else f->addRow(tr(names[i]), edit(optionLine, i, eo.at(i)));
         }
-        html += "</table>";
     }
 
-    //Torque curve
-    if(!info.TorqueCurveName.isEmpty())
-        html += "<h3>" + tr("Torque curve") + "</h3><p>" + tr("Predefined curve: %1").arg(esc(info.TorqueCurveName)) + "</p>";
+    //Torque curve: name of a predefined curve or points "rpm, torque"
+    QVector<int> curveLines, pointLines;
+    curveLines = CurrentNodeBeam->RoRSectionLineNumbers("torquecurve");
+    int nameLine = -1;
+    for(int i=0; i<curveLines.size(); i++)
+    {
+        if(RoRTokenize(CurrentNodeBeam->RoRLine(curveLines.at(i))).tok.size() >= 2) pointLines << curveLines.at(i);
+        else if(nameLine < 0) nameLine = curveLines.at(i);
+    }
+    if(nameLine >= 0 || !pointLines.isEmpty())
+    {
+        heading(tr("Torque curve"));
+        if(nameLine >= 0)
+        {
+            QFormLayout *f = form();
+            f->addRow(tr("Predefined curve"), edit(nameLine, 0, RoRTokenize(CurrentNodeBeam->RoRLine(nameLine)).tok.value(0), false));
+        }
+    }
     if(info.TorqueCurve.size() >= 2)
     {
         const int w = 330, h = 190, ml = 46, mb = 34, mt = 8, mr = 10;
@@ -4197,38 +4361,78 @@ void MainWindow::UpdateRoREngine()
         p.drawText(QRectF(-50, -8, 100, 14), Qt::AlignCenter, torque > 0.0 ? tr("torque (Nm)") : tr("torque (relative)"));
         p.restore();
         p.end();
-        QByteArray png;
-        QBuffer buffer(&png);
-        buffer.open(QIODevice::WriteOnly);
-        img.save(&buffer, "PNG");
-        html += "<h3>" + tr("Torque curve") + "</h3><p><img src=\"data:image/png;base64," + QString::fromLatin1(png.toBase64()) + "\"></p>";
-        html += "<table><tr><th>rpm</th><th>" + tr("torque") + "</th></tr>";
-        for(int i=0; i<info.TorqueCurve.size(); i++)
-            html += QString("<tr><td>%1</td><td>%2</td></tr>").arg(info.TorqueCurve.at(i).x()).arg(info.TorqueCurve.at(i).y());
-        html += "</table>";
+        QLabel *chart = new QLabel;
+        chart->setPixmap(QPixmap::fromImage(img));
+        v->addWidget(chart);
+    }
+    if(!pointLines.isEmpty())
+    {
+        QTableWidget *table = new QTableWidget(pointLines.size(), 2);
+        table->setHorizontalHeaderLabels(QStringList() << "rpm" << tr("torque"));
+        table->verticalHeader()->setVisible(false);
+        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        for(int i=0; i<pointLines.size(); i++)
+        {
+            const QStringList t = RoRTokenize(CurrentNodeBeam->RoRLine(pointLines.at(i))).tok;
+            table->setItem(i, 0, new QTableWidgetItem(t.value(0)));
+            table->setItem(i, 1, new QTableWidgetItem(t.value(1)));
+        }
+        table->setMaximumWidth(300);
+        table->setMinimumHeight(qMin(420, 40 + 32*pointLines.size()));
+        v->addWidget(table);
+        QObject::connect(table, &QTableWidget::itemChanged, table, [this, table, pointLines, setValue](QTableWidgetItem *item)
+        {
+            const int line = pointLines.value(item->row(), -1);
+            const QString old = RoRTokenize(CurrentNodeBeam->RoRLine(line)).tok.value(item->column());
+            if(!setValue(line, item->column(), item->text(), true))
+            {
+                QSignalBlocker b(table);
+                item->setText(old);
+            }
+        });
+        QHBoxLayout *tb = new QHBoxLayout;
+        QPushButton *addPoint = new QPushButton(tr("Add point"));
+        QPushButton *removePoint = new QPushButton(tr("Remove selected point"));
+        tb->addWidget(addPoint); tb->addWidget(removePoint); tb->addStretch();
+        v->addLayout(tb);
+        QObject::connect(addPoint, &QPushButton::clicked, this, [this, pointLines, refresh]()
+        {
+            const QStringList t = RoRTokenize(CurrentNodeBeam->RoRLine(pointLines.last())).tok;
+            CurrentNodeBeam->RoRInsertLine("torquecurve", QString("%1, %2").arg(t.value(0), t.value(1)));
+            refresh();
+        });
+        QObject::connect(removePoint, &QPushButton::clicked, this, [this, table, pointLines, refresh]()
+        {
+            const int row = table->currentRow();
+            if(row < 0 || row >= pointLines.size() || pointLines.size() <= 2) return;
+            CurrentNodeBeam->RoRRemoveLine(pointLines.at(row));
+            refresh();
+        });
     }
 
-    //Brakes
-    if(!info.Brakes.isEmpty())
+    //Brakes: brake force, parking brake force
+    const int brakeLine = sectionLine("brakes") >= 0 ? sectionLine("brakes") : CurrentNodeBeam->RoRSectionLineNumbers("brakes").value(0, -1);
+    if(brakeLine >= 0)
     {
-        QStringList b = info.Brakes.split(", ");
-        html += "<h3>" + tr("Brakes") + "</h3><table>";
-        html += row(tr("Brake force"), b.value(0));
-        if(b.size() > 1) html += row(tr("Parking brake force"), b.at(1));
+        const QStringList b = RoRTokenize(CurrentNodeBeam->RoRLine(brakeLine)).tok;
+        heading(tr("Brakes"));
+        QFormLayout *f = form();
+        f->addRow(tr("Brake force"), edit(brakeLine, 0, b.value(0)));
+        f->addRow(tr("Parking brake force"), edit(brakeLine, 1, b.value(1)));
         int braked = 0;
         for(int i=0; i<e.Wheels.size(); i++) if(e.Wheels.at(i).Braking) braked++;
-        if(!e.Wheels.isEmpty()) html += row(tr("Braked wheels"), QString("%1 / %2").arg(braked).arg(e.Wheels.size()));
-        html += "</table>";
+        if(!e.Wheels.isEmpty()) f->addRow(tr("Braked wheels"), new QLabel(QString("%1 / %2").arg(braked).arg(e.Wheels.size())));
     }
 
-    //Propulsion
+    //Propulsion (overview only)
     int driven = 0;
     for(int i=0; i<e.Wheels.size(); i++) if(e.Wheels.at(i).Propulsion) driven++;
     if(driven || !e.Propellers.isEmpty() || !e.Turbojets.isEmpty() || !e.Screwprops.isEmpty())
     {
-        html += "<h3>" + tr("Propulsion") + "</h3><table>";
-        if(driven) html += row(tr("Driven wheels"), QString("%1 / %2").arg(driven).arg(e.Wheels.size()));
-        if(!e.Axles.isEmpty()) html += row(tr("Axles"), QString::number(e.Axles.size()));
+        heading(tr("Propulsion"));
+        QFormLayout *f = form();
+        if(driven) f->addRow(tr("Driven wheels"), new QLabel(QString("%1 / %2").arg(driven).arg(e.Wheels.size())));
+        if(!e.Axles.isEmpty()) f->addRow(tr("Axles"), new QLabel(QString::number(e.Axles.size())));
         double propPower = 0.0, jetThrust = 0.0, screwPower = 0.0;
         for(int i=0; i<e.Propellers.size(); i++) propPower += e.Propellers.at(i).Power;
         for(int i=0; i<e.Turbojets.size(); i++) jetThrust += e.Turbojets.at(i).DryThrust;
@@ -4237,14 +4441,14 @@ void MainWindow::UpdateRoREngine()
         {
             QStringList kinds;
             for(int i=0; i<e.Propellers.size(); i++) if(!kinds.contains(e.Propellers.at(i).Kind)) kinds << e.Propellers.at(i).Kind;
-            html += row(tr("Propellers"), tr("%1 x (%2), total %3 kW").arg(e.Propellers.size()).arg(kinds.join(", ")).arg(propPower));
+            f->addRow(tr("Propellers"), new QLabel(tr("%1 x (%2), total %3 kW").arg(e.Propellers.size()).arg(kinds.join(", ")).arg(propPower)));
         }
-        if(!e.Turbojets.isEmpty()) html += row(tr("Turbojets"), tr("%1 x, total dry thrust %2 kN").arg(e.Turbojets.size()).arg(jetThrust));
-        if(!e.Screwprops.isEmpty()) html += row(tr("Boat propellers"), tr("%1 x, total %2 kW").arg(e.Screwprops.size()).arg(screwPower));
-        html += "</table>";
+        if(!e.Turbojets.isEmpty()) f->addRow(tr("Turbojets"), new QLabel(tr("%1 x, total dry thrust %2 kN").arg(e.Turbojets.size()).arg(jetThrust)));
+        if(!e.Screwprops.isEmpty()) f->addRow(tr("Boat propellers"), new QLabel(tr("%1 x, total %2 kW").arg(e.Screwprops.size()).arg(screwPower)));
     }
-    Q_UNUSED(maxRpm);
-    RoREngineView->setHtml(html);
+    v->addStretch();
+    RoREngineView->setWidget(page);
+    RoREngineView->verticalScrollBar()->setValue(scroll);
 }
 
 /* Display page (former options dialog): switch the RoR elements on/off and
@@ -4473,62 +4677,6 @@ void MainWindow::EditRoRMeshFolders()
    is split into tokens (separated by commas and/or spaces, as RoR reads
    it); the separators are kept, so only the changed values differ. */
 
-struct RoRTokenLine
-{
-    QString lead;          //white space before the first value
-    QStringList tok, sep;  //values and the separators after them
-    QString comment;       //";..." at the end
-};
-
-static RoRTokenLine RoRTokenize(const QString &line)
-{
-    RoRTokenLine t;
-    const int c = line.indexOf(';');
-    const QString data = c >= 0 ? line.left(c) : line;
-    t.comment = c >= 0 ? line.mid(c) : QString();
-    int i = 0;
-    while(i < data.size() && data.at(i).isSpace()) i++;
-    t.lead = data.left(i);
-    QRegularExpressionMatchIterator it = QRegularExpression("([^,\\s]+)([,\\s]*)").globalMatch(data, i);
-    while(it.hasNext())
-    {
-        QRegularExpressionMatch m = it.next();
-        t.tok << m.captured(1);
-        t.sep << m.captured(2);
-    }
-    return t;
-}
-
-static QString RoRJoin(RoRTokenLine t)
-{
-    //no empty values at the end (the rest of the line stays as it was)
-    bool trimmed = false;
-    while(!t.tok.isEmpty() && t.tok.last().isEmpty()) { t.tok.removeLast(); t.sep.removeLast(); trimmed = true; }
-    if(trimmed && !t.sep.isEmpty()) t.sep.last() = t.comment.isEmpty() ? QString() : QString(" ");
-    QString s = t.lead;
-    for(int i=0; i<t.tok.size(); i++) s += t.tok.at(i) + t.sep.at(i);
-    return s + t.comment;
-}
-
-static void RoRSetToken(RoRTokenLine &t, int i, const QString &value)
-{
-    while(t.tok.size() <= i)
-    {
-        if(!t.sep.isEmpty() && !t.sep.last().contains(',')) t.sep.last() = ", ";
-        t.tok << QString();
-        t.sep << QString();
-    }
-    t.tok[i] = value;
-}
-
-/* Number with at least as many decimals as the old value (min. 3) */
-static QString RoRNumber(double v, const QString &old)
-{
-    const int dot = old.indexOf('.');
-    const int decimals = qMax(3, dot >= 0 ? old.size() - dot - 1 : 0);
-    return QString::number(v, 'f', qMin(decimals, 6));
-}
-
 /* Fields of the RoR sections: label, type (n number, i integer, N node,
    s text, e choice), group, choices */
 struct RoRFieldDef { QString label; char type; QString group; QStringList options; };
@@ -4736,6 +4884,27 @@ void MainWindow::SetRoRMode(bool on)
     QAction *jbeam[] = { ui->actionNew_JBEAM, ui->actionImport_BeamNG, ui->actionReload, ui->actionSave, ui->actionExport_to_BeamNG };
     for(QAction *a : jbeam) a->setVisible(beamng);
     ui->toolButton_18->setVisible(beamng);                 //Test in BeamNG
+    t = ui->EditorTab->indexOf(ui->tab_3);                 //Editor (JBEAM text settings)
+    if(t >= 0) ui->EditorTab->setTabVisible(t, beamng);
+    //Beams tab: what the letters of the beam options mean in RoR
+    if(!RoRBeamLegend)
+    {
+        RoRBeamLegend = new QLabel(ui->groupBox);
+        RoRBeamLegend->setTextFormat(Qt::RichText);
+        RoRBeamLegend->setText("<small><b>" + tr("Beam options (RoR)") + "</b><br>"
+            "<b>v</b> " + tr("visible (default)") + "<br>"
+            "<b>i</b> " + tr("invisible") + "<br>"
+            "<b>r</b> " + tr("rope (pulls only)") + "<br>"
+            "<b>s</b> " + tr("support (pushes only)") + "<br>"
+            "<b>n</b> " + tr("not valid (warning)") + "</small>");
+        RoRBeamLegend->setToolTip(tr("Options of a beam, e.g. \"i\" or \"is\".\n"
+                                     "s: a 4th value sets the length at which the support beam breaks (1 = never)."));
+        RoRBeamLegend->setWordWrap(true);
+        RoRBeamLegend->setFixedWidth(135);
+        RoRBeamLegend->move(308, 18);
+        RoRBeamLegend->adjustSize();
+    }
+    RoRBeamLegend->setVisible(on);
     if(RoRModeChip) RoRModeChip->setVisible(on);
     ui->menuBar->adjustSize();
     ui->menuBar->update();
@@ -5035,6 +5204,125 @@ void MainWindow::RoRElementMoved(int kind, int index)
 
 /* Settings of one RoR element: the fields of its line, grouped. Changes
    show live in 3D; Cancel restores the line. */
+/* Axles: "w1(a b), w2(c d), d(modes)". Fields for the two wheels (choose a
+   wheel or pick the axis nodes) and the differential modes; they write the
+   line into the line field returned by lineEdit (created after this). */
+void MainWindow::BuildRoRAxleEditor(QDialog *d, QVBoxLayout *main, const QString &line, std::function<QLineEdit*()> lineEdit)
+{
+    const RoRExtras &e = CurrentNodeBeam->RoRExtra;
+    QRegularExpressionMatch wm[2];
+    wm[0] = QRegularExpression("w1\\s*\\(\\s*([^\\s\\)]+)\\s+([^\\s\\)]+)\\s*\\)").match(line);
+    wm[1] = QRegularExpression("w2\\s*\\(\\s*([^\\s\\)]+)\\s+([^\\s\\)]+)\\s*\\)").match(line);
+    const QRegularExpressionMatch dm = QRegularExpression("d\\s*\\(\\s*([^\\)]*)\\)").match(line);
+    const int c = line.indexOf(';');
+    const QString comment = c >= 0 ? line.mid(c) : QString();
+
+    auto nodes = std::make_shared<QVector<QLineEdit*>>();
+    auto order = std::make_shared<QLineEdit*>(nullptr);
+    auto compose = [nodes, order, lineEdit, comment]()
+    {
+        QLineEdit *raw = lineEdit();
+        if(!raw || nodes->size() < 4 || !*order) return;
+        QString l = QString("w1(%1 %2), w2(%3 %4)").arg(nodes->at(0)->text().trimmed(), nodes->at(1)->text().trimmed(),
+                                                         nodes->at(2)->text().trimmed(), nodes->at(3)->text().trimmed());
+        const QString modes = (*order)->text().trimmed();
+        if(!modes.isEmpty()) l += QString(", d(%1)").arg(modes);
+        if(!comment.isEmpty()) l += " " + comment;
+        raw->setText(l);
+    };
+
+    for(int w=0; w<2; w++)
+    {
+        QGroupBox *box = new QGroupBox(tr("Wheel %1").arg(w + 1));
+        QGridLayout *grid = new QGridLayout(box);
+        QComboBox *wheel = new QComboBox;
+        wheel->addItem(tr("(nodes below)"));
+        for(int i=0; i<e.Wheels.size(); i++)
+            wheel->addItem(QString("Wheel %1 (%2): %3 %4").arg(i + 1).arg(e.Wheels.at(i).Kind, e.Wheels.at(i).Node1, e.Wheels.at(i).Node2), i);
+        grid->addWidget(new QLabel(tr("Wheel")), 0, 0);
+        grid->addWidget(wheel, 0, 1, 1, 4);
+        QLineEdit *edits[2];
+        for(int k=0; k<2; k++)
+        {
+            edits[k] = new QLineEdit(wm[w].hasMatch() ? wm[w].captured(k + 1) : QString());
+            edits[k]->setMaximumWidth(90);
+            QToolButton *pick = new QToolButton;
+            pick->setText(QString::fromUtf8("◎"));
+            pick->setToolTip(tr("Pick the node in the 3D view"));
+            QPointer<QLineEdit> target = edits[k];
+            const QString label = tr("Wheel %1, axis node %2").arg(w + 1).arg(k + 1);
+            QObject::connect(pick, &QToolButton::clicked, d, [this, target, label]()
+            {
+                RoRPendingNodeField = target;
+                RoRPendingPointerWas = glWidgetViews[0]->PointerSelect;
+                for(int v=0; v<2; v++) glWidgetViews[v]->PointerSelect = true;
+                SetViewsOverlay(tr("Click the node for \"%1\"").arg(label));
+            });
+            grid->addWidget(new QLabel(tr("Axis node %1").arg(k + 1)), 1, k*3);
+            grid->addWidget(edits[k], 1, k*3 + 1);
+            grid->addWidget(pick, 1, k*3 + 2);
+            nodes->append(edits[k]);
+        }
+        grid->setColumnStretch(6, 1);
+        //the wheel that has these axis nodes
+        auto match = [wheel, edits, &e]()
+        {
+            const QSet<QString> pair = QSet<QString>() << edits[0]->text().trimmed() << edits[1]->text().trimmed();
+            int found = 0;
+            for(int i=0; i<e.Wheels.size(); i++)
+                if(QSet<QString>() << e.Wheels.at(i).Node1 << e.Wheels.at(i).Node2 == pair) { found = i + 1; break; }
+            QSignalBlocker b(wheel);
+            wheel->setCurrentIndex(found);
+        };
+        match();
+        QLineEdit *a = edits[0], *b = edits[1];
+        QObject::connect(wheel, QOverload<int>::of(&QComboBox::activated), d, [this, wheel, a, b, compose](int i)
+        {
+            if(i <= 0) return;
+            const RoRWheel &w = CurrentNodeBeam->RoRExtra.Wheels.at(wheel->itemData(i).toInt());
+            a->setText(w.Node1); b->setText(w.Node2);
+            compose();
+        });
+        for(int k=0; k<2; k++)
+            QObject::connect(edits[k], &QLineEdit::textChanged, d, [match, compose]() { match(); compose(); });
+        main->addWidget(box);
+    }
+
+    //differential: modes in the order they are switched through in the game
+    QGroupBox *diff = new QGroupBox(tr("Differential"));
+    QGridLayout *dg = new QGridLayout(diff);
+    *order = new QLineEdit(dm.hasMatch() ? dm.captured(1).trimmed() : QString());
+    (*order)->setMaximumWidth(90);
+    static const char *modes[][2] = { {"o", "open"}, {"l", "locked"}, {"s", "split evenly"}, {"v", "viscous"} };
+    QVector<QCheckBox*> boxes;
+    for(int m=0; m<4; m++)
+    {
+        QCheckBox *cb = new QCheckBox(QString("%1  %2").arg(modes[m][0], tr(modes[m][1])));
+        cb->setChecked((*order)->text().contains(modes[m][0]));
+        dg->addWidget(cb, 0, m);
+        boxes << cb;
+        const QString letter = modes[m][0];
+        QObject::connect(cb, &QCheckBox::toggled, d, [order, letter, compose](bool on)
+        {
+            QString t = (*order)->text();
+            t.remove(letter);
+            if(on) t += letter;
+            (*order)->setText(t);
+            compose();
+        });
+    }
+    dg->addWidget(new QLabel(tr("Order (switched in this order in the game)")), 1, 0, 1, 3);
+    dg->addWidget(*order, 1, 3);
+    QObject::connect(*order, &QLineEdit::textEdited, d, [order, boxes, compose]()
+    {
+        for(int m=0; m<4; m++) { QSignalBlocker b(boxes.at(m)); boxes.at(m)->setChecked((*order)->text().contains(modes[m][0])); }
+        compose();
+    });
+    QLabel *hint = new QLabel(tr("<small>Without d(...) RoR uses open and locked (\"ol\"). The axis nodes must be those of a wheel.</small>"));
+    dg->addWidget(hint, 2, 0, 1, 4);
+    main->addWidget(diff);
+}
+
 void MainWindow::OpenRoRElementDialog(int kind, int index)
 {
     NodeBeam *nb = CurrentNodeBeam;
@@ -5084,6 +5372,7 @@ void MainWindow::OpenRoRElementDialog(int kind, int index)
     if(schema.isEmpty())
     {
         //no field list for this section: the line as text
+        if(section == "axles") BuildRoRAxleEditor(d, main, st->original, [st]() { return st->raw; });
         main->addWidget(new QLabel(tr("Line")));
         st->raw = new QLineEdit(st->original);
         st->raw->setMinimumWidth(520);
