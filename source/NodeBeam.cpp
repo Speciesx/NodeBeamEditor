@@ -12,6 +12,7 @@
 #include <QLinkedList>
 
 #include "NodeBeam.h"
+#include <QRegularExpression>
 
 #include <QJsonValue>
 #include <QJsonArray>
@@ -98,9 +99,14 @@ void NodeBeam::ImportNBFile(const QString &fileName)
     QString CurrentLine = in.readLine();
     VehicleName = CurrentLine;
 
+    // A line with a single bare word is a RoR section keyword (wings, wheels,
+    // shocks2, hydros, commands2, props, ...); unknown sections are skipped
+    // so that their lines are not parsed as beams
+    QRegularExpression SectionKeyword("^[A-Za-z_][A-Za-z0-9_]*$");
+
     while(!in.atEnd())
     {
-        CurrentLine = in.readLine();
+        CurrentLine = in.readLine().trimmed();
 
         if(CurrentLine == "globals")
         {
@@ -171,6 +177,10 @@ void NodeBeam::ImportNBFile(const QString &fileName)
             ParsingMode = 3;
         }
         else if (CurrentLine.length() == 0);
+        else if(SectionKeyword.match(CurrentLine).hasMatch())
+        {
+            ParsingMode = 0;
+        }
         else
         {
             bool IsComment=1;
@@ -225,91 +235,17 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
         else if(line.indexOf("set_node_defaults")!=-1);
         else
         {
-            grid_index = 0;
-            temp = "";
-            for(int index=0; index<line.length(); index++)
+            // RoR is Y-up, the editor is Z-up. ExportRoR() always writes
+            // (locY, locZ, locX), so always read it back the same way.
+            QString data = line.section(';', 0, 0);
+            QStringList fields = data.split(',');
+            if(fields.size() >= 4)
             {
-                if(line[index]== QChar(';'))
-                {
-                    //Comment starts
-                    break;
-                }
-
-                else if(line[index] == QChar(' '));
-                else if(line[index] == QChar(','))
-                {
-                    if (grid_index == 0)
-                    {
-                        TempNode.NodeName = temp;
-                        grid_index++;
-                        temp.clear();
-                    }
-                    else if(grid_index == 1)
-                    {
-                        if(EditorMode == 1)
-                        {
-                            TempNode.locY = temp.toFloat();
-                        }
-                        else
-                        {
-                            TempNode.locX = temp.toFloat();
-                        }
-
-                        temp.clear();
-                        grid_index++;
-                    }
-                    else if(grid_index == 2)
-                    {
-                        if(EditorMode == 1)
-                        {
-                            TempNode.locZ = temp.toFloat();
-                        }
-                        else
-                        {
-                            TempNode.locY = temp.toFloat();
-                        }
-
-                        temp.clear();
-                        grid_index++;
-                    }
-                    else if(grid_index == 3)
-                    {
-                        if(EditorMode == 1)
-                        {
-                            TempNode.locX = temp.toFloat();
-                        }
-                        else
-                        {
-                            TempNode.locZ = temp.toFloat();
-                        }
-
-                        temp.clear();
-                        grid_index++;
-                    }
-
-                }
-                else
-                {
-                    temp.append(line.at(index));
-                }
-            }
-            if(grid_index<4)
-            {
-                if(EditorMode == 1)
-                {
-                    TempNode.locX = temp.toFloat();
-                }
-                else
-                {
-                    TempNode.locZ = temp.toFloat();
-                }
-
-                temp.clear();
-            }
-            else
-            {
-
-                TempNode.Properties.append(temp);
+                TempNode.NodeName = fields.at(0).trimmed();
+                TempNode.locY = fields.at(1).trimmed().toFloat();
+                TempNode.locZ = fields.at(2).trimmed().toFloat();
+                TempNode.locX = fields.at(3).trimmed().toFloat();
+                TempNode.Properties = (fields.size() >= 5) ? fields.mid(4).join(",").remove(' ') : QString();
                 AddNode();
             }
             grid_index=0;
@@ -393,14 +329,9 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
                     Node2Found=1;
                 }
             }
-            if(Node1Found == 0)
-            {
-                TempBeam.draw=0;
-            }
-            if(Node2Found == 0)
-            {
-                TempBeam.draw=0;
-            }
+            // Skip beams that reference unknown nodes
+            if(!Node1Found || !Node2Found) return;
+            TempBeam.draw = 1;
             AddBeamT(1);
         }
     }
