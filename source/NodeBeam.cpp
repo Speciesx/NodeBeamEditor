@@ -1444,46 +1444,48 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
     struct Element { int source, type, semantic, offset; };
     struct Geometry { quint32 count = 0; QVector<Element> elements; QHash<int, QPair<int, QByteArray>> buffers; int base = -1; };
 
-    //Geometry chunk: vertex count, declaration, buffers
-    auto readGeometry = [&](int end, Geometry &g)
+    /* Read like OGRE's MeshSerializer: chunk by chunk in order, by their
+       ids. The lengths of the outer chunks are not reliable in older
+       versions (v1.41: the geometry lies behind the end of its submesh). */
+    auto peek = [&](quint32 &id, quint32 &len) -> bool
+    {
+        if(p + 6 > size) return false;
+        const int start = p;
+        id = u16(); len = u32();
+        p = start;
+        return ok;
+    };
+    //Geometry: vertex count, declaration, buffers
+    auto readGeometry = [&](Geometry &g)
     {
         g.count = u32();
-        while(ok && p + 6 <= end)
+        quint32 id = 0, len = 0;
+        while(ok && peek(id, len))
         {
-            int start = p;
-            quint32 id = u16(), len = u32();
-            if(len < 6 || qint64(start) + len > end) { ok = false; break; }
-            int cend = start + int(len);
-            if(id == 0x5100)
+            if(id == 0x5100) //declaration with its elements
             {
-                while(ok && p + 6 <= cend)
+                p += 6;
+                while(ok && peek(id, len) && id == 0x5110)
                 {
-                    int es = p;
-                    quint32 eid = u16(), elen = u32();
-                    if(elen < 6 || qint64(es) + elen > cend) { ok = false; break; }
-                    if(eid == 0x5110)
-                    {
-                        Element el;
-                        el.source = int(u16()); el.type = int(u16()); el.semantic = int(u16()); el.offset = int(u16());
-                        u16(); //index
-                        g.elements.append(el);
-                    }
-                    p = es + int(elen);
+                    p += 6;
+                    Element el;
+                    el.source = int(u16()); el.type = int(u16()); el.semantic = int(u16()); el.offset = int(u16());
+                    u16(); //index
+                    g.elements.append(el);
                 }
             }
-            else if(id == 0x5200)
+            else if(id == 0x5200) //buffer: bind index, vertex size, data
             {
-                int bind = int(u16()), vsize = int(u16());
-                while(ok && p + 6 <= cend)
-                {
-                    int bs = p;
-                    quint32 bid = u16(), blen = u32();
-                    if(blen < 6 || qint64(bs) + blen > cend) { ok = false; break; }
-                    if(bid == 0x5210) g.buffers.insert(bind, qMakePair(vsize, data.mid(p, int(blen) - 6)));
-                    p = bs + int(blen);
-                }
+                p += 6;
+                const int bind = int(u16()), vsize = int(u16());
+                if(!peek(id, len) || id != 0x5210) { ok = false; break; }
+                p += 6;
+                const qint64 bytes = qint64(g.count)*vsize;
+                if(bytes < 0 || qint64(p) + bytes > size) { ok = false; break; }
+                g.buffers.insert(bind, qMakePair(vsize, data.mid(p, int(bytes))));
+                p += int(bytes);
             }
-            p = cend;
+            else break;
         }
     };
     //Append the vertices of a geometry to the mesh (once), returns the first index
@@ -1531,64 +1533,70 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
     QString version = string();
     if(!version.startsWith("[MeshSerializer_v")) { mesh.Error = "unknown version " + version; return false; }
 
+    quint32 id = 0, len = 0;
+    if(!peek(id, len) || id != 0x3000) { mesh.Error = version + ": no mesh data"; return false; }
+    p += 6;
+    boolean(); //skeletally animated
     Geometry shared;
-    while(ok && p + 6 <= size)
+    while(ok && peek(id, len))
     {
-        int start = p;
-        quint32 id = u16(), len = u32();
-        if(len < 6 || qint64(start) + len > size) { ok = false; break; }
-        int end = start + int(len);
-        if(id == 0x3000)
+        if(id == 0x5000) //shared geometry
         {
-            boolean(); //skeletally animated
-            while(ok && p + 6 <= end)
-            {
-                int cs = p;
-                quint32 cid = u16(), clen = u32();
-                if(clen < 6 || qint64(cs) + clen > end) { ok = false; break; }
-                int cend = cs + int(clen);
-                if(cid == 0x5000) readGeometry(cend, shared);
-                else if(cid == 0x4000)
-                {
-                    string(); //material
-                    bool useShared = boolean();
-                    quint32 count = u32();
-                    bool idx32 = boolean();
-                    QVector<quint32> idx;
-                    if(qint64(count)*(idx32 ? 4 : 2) > qint64(cend - p)) { ok = false; break; }
-                    idx.reserve(int(count));
-                    for(quint32 i=0; ok && i<count; i++) idx.append(idx32 ? u32() : u16());
-                    Geometry local;
-                    int operation = 4; //triangle list
-                    while(ok && p + 6 <= cend)
-                    {
-                        int ss = p;
-                        quint32 sid = u16(), slen = u32();
-                        if(slen < 6 || qint64(ss) + slen > cend) { ok = false; break; }
-                        int send = ss + int(slen);
-                        if(sid == 0x5000) readGeometry(send, local);
-                        else if(sid == 0x4010) operation = int(u16());
-                        p = send;
-                    }
-                    if(!ok) break;
-                    int base = addGeometry(useShared ? shared : local);
-                    if(!ok) break;
-                    if(operation == 4)
-                        for(int i=0; i+2<idx.size(); i+=3) mesh.Indices << base+idx[i] << base+idx[i+1] << base+idx[i+2];
-                    else if(operation == 5) //strip
-                        for(int i=0; i+2<idx.size(); i++)
-                        {
-                            if(i % 2 == 0) mesh.Indices << base+idx[i] << base+idx[i+1] << base+idx[i+2];
-                            else mesh.Indices << base+idx[i+1] << base+idx[i] << base+idx[i+2];
-                        }
-                    else if(operation == 6) //fan
-                        for(int i=1; i+1<idx.size(); i++) mesh.Indices << base+idx[0] << base+idx[i] << base+idx[i+1];
-                }
-                p = cend;
-            }
+            p += 6;
+            readGeometry(shared);
         }
-        p = end;
+        else if(id == 0x4000) //submesh
+        {
+            p += 6;
+            string(); //material
+            const bool useShared = boolean();
+            const quint32 count = u32();
+            const bool idx32 = boolean();
+            if(!ok || qint64(count)*(idx32 ? 4 : 2) > qint64(size - p)) { ok = false; break; }
+            QVector<quint32> idx;
+            idx.reserve(int(count));
+            for(quint32 i=0; ok && i<count; i++) idx.append(idx32 ? u32() : u16());
+            Geometry local;
+            if(!useShared)
+            {
+                if(!peek(id, len) || id != 0x5000) { ok = false; break; }
+                p += 6;
+                readGeometry(local);
+            }
+            int operation = 4; //triangle list
+            //operation, bone assignments, texture aliases
+            while(ok && peek(id, len) && (id == 0x4010 || id == 0x4100 || id == 0x4200))
+            {
+                if(id == 0x4010) { p += 6; operation = int(u16()); }
+                else
+                {
+                    if(len < 6 || qint64(p) + len > size) { ok = false; break; }
+                    p += int(len);
+                }
+            }
+            if(!ok) break;
+            const int base = addGeometry(useShared ? shared : local);
+            if(!ok) break;
+            if(operation == 4)
+                for(int i=0; i+2<idx.size(); i+=3) mesh.Indices << base+idx[i] << base+idx[i+1] << base+idx[i+2];
+            else if(operation == 5) //strip
+                for(int i=0; i+2<idx.size(); i++)
+                {
+                    if(i % 2 == 0) mesh.Indices << base+idx[i] << base+idx[i+1] << base+idx[i+2];
+                    else mesh.Indices << base+idx[i+1] << base+idx[i] << base+idx[i+2];
+                }
+            else if(operation == 6) //fan
+                for(int i=1; i+1<idx.size(); i++) mesh.Indices << base+idx[0] << base+idx[i] << base+idx[i+1];
+        }
+        else if(id >= 0x6000 && id <= 0xF000 && (id & 0x0FFF) == 0)
+        {
+            //skeleton link, bone assignments, LOD, bounds, name table, edge lists, poses, animations, ...
+            if(len < 6 || qint64(p) + len > size) break; //can't skip it: keep what was read
+            p += int(len);
+        }
+        else break; //end of the mesh data
     }
+    if(!ok && mesh.Error.isEmpty()) mesh.Error = QString("%1: cannot read the data at byte %2").arg(version.mid(1, version.size()-2)).arg(p);
     if(!ok || mesh.Positions.isEmpty() || mesh.Indices.isEmpty())
     {
         if(mesh.Error.isEmpty()) mesh.Error = "could not read the mesh";
