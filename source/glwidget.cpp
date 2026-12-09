@@ -1682,6 +1682,40 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
         setZRotation(zRot + 8 * dx);
         setDRotation(dRot + 8 * dy);
 
+    } else if (event->buttons() & Qt::MiddleButton) {
+
+        /* Creo style navigation:
+           middle button = rotate, Shift = pan, Ctrl = zoom */
+        if(event->modifiers() & Qt::ShiftModifier)
+        {
+            // Camera right/up vectors in world space: rows of the view rotation
+            QMatrix4x4 rotation;
+            rotation.rotate(xRot / 16.0f, 1, 0, 0);
+            rotation.rotate(zRot / 16.0f, 0, 0, 1);
+            QVector3D right = rotation.row(0).toVector3D();
+            QVector3D up = rotation.row(1).toVector3D();
+
+            // World units per pixel at the pivot: the view is 0.5*distance high
+            float unitsPerPixel = (0.5f * 10.0f * ZoomFactor) / qMax(1, yHeight);
+            QVector3D move = (right * dx - up * dy) * unitsPerPixel;
+
+            ViewOffsetX += move.x();
+            ViewOffsetY += move.y();
+            ViewOffsetZ += move.z();
+            updateGL();
+        }
+        else if(event->modifiers() & Qt::ControlModifier)
+        {
+            float NewZoom = ZoomFactor * (1.0f + dy * 0.005f);
+            if(NewZoom > 0.05f) ZoomFactor = NewZoom;
+            resizeGL(qRound(this->width()*devicePixelRatioF()), qRound(this->height()*devicePixelRatioF()));
+            updateGL();
+        }
+        else
+        {
+            setZRotation(zRot + 8 * dx);
+            setDRotation(dRot + 8 * dy);
+        }
     }
     //qDebug()<< "3D view "<< event->pos();
     lastPos = event->pos();
