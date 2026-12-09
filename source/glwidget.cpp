@@ -5,6 +5,7 @@
 #include <math.h>
 
 #include "glwidget.h"
+#include <QHash>
 #include "NodeBeam.h"
 
 
@@ -311,6 +312,9 @@ void GLWidget::draw()
         }
     }
 
+
+    /* Drawing the outer skin (cab triangles) of an imported RoR vehicle */
+    if(DrawTris && !NBPointer->RoRCab.isEmpty()) DrawRoRCab();
 
     /* Drawing beams */
     glColor4f(0.0f,0.4f,0.6f,1.0f);
@@ -930,6 +934,58 @@ void GLWidget::renderText3D(double x, double y, double z, const QString &str, co
     const double win_x = view[0] + (clip.x()/clip.w() + 1.0) * 0.5 * view[2];
     const double win_y = view[1] + (clip.y()/clip.w() + 1.0) * 0.5 * view[3];
     renderText(qRound(win_x / dpr), qRound(height() - win_y / dpr), str, font);
+}
+
+/* Draw the cab/submesh triangles of an imported Rigs of Rods vehicle as a
+   semi-transparent, flat shaded skin. Nodes are looked up by name because
+   the node list is rebuilt whenever the JBEAM text is parsed. */
+void GLWidget::DrawRoRCab()
+{
+    QHash<QString, int> NodeIndex;
+    NodeIndex.reserve(NBPointer->Nodes.size());
+    for(int i=0; i<NBPointer->Nodes.size(); i++) NodeIndex.insert(NBPointer->Nodes.at(i).NodeName, i);
+
+    const GLboolean lighting = glIsEnabled(GL_LIGHTING);
+    const GLboolean blend = glIsEnabled(GL_BLEND);
+    glDisable(GL_LIGHTING);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_DEPTH_TEST);
+    glDepthMask(GL_FALSE); //transparent: don't hide nodes and beams
+
+    const QVector3D LightDir = QVector3D(0.3f, 0.5f, 0.8f).normalized();
+
+    glBegin(GL_TRIANGLES);
+    for(int i=0; i<NBPointer->RoRCab.size(); i++)
+    {
+        const RoRCabTriangle &tri = NBPointer->RoRCab.at(i);
+        int id[3];
+        bool ok = true;
+        for(int k=0; k<3; k++)
+        {
+            id[k] = NodeIndex.value(tri.Node[k], -1);
+            if(id[k] < 0) ok = false;
+        }
+        if(!ok) continue;
+
+        QVector3D v[3];
+        for(int k=0; k<3; k++)
+            v[k] = QVector3D(NBPointer->Nodes.at(id[k]).locX, NBPointer->Nodes.at(id[k]).locY, NBPointer->Nodes.at(id[k]).locZ);
+
+        QVector3D normal = QVector3D::crossProduct(v[1]-v[0], v[2]-v[0]).normalized();
+        float shade = 0.45f + 0.55f*qAbs(QVector3D::dotProduct(normal, LightDir));
+
+        if(tri.Options.contains('c')) glColor4f(0.95f*shade, 0.70f*shade, 0.35f*shade, 0.35f); //contact
+        else if(tri.BackMesh) glColor4f(0.65f*shade, 0.70f*shade, 0.85f*shade, 0.35f);
+        else glColor4f(0.80f*shade, 0.85f*shade, 0.90f*shade, 0.35f);
+
+        for(int k=0; k<3; k++) glVertex3f(v[k].x(), v[k].y(), v[k].z());
+    }
+    glEnd();
+
+    glDepthMask(GL_TRUE);
+    if(!blend) glDisable(GL_BLEND);
+    if(lighting) glEnable(GL_LIGHTING);
 }
 
 void GLWidget::resizeGL(int width, int height)

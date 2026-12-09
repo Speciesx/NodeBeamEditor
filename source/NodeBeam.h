@@ -97,6 +97,15 @@ struct Beam
     void clear();
 };
 
+/* Triangle of a Rigs of Rods cab/submesh (outer skin), view only.
+   Stored by node name so it survives re-parsing of the JBEAM text. */
+struct RoRCabTriangle
+{
+    QString Node[3];
+    QString Options;   //e.g. "c" (contact), "b" (buoyant), "p", "u", ...
+    bool BackMesh;     //submesh has "backmesh" (drawn from both sides)
+};
+
 struct KeyValue
 {
     QString name;
@@ -220,6 +229,9 @@ class NodeBeam : public QObject
 
 public:
     bool EditorMode; //BeamNG <==> ROR axises
+
+    /* Cab triangles from the last Rigs of Rods import (outer skin) */
+    QVector <RoRCabTriangle> RoRCab;
     bool TextBoxoutdated;
 
     QVector<Node> Nodes;

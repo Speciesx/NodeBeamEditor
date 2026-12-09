@@ -104,6 +104,9 @@ void NodeBeam::ImportNBFile(const QString &fileName)
     // so that their lines are not parsed as beams
     QRegularExpression SectionKeyword("^[A-Za-z_][A-Za-z0-9_]*$");
 
+    RoRCab.clear();
+    int SubmeshStart = 0; //First cab triangle of the current submesh
+
     while(!in.atEnd())
     {
         CurrentLine = in.readLine().trimmed();
@@ -177,6 +180,21 @@ void NodeBeam::ImportNBFile(const QString &fileName)
             ParsingMode = 3;
         }
         else if (CurrentLine.length() == 0);
+        //Outer skin: submesh / texcoords / cab / backmesh
+        else if(CurrentLine == "submesh")
+        {
+            ParsingMode = 0;
+            SubmeshStart = RoRCab.size();
+        }
+        else if(CurrentLine == "cab")
+        {
+            ParsingMode = 21;
+        }
+        else if(CurrentLine == "backmesh")
+        {
+            ParsingMode = 0;
+            for(int i=SubmeshStart; i<RoRCab.size(); i++) RoRCab[i].BackMesh = true;
+        }
         else if(SectionKeyword.match(CurrentLine).hasMatch())
         {
             ParsingMode = 0;
@@ -349,6 +367,19 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
     if(ParsingMode==3)
     {
 
+    }
+    else if(ParsingMode == 21)
+    {
+        //Cab triangle: node1, node2, node3[, options]
+        QStringList fields = line.section(';', 0, 0).split(',');
+        if(fields.size() >= 3)
+        {
+            RoRCabTriangle tri;
+            for(int i=0; i<3; i++) tri.Node[i] = fields.at(i).trimmed();
+            tri.Options = (fields.size() >= 4) ? fields.at(3).trimmed() : QString();
+            tri.BackMesh = false;
+            RoRCab.append(tri);
+        }
     }
 
 }

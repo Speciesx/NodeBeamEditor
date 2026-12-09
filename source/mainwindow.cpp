@@ -393,6 +393,7 @@ void MainWindow::ShowContextMenu_Beams(const QPoint& position)
 void MainWindow::on_actionNew_triggered()
 {
     CurrentNodeBeam->clear();
+    CurrentNodeBeam->RoRCab.clear();
     for(int i=0; i<2; i++)
     {
         glWidgetViews[i]->updateGL();
@@ -1203,6 +1204,7 @@ void MainWindow::on_actionReload_triggered()
 /* Open file that was passed as command line argument */
 void MainWindow::OpenJBEAM_cmdargument(QString fileName)
 {
+    CurrentNodeBeam->RoRCab.clear();
     if (!fileName.isEmpty())
     {
         QFile file(fileName);
@@ -1364,6 +1366,7 @@ void MainWindow::on_pushButton_21_clicked()
 /* Open saved vehicle project from XML file */
 void MainWindow::on_actionOpen_triggered()
 {
+    CurrentNodeBeam->RoRCab.clear();
     QString fileName = QFileDialog::getOpenFileName(this);
     if (!fileName.isEmpty()) CurrentNodeBeam->OpenProject(fileName);
 
