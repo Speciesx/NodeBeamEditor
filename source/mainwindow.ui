@@ -2357,7 +2357,7 @@ QTabWidget::tab-bar {
                <property name="minimumSize">
                 <size>
                  <width>0</width>
-                 <height>170</height>
+                 <height>190</height>
                 </size>
                </property>
                <property name="title">
@@ -2496,10 +2496,10 @@ QTabWidget::tab-bar {
                <widget class="QLabel" name="label_9">
                 <property name="geometry">
                  <rect>
-                  <x>30</x>
-                  <y>120</y>
-                  <width>191</width>
-                  <height>16</height>
+                  <x>10</x>
+                  <y>164</y>
+                  <width>280</width>
+                  <height>20</height>
                  </rect>
                 </property>
                 <property name="text">

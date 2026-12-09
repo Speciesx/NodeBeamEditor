@@ -276,6 +276,9 @@ private:
     void SaveRoRViewOptions();
     QPointer<QDialog> RoRViewDialog;
     QPointer<QLabel> RoRViewSummary;
+    /* "RoR" tab: tree of the imported Rigs of Rods components */
+    QTreeWidget *RoRTree = nullptr;
+    void UpdateRoRTree();
 
     /* Undo / redo: snapshots of all JBEAM text widgets */
     void UndoCheckpoint();

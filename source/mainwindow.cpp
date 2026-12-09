@@ -14,6 +14,9 @@
 #include <QDoubleSpinBox>
 #include <QPushButton>
 #include <QTimer>
+#include <QHeaderView>
+#include <QSignalBlocker>
+#include <QSet>
 #include <QKeyEvent>
 #include <QMenuBar>
 #include <QSettings>
@@ -306,6 +309,52 @@ MainWindow::MainWindow(QWidget *parent) :
 
     //Rigs of Rods display options (stored in editor.ini)
     LoadRoRViewOptions();
+
+    //"RoR" tab: imported Rigs of Rods components. Category check boxes switch
+    //the display, clicking an entry selects its nodes.
+    RoRTree = new QTreeWidget;
+    RoRTree->setColumnCount(2);
+    RoRTree->setHeaderLabels(QStringList() << tr("Component") << tr("Details"));
+    RoRTree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    ui->tabWidget->addTab(RoRTree, tr("RoR"));
+    QObject::connect(RoRTree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *item, int column)
+    {
+        if(column != 0 || item->parent()) return;
+        bool *option = reinterpret_cast<bool*>(item->data(0, Qt::UserRole + 1).value<quintptr>());
+        if(!option) return;
+        *option = (item->checkState(0) == Qt::Checked);
+        SaveRoRViewOptions();
+        RefreshGLViews();
+    });
+    QObject::connect(RoRTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item, int)
+    {
+        QStringList names = item->data(0, Qt::UserRole).toStringList();
+        if(names.isEmpty()) return;
+        QHash<QString, int> index;
+        for(int i=0; i<CurrentNodeBeam->Nodes.size(); i++) index.insert(CurrentNodeBeam->Nodes.at(i).NodeName, i);
+        CurrentNodeBeam->SelectedNodes.clear();
+        for(int i=0; i<names.size(); i++)
+        {
+            int id = index.value(names.at(i), -1);
+            if(id >= 0 && !CurrentNodeBeam->SelectedNodes.contains(id)) CurrentNodeBeam->SelectedNodes.append(id);
+        }
+        CurrentNodeBeam->SelectedNodes2 = CurrentNodeBeam->SelectedNodes;
+        StatusBar_info->setText(tr("Selected nodes: %1").arg(names.join(", ")));
+        RefreshGLViews();
+    });
+    UpdateRoRTree();
+
+    //View menu: show a page of the left tab widget (Beams/Script had no function)
+    auto showLeftTab = [this](const QString &title)
+    {
+        LeftStackWidget->setCurrentWidget(ui->tabWidget);
+        for(int i=0; i<ui->tabWidget->count(); i++)
+            if(ui->tabWidget->tabText(i) == title) ui->tabWidget->setCurrentIndex(i);
+    };
+    QObject::connect(ui->actionBeams, &QAction::triggered, this, [showLeftTab]() { showLeftTab("Beams"); });
+    QObject::connect(ui->actionScript, &QAction::triggered, this, [showLeftTab]() { showLeftTab("Script"); });
+    QAction *rorTreeAction = ui->menuView->addAction(tr("RoR components"));
+    QObject::connect(rorTreeAction, &QAction::triggered, this, [showLeftTab]() { showLeftTab("RoR"); });
     QAction *rorViewAction = ui->menuView->addAction(tr("Rigs of Rods display options..."));
     QObject::connect(rorViewAction, &QAction::triggered, this, [this]() { ShowRoRViewOptions(); });
 
@@ -441,6 +490,7 @@ void MainWindow::on_actionNew_triggered()
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->clear();
     CurrentNodeBeam->ClearRoRVisuals();
+    UpdateRoRTree();
     for(int i=0; i<2; i++)
     {
         glWidgetViews[i]->updateGL();
@@ -472,6 +522,7 @@ void MainWindow::on_actionImport_Rigs_of_Rods_triggered()
         AppSettings->appsett->sync();
         CurrentNodeBeam->ImportNBFile(fileName);
         if(RoRViewSummary) RoRViewSummary->setText(CurrentNodeBeam->RoRVisualSummary());
+        UpdateRoRTree();
     }
 
     MainNodeBeamUpdated();
@@ -1264,6 +1315,7 @@ void MainWindow::OpenJBEAM_cmdargument(QString fileName)
 {
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->ClearRoRVisuals();
+    UpdateRoRTree();
     if (!fileName.isEmpty())
     {
         QFile file(fileName);
@@ -1427,6 +1479,7 @@ void MainWindow::on_actionOpen_triggered()
 {
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->ClearRoRVisuals();
+    UpdateRoRTree();
     QString fileName = QFileDialog::getOpenFileName(this);
     if (!fileName.isEmpty()) CurrentNodeBeam->OpenProject(fileName);
 
@@ -3244,6 +3297,152 @@ void MainWindow::on_toolButton_32_clicked()
 }
 
 /* Refresh all open gl views */
+/* Fill the "RoR" tab with the imported Rigs of Rods components */
+void MainWindow::UpdateRoRTree()
+{
+    if(!RoRTree) return;
+    const RoRExtras &e = CurrentNodeBeam->RoRExtra;
+    RoRViewOptions &o = CurrentNodeBeam->RoRView;
+
+    //Remember which categories were expanded
+    QSet<QString> expanded;
+    for(int i=0; i<RoRTree->topLevelItemCount(); i++)
+        if(RoRTree->topLevelItem(i)->isExpanded()) expanded.insert(RoRTree->topLevelItem(i)->data(0, Qt::UserRole + 2).toString());
+
+    QSignalBlocker blocker(RoRTree);
+    RoRTree->clear();
+
+    auto category = [&](const QString &key, const QString &title, int count, bool *option) -> QTreeWidgetItem*
+    {
+        if(count == 0) return nullptr;
+        QTreeWidgetItem *cat = new QTreeWidgetItem(RoRTree);
+        cat->setText(0, QString("%1 (%2)").arg(title).arg(count));
+        cat->setData(0, Qt::UserRole + 2, key);
+        if(option)
+        {
+            cat->setFlags(cat->flags() | Qt::ItemIsUserCheckable);
+            cat->setCheckState(0, *option ? Qt::Checked : Qt::Unchecked);
+            cat->setData(0, Qt::UserRole + 1, QVariant::fromValue(reinterpret_cast<quintptr>(option)));
+        }
+        cat->setExpanded(expanded.contains(key));
+        return cat;
+    };
+    auto child = [](QTreeWidgetItem *cat, const QString &name, const QString &details, const QStringList &nodes)
+    {
+        QTreeWidgetItem *it = new QTreeWidgetItem(cat);
+        it->setText(0, name);
+        it->setText(1, details);
+        it->setToolTip(1, details);
+        it->setData(0, Qt::UserRole, nodes);
+    };
+    auto n = [](float v) { return QString::number(v, 'g', 4); };
+
+    //Skin
+    if(QTreeWidgetItem *cat = category("cab", tr("Skin triangles"), CurrentNodeBeam->RoRCab.size(), &o.Cab))
+    {
+        int back = 0, contact = 0;
+        for(int i=0; i<CurrentNodeBeam->RoRCab.size(); i++)
+        {
+            if(CurrentNodeBeam->RoRCab.at(i).BackMesh) back++;
+            if(CurrentNodeBeam->RoRCab.at(i).Options.contains('c')) contact++;
+        }
+        child(cat, tr("backmesh"), QString::number(back), QStringList());
+        child(cat, tr("contact (c)"), QString::number(contact), QStringList());
+    }
+
+    //Wheels
+    if(QTreeWidgetItem *cat = category("wheels", tr("Wheels"), e.Wheels.size(), &o.Wheels))
+    {
+        for(int i=0; i<e.Wheels.size(); i++)
+        {
+            const RoRWheel &w = e.Wheels.at(i);
+            QStringList flags;
+            if(w.Braking) flags << tr("braked");
+            if(w.Propulsion) flags << tr("driven");
+            QString details = QString("%1, nodes %2-%3, r=%4 m, w=%5 m").arg(w.Kind, w.Node1, w.Node2, n(w.Radius), n(w.Width));
+            if(w.RimRadius > 0.0f) details += QString(", rim %1 m").arg(n(w.RimRadius));
+            if(!flags.isEmpty()) details += ", " + flags.join(", ");
+            child(cat, tr("Wheel %1").arg(i+1), details, QStringList() << w.Node1 << w.Node2 << w.Arm);
+        }
+    }
+    if(QTreeWidgetItem *cat = category("axles", tr("Axles"), e.Axles.size(), &o.Axles))
+        for(int i=0; i<e.Axles.size(); i++)
+        {
+            const RoRAxle &a = e.Axles.at(i);
+            child(cat, tr("Axle %1").arg(i+1), QString("w1(%1 %2) - w2(%3 %4)").arg(a.Wheel1[0], a.Wheel1[1], a.Wheel2[0], a.Wheel2[1]),
+                  QStringList() << a.Wheel1[0] << a.Wheel1[1] << a.Wheel2[0] << a.Wheel2[1]);
+        }
+
+    //Aerodynamics and propulsion
+    if(QTreeWidgetItem *cat = category("wings", tr("Wings"), e.Wings.size(), &o.Wings))
+        for(int i=0; i<e.Wings.size(); i++)
+        {
+            const RoRWing &w = e.Wings.at(i);
+            static const QHash<QChar, QString> types = {{'n', "fixed"}, {'a', "aileron right"}, {'b', "aileron left"},
+                                                        {'f', "flap"}, {'e', "elevator"}, {'r', "rudder"}};
+            QStringList nodes;
+            for(int k=0; k<8; k++) nodes << w.Node[k];
+            child(cat, tr("Wing %1: %2").arg(i+1).arg(types.value(w.Type, QString(w.Type))),
+                  QString("%1, %2..%3 deg, %4").arg(nodes.join(","), n(w.MinDeflection), n(w.MaxDeflection), w.Airfoil), nodes);
+        }
+    if(QTreeWidgetItem *cat = category("props", tr("Propellers"), e.Propellers.size(), &o.Propellers))
+        for(int i=0; i<e.Propellers.size(); i++)
+        {
+            const RoRPropeller &p = e.Propellers.at(i);
+            child(cat, tr("Propeller %1").arg(i+1), QString("%1, ref %2, back %3, %4 kW").arg(p.Kind, p.Ref, p.Back, n(p.Power)),
+                  QStringList() << p.Ref << p.Back << p.Blade[0] << p.Blade[1] << p.Blade[2] << p.Blade[3]);
+        }
+    if(QTreeWidgetItem *cat = category("jets", tr("Turbojets"), e.Turbojets.size(), &o.Turbojets))
+        for(int i=0; i<e.Turbojets.size(); i++)
+        {
+            const RoRTurbojet &j = e.Turbojets.at(i);
+            child(cat, tr("Turbojet %1").arg(i+1), QString("front %1, back %2, %3 kN, d %4/%5 m").arg(j.Front, j.Back, n(j.DryThrust), n(j.FrontDiameter), n(j.BackDiameter)),
+                  QStringList() << j.Front << j.Back << j.Side);
+        }
+    if(QTreeWidgetItem *cat = category("fusedrag", tr("Fuselage drag"), e.FuseDrags.size(), &o.FuseDrag))
+        for(int i=0; i<e.FuseDrags.size(); i++)
+        {
+            const RoRFuseDrag &d = e.FuseDrags.at(i);
+            child(cat, tr("Fusedrag %1").arg(i+1), QString("%1-%2, width %3").arg(d.Front, d.Back, d.Width > 0.0f ? n(d.Width) + " m" : QString("autocalc")),
+                  QStringList() << d.Front << d.Back);
+        }
+    if(QTreeWidgetItem *cat = category("screwprops", tr("Boat propellers"), e.Screwprops.size(), &o.Screwprops))
+        for(int i=0; i<e.Screwprops.size(); i++)
+        {
+            const RoRScrewprop &p = e.Screwprops.at(i);
+            child(cat, tr("Screwprop %1").arg(i+1), QString("ref %1, back %2, %3 kW").arg(p.Ref, p.Back, n(p.Power)),
+                  QStringList() << p.Ref << p.Back << p.Top);
+        }
+
+    //Meshes and lights
+    int props = 0, flexbodies = 0;
+    for(int i=0; i<e.MeshMarkers.size(); i++) { if(e.MeshMarkers.at(i).Flexbody) flexbodies++; else props++; }
+    QTreeWidgetItem *propCat = category("propmeshes", tr("Props"), props, &o.PropMarkers);
+    QTreeWidgetItem *flexCat = category("flexbodies", tr("Flexbodies"), flexbodies, &o.FlexbodyMarkers);
+    for(int i=0; i<e.MeshMarkers.size(); i++)
+    {
+        const RoRMeshMarker &m = e.MeshMarkers.at(i);
+        child(m.Flexbody ? flexCat : propCat, m.Mesh, QString("ref %1, x %2, y %3, offset %4/%5/%6")
+              .arg(m.Ref, m.X, m.Y, n(m.OffsetX), n(m.OffsetY), n(m.OffsetZ)), QStringList() << m.Ref << m.X << m.Y);
+    }
+    if(QTreeWidgetItem *cat = category("flares", tr("Flares"), e.Flares.size(), &o.Flares))
+        for(int i=0; i<e.Flares.size(); i++)
+        {
+            const RoRFlare &f = e.Flares.at(i);
+            static const QHash<QChar, QString> types = {{'f', "headlight"}, {'b', "brake light"}, {'l', "blinker left"},
+                                                        {'r', "blinker right"}, {'R', "reverse light"}, {'u', "user"}};
+            child(cat, tr("Flare %1: %2").arg(i+1).arg(types.value(f.Type, QString(f.Type))),
+                  QString("ref %1, x %2, y %3").arg(f.Ref, f.X, f.Y), QStringList() << f.Ref << f.X << f.Y);
+        }
+
+    if(RoRTree->topLevelItemCount() == 0)
+    {
+        QTreeWidgetItem *it = new QTreeWidgetItem(RoRTree);
+        it->setText(0, tr("No Rigs of Rods components"));
+        it->setText(1, tr("File > Import Rigs of Rods"));
+    }
+}
+
 /* All Rigs of Rods display options, for load/save in editor.ini */
 #define ROR_VIEW_FIELDS(X) \
     X(Cab) X(CabOpacity) X(Wheels) X(WheelsSolid) X(WheelArms) X(Axles) X(WheelSegments) \
@@ -3292,7 +3491,7 @@ void MainWindow::ShowRoRViewOptions()
     dlg->setWindowTitle(tr("Rigs of Rods display options"));
     RoRViewDialog = dlg;
 
-    auto changed = [this]() { SaveRoRViewOptions(); RefreshGLViews(); };
+    auto changed = [this]() { SaveRoRViewOptions(); RefreshGLViews(); UpdateRoRTree(); };
     auto addCheck = [&](QFormLayout *l, const QString &text, bool *target)
     {
         QCheckBox *cb = new QCheckBox(text);
@@ -3393,6 +3592,7 @@ void MainWindow::ShowRoRViewOptions()
         CurrentNodeBeam->RoRView = RoRViewOptions();
         SaveRoRViewOptions();
         RefreshGLViews();
+        UpdateRoRTree();
         dlg->close();
         QTimer::singleShot(0, this, [this]() { ShowRoRViewOptions(); });
     });
