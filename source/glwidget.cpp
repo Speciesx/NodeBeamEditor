@@ -586,7 +586,7 @@ void GLWidget::RenderTextInScene(bool names)
                     if(NBPointer->Nodes[i3].GlobalID == NBPointer->ActiveNode);
                     else;
 
-                    renderText(NBPointer->Nodes[i3].locX, NBPointer->Nodes[i3].locY+0.02f, NBPointer->Nodes[i3].locZ, NBPointer->Nodes[i3].NodeName, QFont( "times", 10, QFont::Normal, 0 ));
+                    renderText3D(NBPointer->Nodes[i3].locX, NBPointer->Nodes[i3].locY+0.02f, NBPointer->Nodes[i3].locZ, NBPointer->Nodes[i3].NodeName, QFont( "times", 10, QFont::Normal, 0 ));
                     painter.end();
                 }
                 i3++;
@@ -608,7 +608,7 @@ void GLWidget::RenderTextInScene(bool names)
                     if(NBPointer->Nodes[i3].GlobalID == NBPointer->ActiveNode);
                     else;
 
-                    renderText(NBPointer->Nodes[i3].locX, NBPointer->Nodes[i3].locY+0.02f, NBPointer->Nodes[i3].locZ, QString::number(NBPointer->Nodes[i3].GlobalID), QFont( "times", 10, QFont::Normal, 0 ));
+                    renderText3D(NBPointer->Nodes[i3].locX, NBPointer->Nodes[i3].locY+0.02f, NBPointer->Nodes[i3].locZ, QString::number(NBPointer->Nodes[i3].GlobalID), QFont( "times", 10, QFont::Normal, 0 ));
                     painter.end();
                 }
                 i3++;
@@ -905,6 +905,31 @@ void GLWidget::paintGL()
 
     QGLWidget::swapBuffers();
 
+}
+
+/* Draw text at a 3D position.
+   QGLWidget::renderText(x, y, z, ...) truncates the device pixel ratio to an
+   integer (Qt 5.15), so with 150% display scaling the labels end up 1.5x too
+   far from the origin. Project the point ourselves and use the 2D overload,
+   which works in logical pixels. */
+void GLWidget::renderText3D(double x, double y, double z, const QString &str, const QFont &font)
+{
+    GLdouble model[16], proj[16];
+    GLint view[4];
+    glGetDoublev(GL_MODELVIEW_MATRIX, model);
+    glGetDoublev(GL_PROJECTION_MATRIX, proj);
+    glGetIntegerv(GL_VIEWPORT, view);
+
+    // OpenGL matrices are column-major, QMatrix4x4(const float*) is row-major
+    float m[16], p[16];
+    for(int i=0; i<16; i++) { m[i] = float(model[i]); p[i] = float(proj[i]); }
+    QVector4D clip = QMatrix4x4(p).transposed() * QMatrix4x4(m).transposed() * QVector4D(float(x), float(y), float(z), 1.0f);
+    if(clip.w() <= 0.0f) return; // behind the camera
+
+    const qreal dpr = devicePixelRatioF();
+    const double win_x = view[0] + (clip.x()/clip.w() + 1.0) * 0.5 * view[2];
+    const double win_y = view[1] + (clip.y()/clip.w() + 1.0) * 0.5 * view[3];
+    renderText(qRound(win_x / dpr), qRound(height() - win_y / dpr), str, font);
 }
 
 void GLWidget::resizeGL(int width, int height)
