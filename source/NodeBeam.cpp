@@ -235,16 +235,27 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
         else if(line.indexOf("set_node_defaults")!=-1);
         else
         {
-            // RoR is Y-up, the editor is Z-up. ExportRoR() always writes
-            // (locY, locZ, locX), so always read it back the same way.
             QString data = line.section(';', 0, 0);
             QStringList fields = data.split(',');
             if(fields.size() >= 4)
             {
                 TempNode.NodeName = fields.at(0).trimmed();
-                TempNode.locY = fields.at(1).trimmed().toFloat();
-                TempNode.locZ = fields.at(2).trimmed().toFloat();
-                TempNode.locX = fields.at(3).trimmed().toFloat();
+                const float x = fields.at(1).trimmed().toFloat();
+                const float y = fields.at(2).trimmed().toFloat();
+                const float z = fields.at(3).trimmed().toFloat();
+                if(EditorMode == 1)
+                {
+                    //Rigs of Rods axises (set in the editor properties)
+                    TempNode.locY = x;
+                    TempNode.locZ = y;
+                    TempNode.locX = z;
+                }
+                else
+                {
+                    TempNode.locX = x;
+                    TempNode.locY = y;
+                    TempNode.locZ = z;
+                }
                 TempNode.Properties = (fields.size() >= 5) ? fields.mid(4).join(",").remove(' ') : QString();
                 AddNode();
             }
