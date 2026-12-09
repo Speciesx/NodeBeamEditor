@@ -80,6 +80,7 @@ LUA_C = $$files($$PWD/lua/*.c)
 SOURCES += $$LUA_C
 DEFINES += LUA_COMPAT_ALL
 win32: DEFINES += _CRT_SECURE_NO_WARNINGS
+win32: LIBS += -lopengl32
 unix {
     DEFINES += LUA_USE_LINUX
     LIBS += -ldl
