@@ -2,6 +2,7 @@
 #include <QtOpenGL>
 #include <QMatrix4x4>
 #include <QQuaternion>
+#include <QFontMetrics>
 #include <QHash>
 
 #include <math.h>
@@ -104,6 +105,12 @@ GLWidget::GLWidget(QGLContext *context, QWidget *parent,
     DegreeToRadiansRatio = (2*pii)/360; //One degree is this many radians
     RectSelect = 0;
     Select_AddToSelection=0;
+    PointerSelect = 0;
+    HighlightBeam = -1;
+    MoveAxis = 0;
+    MoveStartParam = 0.0f;
+    MoveDelta = 0.0f;
+    CursorPickingPass = 0;
 
     MovingNodes=0;
     ScalingNodes=0;
@@ -394,6 +401,27 @@ void GLWidget::draw()
 
     }
     glEnd();
+
+    /* Selected beams (orange) and the beam under the mouse (yellow) */
+    if(!NBPointer->SelectedBeams.isEmpty() || HighlightBeam >= 0)
+    {
+        glLineWidth(4);
+        glBegin(GL_LINES);
+        for(int k=-1; k<NBPointer->SelectedBeams.size(); k++)
+        {
+            int b = k < 0 ? HighlightBeam : NBPointer->SelectedBeams.at(k);
+            if(b < 0 || b >= NBPointer->Beams.size()) continue;
+            if(k < 0) glColor4f(1.0f, 1.0f, 0.0f, 1.0f);
+            else glColor4f(1.0f, 0.55f, 0.0f, 1.0f);
+            int Bnode1 = NBPointer->Beams[b].Node1GlobalID;
+            int Bnode2 = NBPointer->Beams[b].Node2GlobalID;
+            if(Bnode1 < 0 || Bnode2 < 0 || Bnode1 >= NodeAmount || Bnode2 >= NodeAmount) continue;
+            glVertex3f(NBPointer->Nodes[Bnode1].locX, NBPointer->Nodes[Bnode1].locY, NBPointer->Nodes[Bnode1].locZ);
+            glVertex3f(NBPointer->Nodes[Bnode2].locX, NBPointer->Nodes[Bnode2].locY, NBPointer->Nodes[Bnode2].locZ);
+        }
+        glEnd();
+        glLineWidth(2);
+    }
     glLineWidth(5);
     glBegin(GL_LINES);
     //Suggesting beam to be placed, when node detected
@@ -905,6 +933,20 @@ void GLWidget::paintGL()
     else if(ShowArrows); //DrawAxisArrows();
     glColor3f(0.6, 0.6, 0.6);  //Set text color
     renderText(10, yHeight-20, TextOverlay, QFont( "Arial", 14, QFont::Bold, 0 ) );
+
+    if(MoveAxis > 0)
+    {
+        const char *names[] = {"", "X", "Y", "Z"};
+        QString t = QString("%1 %2%3 m").arg(QString::fromUtf8("\u0394") + names[MoveAxis])
+                    .arg(MoveDelta >= 0.0f ? "+" : "").arg(MoveDelta, 0, 'f', 3);
+        const QFont font("Arial", 11, QFont::Bold);
+        const int tw = QFontMetrics(font).horizontalAdvance(t);
+        int tx = MouseNow.x() + 18;
+        if(tx + tw > xWidth - 4) tx = MouseNow.x() - 18 - tw; //keep it inside the view
+        int ty = qBound(16, MouseNow.y() + 6, yHeight - 6);
+        glColor3f(1.0f, 0.95f, 0.4f);
+        renderText(tx, ty, t, font);
+    }
 
     if(ShowNodeNumbers) RenderTextInScene(1);
     else if(ShowNodeNumbers1) RenderTextInScene(0);
@@ -1758,22 +1800,44 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
                 PickedNode1=9999;
             }
         }
-        /* Check if user has dragged the move arrows */
-        //Lock the moving until mouse is released.
+        PressPos = event->pos();
+        MouseNow = event->pos();
+        /* Move arrows: drag along the clicked axis (Creo style). Clicking
+           elsewhere selects a node or beam, like the Select tool. */
         if(MovingNodes>0)
         {
-            if(Moving3D_Mode == 1)
+            float param = 0.0f;
+            if(Moving3D_Mode >= 1 && Moving3D_Mode <= 3 && !NBPointer->SelectedNodes.isEmpty())
             {
-                Moving3D_ModeX = 1;
+                MoveStartCenter = NBPointer->SelectionCenterPos;
+                if(AxisParamAt(event->pos(), Moving3D_Mode, param))
+                {
+                    MoveAxis = Moving3D_Mode;
+                    MoveStartParam = param;
+                    MoveDelta = 0.0f;
+                    MoveStartPos.clear();
+                    for(int i=0; i<NBPointer->SelectedNodes.size(); i++)
+                    {
+                        const Node &n = NBPointer->Nodes.at(NBPointer->SelectedNodes.at(i));
+                        MoveStartPos.append(QVector3D(n.locX, n.locY, n.locZ));
+                    }
+                }
+                else TextOverlay = "This axis points at the camera - rotate the view to move along it";
             }
-            else if(Moving3D_Mode == 2)
+            else if(Moving3D_Mode == 0)
             {
-                Moving3D_ModeY = 1;
+                int node, beam;
+                PickAt(event->pos(), node, beam);
+                int mode = (event->modifiers() & Qt::ControlModifier) ? 2 : ((event->modifiers() & Qt::ShiftModifier) ? 1 : 0);
+                emit Picked3D(node, beam, mode);
             }
-            else if(Moving3D_Mode == 3)
-            {
-                Moving3D_ModeZ = 1;
-            }
+        }
+        else if(PointerSelect)
+        {
+            int node, beam;
+            PickAt(event->pos(), node, beam);
+            int mode = (event->modifiers() & Qt::ControlModifier) ? 2 : ((event->modifiers() & Qt::ShiftModifier) ? 1 : 0);
+            emit Picked3D(node, beam, mode);
         }
         else if(ScalingNodes>0)
         {
@@ -1925,6 +1989,7 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
             RectSelect = 2;
             RectSelect_start.setX(event->x());
             RectSelect_start.setY(event->y());
+            RectSelect_end = RectSelect_start;
         }
 
     }
@@ -1986,9 +2051,54 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
     int dx = event->x() - lastPos.x();
     int dy = event->y() - lastPos.y();
 
+    MouseNow = event->pos();
+    /* Hover: highlight the node/beam or the move arrow under the mouse */
+    if(event->buttons() == Qt::NoButton)
+    {
+        if(PointerSelect || (MovingNodes > 0 && Moving3D_Mode == 0))
+        {
+            int node, beam;
+            PickAt(event->pos(), node, beam);
+            HighlightNode = node >= 0 ? node : 99999;
+            if(beam != HighlightBeam || node >= 0) HighlightBeam = beam;
+            updateGL();
+        }
+        else if(MovingNodes > 0)
+        {
+            HighlightBeam = -1;
+            lastPos = event->pos();
+            updateGL(); //picking pass finds the arrow under the mouse
+        }
+    }
+
     if (event->buttons() & Qt::LeftButton) {
 
-        if(MovingNodes==2)
+        if(MoveAxis > 0)
+        {
+            float param = 0.0f;
+            if(AxisParamAt(event->pos(), MoveAxis, param))
+            {
+                float delta = param - MoveStartParam;
+                //Ctrl: 0.1 m steps, otherwise 1 mm
+                const float step = ManipulateByStep || (event->modifiers() & Qt::ControlModifier) ? 0.1f : 0.001f;
+                delta = qRound(delta/step)*step;
+                MoveDelta = delta;
+                const QVector3D offset = AxisVector(MoveAxis)*delta;
+                for(int i=0; i<NBPointer->SelectedNodes.size() && i<MoveStartPos.size(); i++)
+                {
+                    Node &n = NBPointer->Nodes[NBPointer->SelectedNodes[i]];
+                    n.locX = MoveStartPos.at(i).x() + offset.x();
+                    n.locY = MoveStartPos.at(i).y() + offset.y();
+                    n.locZ = MoveStartPos.at(i).z() + offset.z();
+                }
+                NBPointer->Editing3D_CalculateSelectionCenter();
+                const char *names[] = {"", "X", "Y", "Z"};
+                TextOverlay = QString("Move %1: %2%3 m").arg(names[MoveAxis]).arg(delta >= 0.0f ? "+" : "").arg(delta, 0, 'f', 3);
+                NBPointer->TextBoxoutdated=1;
+            }
+            updateGL();
+        }
+        else if(MovingNodes==2)
         {
             MovingNodes_CalculateMove(event);
 
@@ -2235,10 +2345,10 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
         }
         else if(RectSelect > 0)
         {
-            updateGL();
             /* 3D Rectangle selection ends */
             RectSelect_end.setX(event->x());
             RectSelect_end.setY(event->y());
+            updateGL();
             QPoint x1;
             QPoint y1;
 
@@ -2322,6 +2432,14 @@ void GLWidget::mouseReleaseEvent(QMouseEvent *event)
         if(MovingNodes>0)
         {
             /* User has released the mouse, => stop moving nodes */
+            if(MoveAxis > 0)
+            {
+                const char *names[] = {"", "X", "Y", "Z"};
+                TextOverlay = QString("Moved %1: %2%3 m").arg(names[MoveAxis]).arg(MoveDelta >= 0.0f ? "+" : "").arg(MoveDelta, 0, 'f', 3);
+                MoveAxis = 0;
+                MoveStartPos.clear();
+                updateGL();
+            }
             Moving3D_ModeX = 0;
             Moving3D_ModeY = 0;
             Moving3D_ModeZ = 0;
@@ -2366,10 +2484,11 @@ void GLWidget::mouseReleaseEvent(QMouseEvent *event)
             RectSel_3 = RayTraceVector(y1.x(), y1.y());
             RectSel_4 = RayTraceVector(RectSelect_end.x(), RectSelect_end.y());
 
-            NBPointer->SelectNodes3D(RectSel_1, RectSel_2, RectSel_3, RectSel_4, campos, Select_AddToSelection);
+            NBPointer->SelectNodes3D(RectSel_1, RectSel_2, RectSel_3, RectSel_4, campos,
+                                     Select_AddToSelection || (event->modifiers() & Qt::ShiftModifier));
             NBPointer->Editing3D_CalculateSelectionCenter();
-            updateGL();
             RectSelect = 1;
+            updateGL();
         }
 
         //qDebug() << "Left released";
@@ -2431,188 +2550,104 @@ void GLWidget::DrawWheel(float radius, float width, int rays)
 /* Draw arrows for X, Y and Z axis */
 void GLWidget::Draw3DCursor()
 {
+    /* Move cursor: thin shafts with small cone tips. The axis under the
+       mouse (or the one being dragged) is yellow. In the picking pass each
+       axis is drawn as a thicker solid in a pure color, so the thin arrows
+       are still easy to grab. */
+    const GLboolean lighting = glIsEnabled(GL_LIGHTING);
+    glDisable(GL_LIGHTING);
     glPushMatrix();
 
-    GLfloat centerx = NBPointer->SelectionCenterPos.x();
-    GLfloat centery = NBPointer->SelectionCenterPos.y();
-    GLfloat centerz = NBPointer->SelectionCenterPos.z();
-    glTranslatef(centerx, centery, centerz);
-    glScalef(ZoomFactor,ZoomFactor,ZoomFactor);
+    QVector3D center = NBPointer->SelectionCenterPos;
+    if(MoveAxis > 0) center = MoveStartCenter + AxisVector(MoveAxis)*MoveDelta;
+    glTranslatef(center.x(), center.y(), center.z());
+    const float s = 0.6f*ZoomFactor;
+    glScalef(s, s, s);
 
-    glBegin(GL_TRIANGLES);
-    glColor3f(1.0, 0.0, 0.0);
-
-
-    //X-Arrow
-    glVertex3f(0.9, -0.05, 0.05);
-    glVertex3f(1, 0, 0);
-    glVertex3f(0.9, 0.05, 0.05);
-
-    glVertex3f(0.9, 0.05, -0.05);
-    glVertex3f(1, 0, 0);
-    glVertex3f(0.9, -0.05, -0.05);
-
-    glVertex3f(0.9, -0.05, -0.05);
-    glVertex3f(1, 0, 0);
-    glVertex3f(0.9, -0.05, 0.05);
-
-    glVertex3f(0.9, 0.05, 0.05);
-    glVertex3f(1, 0, 0);
-    glVertex3f(0.9, 0.05, -0.05);
-
-    glVertex3f(0.9, 0.05, 0.05);
-    glVertex3f(0.9, 0.05, -0.05);
-    glVertex3f(0.9, -0.05, 0.05);
-    glVertex3f(0.9, -0.05, 0.05);
-    glVertex3f(0.9, 0.05, -0.05);
-    glVertex3f(0.9, -0.05, -0.05);
-    glEnd();
-
-    //Tall arrow
-    glBegin(GL_TRIANGLES);
-    glColor3f(1.0, 0.0, 0.0);
-    glVertex3f(0.1, -0.05, 0.05);
-    glVertex3f(1, 0, 0);
-    glVertex3f(0.1, 0.05, 0.05);
-
-    glVertex3f(0.1, 0.05, -0.05);
-    glVertex3f(1, 0, 0);
-    glVertex3f(0.1, -0.05, -0.05);
-
-    glVertex3f(0.1, -0.05, -0.05);
-    glVertex3f(1, 0, 0);
-    glVertex3f(0.1, -0.05, 0.05);
-
-    glVertex3f(0.1, 0.05, 0.05);
-    glVertex3f(1, 0, 0);
-    glVertex3f(0.1, 0.05, -0.05);
-
-    glVertex3f(0.1, 0.05, 0.05);
-    glVertex3f(0.1, 0.05, -0.05);
-    glVertex3f(0.1, -0.05, 0.05);
-    glVertex3f(0.1, -0.05, 0.05);
-    glVertex3f(0.1, 0.05, -0.05);
-    glVertex3f(0.1, -0.05, -0.05);
-
-    glEnd();
-    //Y-Arrow
-
-    glBegin(GL_TRIANGLES);
-    glColor3f(0.0, 1.0, 0.0);
-
-    glVertex3f(0.05, 0.9, 0.05);
-    glVertex3f(0, 1, 0);
-    glVertex3f(-0.05, 0.9, 0.05);
-
-    glVertex3f(-0.05, 0.9, -0.05);
-    glVertex3f(0, 1, 0);
-    glVertex3f(0.05,0.9,  -0.05);
-
-    glVertex3f(-0.05,0.9,  0.05);
-    glVertex3f(0, 1, 0);
-    glVertex3f(-0.05, 0.9, -0.05);
-
-    glVertex3f(0.05, 0.9, -0.05);
-    glVertex3f(0, 1, 0);
-    glVertex3f(0.05, 0.9, 0.05);
-
-    glVertex3f(-0.05, 0.9, 0.05);
-    glVertex3f(0.05, 0.9, -0.05);
-    glVertex3f(0.05, 0.9, 0.05);
-    glVertex3f(-0.05, 0.9, -0.05);
-    glVertex3f(0.05, 0.9, -0.05);
-    glVertex3f(-0.05, 0.9, 0.05);
-
-    glEnd();
-
-    //Tall arrow
-    glBegin(GL_TRIANGLES);
-    glColor3f(0.0, 1.0, 0.0);
-
-    glVertex3f(0.05, 0.1, 0.05);
-    glVertex3f(0, 1, 0);
-    glVertex3f(-0.05, 0.1, 0.05);
-
-    glVertex3f(-0.05, 0.1, -0.05);
-    glVertex3f(0, 1, 0);
-    glVertex3f(0.05,0.1,  -0.05);
-
-    glVertex3f(-0.05,0.1,  0.05);
-    glVertex3f(0, 1, 0);
-    glVertex3f(-0.05, 0.1, -0.05);
-
-    glVertex3f(0.05, 0.1, -0.05);
-    glVertex3f(0, 1, 0);
-    glVertex3f(0.05, 0.1, 0.05);
-
-    glVertex3f(-0.05, 0.1, 0.05);
-    glVertex3f(0.05, 0.1, -0.05);
-    glVertex3f(0.05, 0.1, 0.05);
-    glVertex3f(-0.05, 0.1, -0.05);
-    glVertex3f(0.05, 0.1, -0.05);
-    glVertex3f(-0.05, 0.1, 0.05);
-
-    glEnd();
-
-    //Z Arrow
-    glBegin(GL_TRIANGLES);
-    glColor3f(0.0, 0.0, 1.0);
-
-    glVertex3f(-0.05, 0.05, 0.9);
-    glVertex3f(0, 0, 1);
-    glVertex3f(0.05, 0.05, 0.9);
-
-    glVertex3f(0.05, -0.05, 0.9);
-    glVertex3f(0, 0, 1);
-    glVertex3f(-0.05, -0.05, 0.9);
-
-    glVertex3f(-0.05, -0.05, 0.9);
-    glVertex3f(0, 0, 1);
-    glVertex3f(-0.05, 0.05, 0.9);
-
-    glVertex3f(0.05, 0.05, 0.9);
-    glVertex3f(0, 0, 1);
-    glVertex3f(0.05, -0.05, 0.9);
-
-    glVertex3f(0.05, -0.05, 0.9);
-    glVertex3f(-0.05, 0.05, 0.9);
-    glVertex3f(0.05, 0.05, 0.9);
-    glVertex3f(-0.05, -0.05, 0.9);
-    glVertex3f(-0.05, 0.05, 0.9);
-    glVertex3f(0.05, -0.05, 0.9);
-
-    glEnd();
-
-    //Tall arrow
-    glBegin(GL_TRIANGLES);
-    glColor3f(0.0, 0.0, 1.0);
-
-    glVertex3f(-0.05, 0.05, 0.1);
-    glVertex3f(0, 0, 1);
-    glVertex3f(0.05, 0.05, 0.1);
-
-    glVertex3f(0.05, -0.05, 0.1);
-    glVertex3f(0, 0, 1);
-    glVertex3f(-0.05, -0.05, 0.1);
-
-    glVertex3f(-0.05, -0.05, 0.1);
-    glVertex3f(0, 0, 1);
-    glVertex3f(-0.05, 0.05, 0.1);
-
-    glVertex3f(0.05, 0.05, 0.1);
-    glVertex3f(0, 0, 1);
-    glVertex3f(0.05, -0.05, 0.1);
-
-    glVertex3f(0.05, -0.05, 0.1);
-    glVertex3f(-0.05, 0.05, 0.1);
-    glVertex3f(0.05, 0.05, 0.1);
-    glVertex3f(-0.05, -0.05, 0.1);
-    glVertex3f(-0.05, 0.05, 0.1);
-    glVertex3f(0.05, -0.05, 0.1);
-    glEnd();
-
+    const int hot = MoveAxis > 0 ? MoveAxis : Moving3D_Mode;
+    const int seg = 12;
+    for(int axis=1; axis<=3; axis++)
+    {
+        const QVector3D d = AxisVector(axis);
+        QVector3D u, v;
+        RoRBasis(d, u, v);
+        if(CursorPickingPass)
+        {
+            glColor3ub(axis == 1 ? 255 : 0, axis == 2 ? 255 : 0, axis == 3 ? 255 : 0);
+            const float r = 0.07f;
+            glBegin(GL_QUAD_STRIP);
+            for(int k=0; k<=8; k++)
+            {
+                float a = 2.0f*float(M_PI)*k/8.0f;
+                QVector3D o = (u*qCos(a) + v*qSin(a))*r;
+                QVector3D p0 = d*0.06f + o, p1 = d*1.04f + o;
+                glVertex3f(p0.x(), p0.y(), p0.z());
+                glVertex3f(p1.x(), p1.y(), p1.z());
+            }
+            glEnd();
+            continue;
+        }
+        if(axis == hot) glColor3f(1.0f, 0.9f, 0.1f);
+        else if(axis == 1) glColor3f(0.95f, 0.25f, 0.25f);
+        else if(axis == 2) glColor3f(0.25f, 0.85f, 0.3f);
+        else glColor3f(0.3f, 0.5f, 1.0f);
+        glLineWidth((axis == hot ? 3.0f : 2.0f)*devicePixelRatioF());
+        glBegin(GL_LINES);
+        glVertex3f(d.x()*0.06f, d.y()*0.06f, d.z()*0.06f);
+        glVertex3f(d.x()*0.86f, d.y()*0.86f, d.z()*0.86f);
+        glEnd();
+        //cone tip
+        const float r = 0.035f;
+        const QVector3D base = d*0.86f, tip = d*1.0f;
+        glBegin(GL_TRIANGLE_FAN);
+        glVertex3f(tip.x(), tip.y(), tip.z());
+        for(int k=0; k<=seg; k++)
+        {
+            float a = 2.0f*float(M_PI)*k/seg;
+            QVector3D p = base + (u*qCos(a) + v*qSin(a))*r;
+            glVertex3f(p.x(), p.y(), p.z());
+        }
+        glEnd();
+        glBegin(GL_TRIANGLE_FAN);
+        glVertex3f(base.x(), base.y(), base.z());
+        for(int k=0; k<=seg; k++)
+        {
+            float a = 2.0f*float(M_PI)*k/seg;
+            QVector3D p = base + (u*qCos(a) + v*qSin(a))*r;
+            glVertex3f(p.x(), p.y(), p.z());
+        }
+        glEnd();
+    }
+    if(!CursorPickingPass)
+    {
+        glPointSize(6.0f*devicePixelRatioF());
+        glColor3f(0.95f, 0.95f, 0.95f);
+        glBegin(GL_POINTS);
+        glVertex3f(0, 0, 0);
+        glEnd();
+    }
     glPopMatrix();
 
+    //Guide line along the dragged axis and the start position
+    if(MoveAxis > 0 && !CursorPickingPass)
+    {
+        const QVector3D d = AxisVector(MoveAxis);
+        const QVector3D a = MoveStartCenter - d*1000.0f, b = MoveStartCenter + d*1000.0f;
+        glLineWidth(1.0f*devicePixelRatioF());
+        glLineStipple(1, 0xCCCC);
+        glEnable(GL_LINE_STIPPLE);
+        glColor4f(1.0f, 0.9f, 0.1f, 0.7f);
+        glBegin(GL_LINES);
+        glVertex3f(a.x(), a.y(), a.z());
+        glVertex3f(b.x(), b.y(), b.z());
+        glEnd();
+        glDisable(GL_LINE_STIPPLE);
+        glPointSize(6.0f*devicePixelRatioF());
+        glBegin(GL_POINTS);
+        glVertex3f(MoveStartCenter.x(), MoveStartCenter.y(), MoveStartCenter.z());
+        glEnd();
+    }
+    if(lighting) glEnable(GL_LIGHTING);
 }
 
 void GLWidget::Draw3DCursor_Scale()
@@ -2943,7 +2978,12 @@ void GLWidget::Draw3DCursor_Picking(int Mode)
     //Get values of OpenGL viewport. viewport[3] will be the height of the viewport
     glGetIntegerv(GL_VIEWPORT,viewport);
 
-    if(Mode==0) Draw3DCursor();
+    if(Mode==0)
+    {
+        CursorPickingPass = 1;
+        Draw3DCursor();
+        CursorPickingPass = 0;
+    }
     else if(Mode == 1) Draw3DCursor_Scale();
     else if(Mode == 2) Draw3DCursor_Rotate();
 
@@ -3069,98 +3109,43 @@ QVector4D GLWidget::RayTraceVector(int MouseX, int MouseY)
 /* Draw box for 3D rectangle selection tool */
 void GLWidget::DrawRectSelect()
 {
-    QVector4D test,RectSel_1V,RectSel_2V,RectSel_3V,RectSel_4V;
+    /* Drawn in screen space, so it is always visible (the old version drew
+       it 5 m in front of the camera, which was clipped once zoomed out) */
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glOrtho(0, xWidth, yHeight, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    const GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean lighting = glIsEnabled(GL_LIGHTING);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_LIGHTING);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-    /* Debug: points along the selection rays
-    glBegin(GL_POINTS);
-    glColor3f(0.0, 1.0, 0.0);
-    for(int i=0; i<20 ; i++)
-    {
-        glColor3f(0.0, 0.03*i, 0.0);
-        test = campos + RectSel_1*i;
-        glVertex3d(test.x(), test.y(), test.z());
-    }
-
-    for(int i=0; i<20 ; i++)
-    {
-        glColor3f(0.0, 0.03*i, 0.0);
-        test = campos + RectSel_2*i;
-        glVertex3d(test.x(), test.y(), test.z());
-    }
-
-    for(int i=0; i<20 ; i++)
-    {
-        glColor3f(0.0, 0.03*i, 0.0);
-        test = campos + RectSel_3*i;
-        glVertex3d(test.x(), test.y(), test.z());
-    }
-
-    for(int i=0; i<20 ; i++)
-    {
-        glColor3f(0.0, 0.03*i, 0.0);
-        test = campos + RectSel_4*i;
-        glVertex3d(test.x(), test.y(), test.z());
-    }
-
-    glEnd();*/
-
-    glLineStipple(1, 0x3F07);
+    const float x1 = RectSelect_start.x() + 0.5f, y1 = RectSelect_start.y() + 0.5f;
+    const float x2 = RectSelect_end.x() + 0.5f, y2 = RectSelect_end.y() + 0.5f;
+    glColor4f(0.35f, 0.6f, 1.0f, 0.15f);
+    glBegin(GL_QUADS);
+    glVertex2f(x1, y1); glVertex2f(x2, y1); glVertex2f(x2, y2); glVertex2f(x1, y2);
+    glEnd();
+    glLineWidth(1.0f*devicePixelRatioF());
+    glLineStipple(1, 0xF0F0);
     glEnable(GL_LINE_STIPPLE);
-    glBegin(GL_LINES);
-    glColor4f(0.75f,0.75f,0.75f,0.2f);
-    RectSel_1V = (campos + RectSel_1*5);
-    RectSel_2V = (campos + RectSel_2*5);
-    RectSel_3V = (campos + RectSel_3*5);
-    RectSel_4V = (campos + RectSel_4*5);
-
-    glVertex3d(RectSel_1V.x(), RectSel_1V.y(), RectSel_1V.z());
-    glVertex3d(RectSel_2V.x(), RectSel_2V.y(), RectSel_2V.z());
-
-    glVertex3d(RectSel_2V.x(), RectSel_2V.y(), RectSel_2V.z());
-    glVertex3d(RectSel_4V.x(), RectSel_4V.y(), RectSel_4V.z());
-
-    glVertex3d(RectSel_4V.x(), RectSel_4V.y(), RectSel_4V.z());
-    glVertex3d(RectSel_3V.x(), RectSel_3V.y(), RectSel_3V.z());
-
-    glVertex3d(RectSel_3V.x(), RectSel_3V.y(), RectSel_3V.z());
-    glVertex3d(RectSel_1V.x(), RectSel_1V.y(), RectSel_1V.z());
+    glColor4f(0.9f, 0.95f, 1.0f, 0.95f);
+    glBegin(GL_LINE_LOOP);
+    glVertex2f(x1, y1); glVertex2f(x2, y1); glVertex2f(x2, y2); glVertex2f(x1, y2);
     glEnd();
     glDisable(GL_LINE_STIPPLE);
-    //normals test
-    /* Calculate normals for each plane */
-    QVector3D vec1 = RectSel_1V.toVector3D();
-    QVector3D vec2 = RectSel_2V.toVector3D();
-    QVector3D vec3 = RectSel_3V.toVector3D();
-    QVector3D vec4 = RectSel_4V.toVector3D();
 
-    QVector3D normal_1 = QVector3D::crossProduct(vec1,vec2);
-    QVector3D normal_2 = QVector3D::crossProduct(vec3,vec1);
-    QVector3D normal_3 = QVector3D::crossProduct(vec4,vec3);
-    QVector3D normal_4 = QVector3D::crossProduct(vec2,vec4);
-    //qDebug() << normal_1 << normal_2 << normal_3 << normal_4;
-
-    /* Debug: selection plane normals
-    glBegin(GL_LINES);
-    QVector3D campos2 = campos.toVector3D();
-    QVector3D normal = campos2 + normal_1;
-    glVertex3d(normal.x(), normal.y(), normal.z());
-    glVertex3d(campos.x(), campos.y(), campos.z());
-
-    normal = campos2 + normal_2;
-    glVertex3d(normal.x(), normal.y(), normal.z());
-    glVertex3d(campos.x(), campos.y(), campos.z());
-
-    normal = campos2 + normal_3;
-    glVertex3d(normal.x(), normal.y(), normal.z());
-    glVertex3d(campos.x(), campos.y(), campos.z());
-
-    normal = campos2 + normal_4;
-    glVertex3d(normal.x(), normal.y(), normal.z());
-    glVertex3d(campos.x(), campos.y(), campos.z());
-
-
-    glEnd();*/
-
+    if(depth) glEnable(GL_DEPTH_TEST);
+    if(lighting) glEnable(GL_LIGHTING);
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glMatrixMode(GL_MODELVIEW);
+    glPopMatrix();
 }
 
 /* Move 3D view around */
@@ -3236,41 +3221,130 @@ void GLWidget::keyReleaseEvent(QKeyEvent * event)
 /* Get projection and model view matrix as transposed */
 void GLWidget::GetViewMatrices(QMatrix4x4 * ModelviewMatrix, QMatrix4x4 * ProjectionMatrix)
 {
-    /* Get modelview matrix */
-    GLfloat matriisi[16];
-    glGetFloatv(GL_MODELVIEW_MATRIX, matriisi);
-
-    QVector4D row1(matriisi[0],matriisi[1],matriisi[2],matriisi[3]);
-    QVector4D row2(matriisi[4],matriisi[5],matriisi[6],matriisi[7]);
-    QVector4D row3(matriisi[8],matriisi[9],matriisi[10],matriisi[11]);
-    QVector4D row4(matriisi[12],matriisi[13],matriisi[14],matriisi[15]);
-
+    /* Built from the view state (same transforms as paintGL/resizeGL)
+       instead of reading the OpenGL state: in mouse events the current GL
+       context can belong to another view, which gave wrong selections */
     QMatrix4x4 modelview;
-    modelview.setRow(0,row1);
-    modelview.setRow(1,row2);
-    modelview.setRow(2,row3);
-    modelview.setRow(3,row4);
-    modelview = modelview.transposed();
-
-    /* Get projection matrix */
-    glGetFloatv(GL_PROJECTION_MATRIX, matriisi);
-
-    QVector4D row5(matriisi[0],matriisi[1],matriisi[2],matriisi[3]);
-    QVector4D row6(matriisi[4],matriisi[5],matriisi[6],matriisi[7]);
-    QVector4D row7(matriisi[8],matriisi[9],matriisi[10],matriisi[11]);
-    QVector4D row8(matriisi[12],matriisi[13],matriisi[14],matriisi[15]);
+    modelview.translate(0.0f, 0.0f, -10.0f*ZoomFactor);
+    modelview.rotate(xRot / 16.0f, 1.0f, 0.0f, 0.0f);
+    modelview.rotate(zRot / 16.0f, 0.0f, 0.0f, 1.0f);
+    modelview.translate(ViewOffsetX, ViewOffsetY, ViewOffsetZ);
 
     QMatrix4x4 projection;
-    projection.setRow(0,row5);
-    projection.setRow(1,row6);
-    projection.setRow(2,row7);
-    projection.setRow(3,row8);
-    projection = projection.transposed();
+    const float x = (float(xWidth) / qMax(1, yHeight))*ZoomFactor;
+    projection.frustum(-x, x, -ZoomFactor, ZoomFactor, 4.0f*ZoomFactor, 1000.0f*ZoomFactor);
 
-    /* Return matrices */
     *ModelviewMatrix = modelview;
     *ProjectionMatrix = projection;
+}
 
+/* Scene point to widget coordinates (logical pixels); false if behind the camera */
+bool GLWidget::ProjectToScreen(const QVector3D &p, QPointF &screen, float &depth)
+{
+    QMatrix4x4 modelview, projection;
+    GetViewMatrices(&modelview, &projection);
+    QVector4D v = projection*modelview*QVector4D(p, 1.0f);
+    if(v.w() <= 1e-6f) return false;
+    screen = QPointF((v.x()/v.w() + 1.0f)*0.5f*xWidth, (1.0f - v.y()/v.w())*0.5f*yHeight);
+    depth = v.z()/v.w();
+    return true;
+}
+
+/* Node or beam under the mouse. Nodes win within 8 px, beams within 5 px;
+   with several candidates the nearest on screen, then the nearest to the camera */
+bool GLWidget::PickAt(const QPoint &pos, int &node, int &beam)
+{
+    node = -1;
+    beam = -1;
+    if(!NBPointer) return false;
+    QMatrix4x4 modelview, projection;
+    GetViewMatrices(&modelview, &projection);
+    const QMatrix4x4 m = projection*modelview;
+    const int count = NBPointer->Nodes.size();
+    QVector<QPointF> sp(count);
+    QVector<float> depth(count, 0.0f);
+    QVector<char> ok(count, 0), visible(count, 0);
+    int i3 = 0;
+    for(int g=0; g<NBPointer->NodeGroups.size(); g++)
+        for(int i=0; i<NBPointer->NodeGroups.at(g).NodeAmount; i++, i3++)
+            if(i3 < count) visible[i3] = NBPointer->NodeGroups.at(g).draw ? 1 : 0;
+    for(int i=0; i<count; i++)
+    {
+        const Node &n = NBPointer->Nodes.at(i);
+        QVector4D v = m*QVector4D(n.locX, n.locY, n.locZ, 1.0f);
+        if(v.w() <= 1e-6f) continue;
+        sp[i] = QPointF((v.x()/v.w() + 1.0f)*0.5f*xWidth, (1.0f - v.y()/v.w())*0.5f*yHeight);
+        depth[i] = v.z()/v.w();
+        ok[i] = 1;
+    }
+    const QPointF mp(pos);
+    float best = 8.0f*8.0f, bestDepth = 2.0f;
+    for(int i=0; i<count; i++)
+    {
+        if(!ok[i] || !visible[i]) continue;
+        QPointF d = sp[i] - mp;
+        float d2 = float(d.x()*d.x() + d.y()*d.y());
+        if(d2 < best - 4.0f || (d2 <= best + 4.0f && depth[i] < bestDepth))
+        {
+            best = qMin(best, d2);
+            bestDepth = depth[i];
+            node = i;
+        }
+    }
+    if(node >= 0) return true;
+
+    best = 5.0f*5.0f;
+    bestDepth = 2.0f;
+    int b = 0;
+    for(int g=0; g<NBPointer->BeamGroups.size(); g++)
+    {
+        for(int i=0; i<NBPointer->BeamGroups.at(g).BeamAmount; i++, b++)
+        {
+            if(b >= NBPointer->Beams.size()) break;
+            if(!NBPointer->BeamGroups.at(g).draw || !NBPointer->Beams.at(b).draw) continue;
+            int n1 = NBPointer->Beams.at(b).Node1GlobalID, n2 = NBPointer->Beams.at(b).Node2GlobalID;
+            if(n1 < 0 || n2 < 0 || n1 >= count || n2 >= count || !ok[n1] || !ok[n2]) continue;
+            QPointF a = sp[n1], ab = sp[n2] - sp[n1];
+            float len2 = float(ab.x()*ab.x() + ab.y()*ab.y());
+            float t = len2 > 1e-6f ? float(((mp.x()-a.x())*ab.x() + (mp.y()-a.y())*ab.y())/len2) : 0.0f;
+            t = qBound(0.0f, t, 1.0f);
+            QPointF c = a + ab*t, d = c - mp;
+            float d2 = float(d.x()*d.x() + d.y()*d.y());
+            float z = depth[n1] + (depth[n2] - depth[n1])*t;
+            if(d2 < best - 2.0f || (d2 <= best + 2.0f && z < bestDepth))
+            {
+                best = qMin(best, d2);
+                bestDepth = z;
+                beam = b;
+            }
+        }
+    }
+    return beam >= 0;
+}
+
+QVector3D GLWidget::AxisVector(int axis)
+{
+    if(axis == 1) return QVector3D(1, 0, 0);
+    if(axis == 2) return QVector3D(0, 1, 0);
+    return QVector3D(0, 0, 1);
+}
+
+/* Position along the move axis (through the start center) that is closest
+   to the mouse ray. False if the axis points almost straight at the camera */
+bool GLWidget::AxisParamAt(const QPoint &pos, int axis, float &param)
+{
+    QVector3D R = RayTraceVector(pos.x(), pos.y()).toVector3D();
+    QVector3D C = campos.toVector3D();
+    QVector3D A = AxisVector(axis);
+    QVector3D w0 = MoveStartCenter - C;
+    float b = QVector3D::dotProduct(A, R);
+    float c = QVector3D::dotProduct(R, R);
+    float d = QVector3D::dotProduct(A, w0);
+    float e = QVector3D::dotProduct(R, w0);
+    float denom = c - b*b;
+    if(denom < 1e-4f) return false;
+    param = (b*e - c*d)/denom;
+    return true;
 }
 
 void GLWidget::LoadDae()

@@ -145,6 +145,11 @@ public:
     void EnableNodePicker();
 
     int HighlightNode;
+    int HighlightBeam;
+
+    /* Pointer selection: click a node or a beam (Shift = add, Ctrl = toggle) */
+    bool PointerSelect;
+    bool PickAt(const QPoint &pos, int &node, int &beam);
 
     float MeshOpacity;
     bool LoadRefMesh(QString filename);
@@ -167,6 +172,7 @@ signals:
     void JBEAM_AddBeamO();
     void JBEAM_AddArrayItem(int ListType_id);
     void PrintNodePicked(int node_id);
+    void Picked3D(int node, int beam, int mode); //mode 0 = replace, 1 = add, 2 = toggle
 
 protected:
     void draw();
@@ -219,6 +225,19 @@ private:
     void Draw3DCursor_Picking(int Mode); //Mode 0 = move, 1 = scale, 2 = rotate
     void DrawRectSelect();
     void GetViewMatrices(QMatrix4x4 * ModelviewMatrix, QMatrix4x4 * ProjectionMatrix);
+    bool ProjectToScreen(const QVector3D &p, QPointF &screen, float &depth);
+
+    /* Dragging the move arrows along one axis (Creo style) */
+    int MoveAxis;                     //0 = none, 1 = X, 2 = Y, 3 = Z
+    QVector3D MoveStartCenter;
+    float MoveStartParam;
+    float MoveDelta;
+    QVector <QVector3D> MoveStartPos;
+    QPoint MouseNow;
+    bool CursorPickingPass;
+    QPoint PressPos;
+    bool AxisParamAt(const QPoint &pos, int axis, float &param);
+    static QVector3D AxisVector(int axis);
 
     //Mesh loading
     void LoadDae();

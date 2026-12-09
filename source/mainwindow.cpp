@@ -13,6 +13,9 @@
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QPushButton>
+#include <QItemSelectionModel>
+#include <QTreeWidgetItemIterator>
+#include <QToolButton>
 #include <QTabBar>
 #include <QSplitter>
 #include <QListWidget>
@@ -58,6 +61,45 @@ MainWindow::MainWindow(QWidget *parent) :
     AboutBox.append("<br><br><a href='https://github.com/RORMasa/NodeBeamEditor'>https://github.com/RORMasa/NodeBeamEditor</a>");
 
     ui->setupUi(this);
+
+    /* "Select" tool (arrow) in front of Rect. Select: click a node or beam.
+       The tools to the right move over by one button. */
+    {
+        QWidget *bar = ui->toolButton_6->parentWidget();
+        const QRect r = ui->toolButton_6->geometry();
+        const int w = ui->toolButton_5->width();
+        const QList<QWidget*> children = bar->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly);
+        for(int i=0; i<children.size(); i++)
+            if(children.at(i)->x() >= r.x()) children.at(i)->move(children.at(i)->x() + w, children.at(i)->y());
+        PointerSelectButton = new QToolButton(bar);
+        PointerSelectButton->setGeometry(r.x(), r.y(), w, r.height());
+        PointerSelectButton->setText(tr("Select"));
+        PointerSelectButton->setToolTip(tr("Select nodes and beams by clicking\nShift = add, Ctrl = toggle, click empty space = clear"));
+        PointerSelectButton->setCheckable(true);
+        PointerSelectButton->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        PointerSelectButton->setIconSize(ui->toolButton_5->iconSize());
+        PointerSelectButton->setAutoRaise(ui->toolButton_5->autoRaise());
+        PointerSelectButton->setFont(ui->toolButton_5->font());
+        //Arrow icon drawn in the style of the other tool icons
+        QPixmap pm(120, 118);
+        pm.fill(Qt::transparent);
+        {
+            QPainter p(&pm);
+            p.setRenderHint(QPainter::Antialiasing);
+            QPolygonF arrow;
+            arrow << QPointF(34, 10) << QPointF(34, 92) << QPointF(53, 74) << QPointF(66, 104)
+                  << QPointF(80, 98) << QPointF(67, 68) << QPointF(94, 68);
+            p.setPen(QPen(Qt::black, 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.setBrush(Qt::white);
+            p.drawPolygon(arrow);
+            p.setPen(QPen(Qt::black, 4));
+            p.setBrush(QColor(255, 170, 0));
+            p.drawEllipse(QPointF(96, 22), 13, 13);
+        }
+        PointerSelectButton->setIcon(QIcon(pm));
+        PointerSelectButton->show();
+        QObject::connect(PointerSelectButton, &QToolButton::clicked, this, [this]() { PointerSelectClicked(); });
+    }
     BeamProperties = new BeamDefaultsDialog;
     HubWheelProperties = new BeamDefaultsDialog;
 
@@ -186,6 +228,7 @@ MainWindow::MainWindow(QWidget *parent) :
         QObject::connect(glWidgetViews[i], SIGNAL(JBEAM_AddBeamO()), this, SLOT(JBEAM_AddBeam()));
         QObject::connect(glWidgetViews[i], SIGNAL(JBEAM_AddArrayItem(int)), this, SLOT(JBEAM_AddArrayItem(int)));
         QObject::connect(glWidgetViews[i], SIGNAL(PrintNodePicked(int)), this, SLOT(PrintNodePicked(int)));
+        QObject::connect(glWidgetViews[i], SIGNAL(Picked3D(int,int,int)), this, SLOT(Picked3D(int,int,int)));
     }
     for(int i=0; i<4; i++)
     {
@@ -2342,6 +2385,15 @@ void MainWindow::on_toolButton_6_clicked()
 /* Turn all tools off except buttoni */
 void MainWindow::ButtsUp(int buttoni)
 {
+    if(buttoni != 7 && PointerSelectButton)
+    {
+        PointerSelectButton->setChecked(0);
+        for(int i=0; i<2; i++)
+        {
+            glWidgetViews[i]->PointerSelect = 0;
+            glWidgetViews[i]->HighlightBeam = -1;
+        }
+    }
     if(buttoni != 0)
     {
         ui->toolButton->setChecked(0);
@@ -2409,6 +2461,114 @@ void MainWindow::ButtsUp(int buttoni)
         }
     }
 
+}
+
+/* Select tool button */
+void MainWindow::PointerSelectClicked()
+{
+    ButtsUp(7);
+    const bool on = PointerSelectButton->isChecked();
+    for(int i=0; i<2; i++)
+    {
+        glWidgetViews[i]->PointerSelect = on;
+        glWidgetViews[i]->HighlightBeam = -1;
+        glWidgetViews[i]->updateGL();
+    }
+    ui->stackedWidget->setCurrentIndex(0);
+    if(on) ui->statusBar->showMessage(tr("Click a node or beam to select it. Shift = add, Ctrl = toggle, empty space = clear."), 8000);
+    else ui->statusBar->clearMessage();
+}
+
+/* A node or beam was clicked in the 3D view (Select tool or Move tool).
+   mode 0 = replace the selection, 1 = add, 2 = toggle. A beam also selects
+   its two nodes, so it can be moved with the move arrows right away. */
+void MainWindow::Picked3D(int node, int beam, int mode)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    auto showPage = [this](QWidget *w)
+    {
+        for(int i=0; i<ui->tabWidget->count(); i++)
+            if(ui->tabWidget->widget(i)->isAncestorOf(w))
+            {
+                if(LeftStackWidget) LeftStackWidget->setCurrentWidget(ui->tabWidget);
+                ui->tabWidget->setCurrentIndex(i);
+                return;
+            }
+    };
+    auto findItem = [](QTreeWidget *tree, int column, int id) -> QTreeWidgetItem*
+    {
+        for(QTreeWidgetItemIterator it(tree); *it; ++it)
+            if((*it)->text(2) != "Group" && (*it)->text(column).toInt() == id && !(*it)->text(column).isEmpty()) return *it;
+        return nullptr;
+    };
+    auto applyNode = [nb, mode](int id, bool first)
+    {
+        const int at = nb->SelectedNodes.indexOf(id);
+        if(mode == 2 && first) { if(at >= 0) nb->SelectedNodes.remove(at); else nb->SelectedNodes.append(id); }
+        else if(at < 0) nb->SelectedNodes.append(id);
+    };
+
+    if(mode == 0)
+    {
+        nb->SelectedNodes.clear();
+        nb->SelectedBeams.clear();
+    }
+
+    if(node >= 0 && node < nb->Nodes.size())
+    {
+        applyNode(node, true);
+        nb->ActiveNode = node;
+        //Show the node in the node list and its properties (the list only drives the panel here)
+        if(QTreeWidgetItem *item = findItem(ui->treeWidget, 0, node))
+        {
+            RefreshLock = 1;
+            ui->treeWidget->setCurrentItem(item, 0, QItemSelectionModel::ClearAndSelect);
+            ui->treeWidget->scrollToItem(item);
+            RefreshLock = 0;
+        }
+        showPage(ui->treeWidget);
+        ui->statusBar->showMessage(tr("Node %1").arg(nb->Nodes.at(node).NodeName), 4000);
+    }
+    else if(beam >= 0 && beam < nb->Beams.size())
+    {
+        const int at = nb->SelectedBeams.indexOf(beam);
+        const bool remove = (mode == 2 && at >= 0);
+        if(remove) nb->SelectedBeams.remove(at);
+        else if(at < 0) nb->SelectedBeams.append(beam);
+        const int n1 = nb->Beams.at(beam).Node1GlobalID, n2 = nb->Beams.at(beam).Node2GlobalID;
+        for(int n : {n1, n2})
+        {
+            if(n < 0 || n >= nb->Nodes.size()) continue;
+            const int idx = nb->SelectedNodes.indexOf(n);
+            if(remove) { if(idx >= 0) nb->SelectedNodes.remove(idx); }
+            else if(idx < 0) nb->SelectedNodes.append(n);
+        }
+        nb->ActiveBeam = beam;
+        if(QTreeWidgetItem *item = findItem(ui->treeWidget_2, 4, beam))
+        {
+            const QList<int> keep = nb->SelectedBeams.toList();
+            ui->treeWidget_2->setCurrentItem(item, 0, QItemSelectionModel::ClearAndSelect);
+            ui->treeWidget_2->scrollToItem(item);
+            nb->SelectedBeams = QVector<int>::fromList(keep); //the list handler only knows the clicked beam
+            nb->ActiveBeam = beam;
+        }
+        showPage(ui->treeWidget_2);
+        QString n1Name = (n1 >= 0 && n1 < nb->Nodes.size()) ? nb->Nodes.at(n1).NodeName : nb->Beams.at(beam).Node1Name;
+        QString n2Name = (n2 >= 0 && n2 < nb->Nodes.size()) ? nb->Nodes.at(n2).NodeName : nb->Beams.at(beam).Node2Name;
+        ui->statusBar->showMessage(tr("Beam %1 - %2").arg(n1Name, n2Name), 4000);
+    }
+    else if(mode == 0)
+    {
+        RefreshLock = 1;
+        ui->treeWidget->clearSelection();
+        ui->treeWidget_2->clearSelection();
+        RefreshLock = 0;
+        nb->ActiveBeam = 0x7fffffff; //no active beam
+    }
+
+    nb->SelectedNodes2 = nb->SelectedNodes;
+    nb->Editing3D_CalculateSelectionCenter();
+    RefreshGLViews();
 }
 
 /* Get's called when rectangle selection is used and the selected
@@ -3833,7 +3993,7 @@ void MainWindow::UpdateRoREngine()
         if(maxY <= 0.0) maxY = 1.0;
         const QRectF plot(ml, mt, w - ml - mr, h - mt - mb);
         //grid and axis labels (relative values as in the file, torque in Nm if known)
-        QFont small = p.font(); small.setPointSize(7); p.setFont(small);
+        QFont axisFont = p.font(); axisFont.setPointSize(7); p.setFont(axisFont);
         for(int i=0; i<=4; i++)
         {
             double fx = plot.left() + plot.width()*i/4.0, fy = plot.bottom() - plot.height()*i/4.0;
