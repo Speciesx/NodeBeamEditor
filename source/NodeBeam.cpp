@@ -13,6 +13,7 @@
 
 #include "NodeBeam.h"
 #include <QRegularExpression>
+#include <QHash>
 
 #include <QJsonValue>
 #include <QJsonArray>
@@ -104,8 +105,17 @@ void NodeBeam::ImportNBFile(const QString &fileName)
     // so that their lines are not parsed as beams
     QRegularExpression SectionKeyword("^[A-Za-z_][A-Za-z0-9_]*$");
 
-    RoRCab.clear();
+    ClearRoRVisuals();
     int SubmeshStart = 0; //First cab triangle of the current submesh
+
+    //Further RoR sections that are imported for display (ParseRoRExtra)
+    static const QHash<QString, int> ExtraSections = {
+        {"wheels", 30}, {"wheels2", 31}, {"meshwheels", 32}, {"meshwheels2", 33},
+        {"flexbodywheels", 34}, {"axles", 35},
+        {"wings", 40}, {"turboprops", 41}, {"turboprops2", 42}, {"pistonprops", 43},
+        {"turbojets", 44}, {"fusedrag", 45}, {"screwprops", 46},
+        {"props", 50}, {"flexbodies", 51}, {"flares", 52}, {"flares2", 53}
+    };
 
     while(!in.atEnd())
     {
@@ -194,6 +204,10 @@ void NodeBeam::ImportNBFile(const QString &fileName)
         {
             ParsingMode = 0;
             for(int i=SubmeshStart; i<RoRCab.size(); i++) RoRCab[i].BackMesh = true;
+        }
+        else if(ExtraSections.contains(CurrentLine))
+        {
+            ParsingMode = ExtraSections.value(CurrentLine);
         }
         else if(SectionKeyword.match(CurrentLine).hasMatch())
         {
@@ -338,7 +352,13 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
 
             }
 
-            TempBeam.Properties = temp;
+            if(grid_index == 1)
+            {
+                //Beam without options: "node1, node2"
+                TempBeam.Node2Name = temp;
+                TempBeam.Properties = "";
+            }
+            else TempBeam.Properties = temp;
 
             temp.clear();
             grid_index=0;
@@ -368,6 +388,10 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
     {
 
     }
+    else if(ParsingMode >= 30)
+    {
+        ParseRoRExtra(line, ParsingMode);
+    }
     else if(ParsingMode == 21)
     {
         //Cab triangle: node1, node2, node3[, options]
@@ -382,6 +406,166 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
         }
     }
 
+}
+
+/* Rigs of Rods import: wheels, aerodynamics, props/flexbodies and flares.
+   Only what is needed for display is kept; references are node names. */
+void NodeBeam::ParseRoRExtra(const QString &line, int ParsingMode)
+{
+    QString data = line.section(';', 0, 0).trimmed();
+    data.replace('\t', ' ');
+    if(data.isEmpty()) return;
+
+    if(ParsingMode == 35)
+    {
+        //axles: w1(n1 n2), w2(n3 n4), d(...)
+        QRegularExpression wheelRx("w([12])\\(\\s*([^\\s)]+)\\s+([^\\s)]+)\\s*\\)");
+        RoRAxle axle;
+        int found = 0;
+        QRegularExpressionMatchIterator it = wheelRx.globalMatch(data);
+        while(it.hasNext())
+        {
+            QRegularExpressionMatch m = it.next();
+            QString *w = (m.captured(1) == "1") ? axle.Wheel1 : axle.Wheel2;
+            w[0] = m.captured(2);
+            w[1] = m.captured(3);
+            found++;
+        }
+        if(found == 2) RoRExtra.Axles.append(axle);
+        return;
+    }
+
+    //Directives inside a section (forset, set_..., add_animation, ...)
+    //have a space in their first field
+    if(data.section(',', 0, 0).trimmed().contains(' ')) return;
+
+    QStringList f = data.split(',');
+    if(f.size() < 2) f = data.split(' ', Qt::SkipEmptyParts);
+    for(int i=0; i<f.size(); i++) f[i] = f[i].trimmed();
+    auto num = [&f](int i) { return (i < f.size()) ? f.at(i).toFloat() : 0.0f; };
+    auto str = [&f](int i) { return (i < f.size()) ? f.at(i) : QString(); };
+
+    switch(ParsingMode)
+    {
+    case 30: //wheels: radius, width, rays, n1, n2, snode, braking, propulsion, arm, ...
+    {
+        if(f.size() < 9) return;
+        RoRWheel w;
+        w.Kind = "wheels";
+        w.Radius = num(0); w.RimRadius = 0.0f; w.Width = num(1);
+        w.Node1 = str(3); w.Node2 = str(4);
+        w.Braking = int(num(6)); w.Propulsion = int(num(7)); w.Arm = str(8);
+        RoRExtra.Wheels.append(w);
+        break;
+    }
+    case 31: case 32: case 33: case 34:
+    {
+        //wheels2, meshwheels(2), flexbodywheels:
+        //tire radius, rim radius, width, rays, n1, n2, snode, braking, propulsion, arm, ...
+        if(f.size() < 10) return;
+        static const char *kinds[] = {"wheels2", "meshwheels", "meshwheels2", "flexbodywheels"};
+        RoRWheel w;
+        w.Kind = kinds[ParsingMode-31];
+        w.Radius = num(0); w.RimRadius = num(1); w.Width = num(2);
+        w.Node1 = str(4); w.Node2 = str(5);
+        w.Braking = int(num(7)); w.Propulsion = int(num(8)); w.Arm = str(9);
+        RoRExtra.Wheels.append(w);
+        break;
+    }
+    case 40: //wings: 8 nodes, 8 texcoords, type, chord, min, max, airfoil
+    {
+        if(f.size() < 20) return;
+        RoRWing w;
+        for(int i=0; i<8; i++) w.Node[i] = str(i);
+        w.Type = str(16).isEmpty() ? QChar('n') : str(16).at(0);
+        w.Chord = num(17); w.MinDeflection = num(18); w.MaxDeflection = num(19);
+        w.Airfoil = str(20);
+        RoRExtra.Wings.append(w);
+        break;
+    }
+    case 41: case 42: case 43:
+    {
+        //turboprops: ref, back, p1..p4, power, airfoil
+        //turboprops2/pistonprops: ref, back, p1..p4, couplenode, power, ...
+        if(f.size() < 7) return;
+        static const char *kinds[] = {"turboprops", "turboprops2", "pistonprops"};
+        RoRPropeller p;
+        p.Kind = kinds[ParsingMode-41];
+        p.Ref = str(0); p.Back = str(1);
+        for(int i=0; i<4; i++) p.Blade[i] = str(2+i);
+        p.Power = (ParsingMode == 41) ? num(6) : num(7);
+        RoRExtra.Propellers.append(p);
+        break;
+    }
+    case 44: //turbojets: front, back, side, reversable, dry thrust, wet thrust, front diam, back diam, nozzle
+    {
+        if(f.size() < 8) return;
+        RoRTurbojet j;
+        j.Front = str(0); j.Back = str(1); j.Side = str(2);
+        j.DryThrust = num(4); j.FrontDiameter = num(6); j.BackDiameter = num(7);
+        RoRExtra.Turbojets.append(j);
+        break;
+    }
+    case 45: //fusedrag: front, back, width, airfoil
+    {
+        if(f.size() < 3) return;
+        RoRFuseDrag d;
+        d.Front = str(0); d.Back = str(1);
+        d.Width = (str(2) == "autocalc") ? 0.0f : num(2);
+        RoRExtra.FuseDrags.append(d);
+        break;
+    }
+    case 46: //screwprops: ref, back, top, power
+    {
+        if(f.size() < 4) return;
+        RoRScrewprop p;
+        p.Ref = str(0); p.Back = str(1); p.Top = str(2); p.Power = num(3);
+        RoRExtra.Screwprops.append(p);
+        break;
+    }
+    case 50: case 51: //props/flexbodies: ref, x, y, offx, offy, offz, rotx, roty, rotz, mesh
+    {
+        if(f.size() < 10) return;
+        RoRMeshMarker m;
+        m.Flexbody = (ParsingMode == 51);
+        m.Ref = str(0); m.X = str(1); m.Y = str(2);
+        m.OffsetX = num(3); m.OffsetY = num(4); m.OffsetZ = num(5);
+        m.Mesh = f.mid(9).join(",").section(' ', 0, 0);
+        RoRExtra.MeshMarkers.append(m);
+        break;
+    }
+    case 52: case 53:
+    {
+        //flares: ref, x, y, offx, offy, type, ...
+        //flares2: ref, x, y, offx, offy, offz, type, ...
+        int typeField = (ParsingMode == 52) ? 5 : 6;
+        if(f.size() <= typeField) return;
+        RoRFlare fl;
+        fl.Ref = str(0); fl.X = str(1); fl.Y = str(2);
+        fl.OffsetX = num(3); fl.OffsetY = num(4);
+        fl.OffsetZ = (ParsingMode == 53) ? num(5) : 0.0f;
+        fl.Type = str(typeField).isEmpty() ? QChar('f') : str(typeField).at(0);
+        RoRExtra.Flares.append(fl);
+        break;
+    }
+    }
+}
+
+/* Short summary of the imported RoR elements, e.g. for the options dialog */
+QString NodeBeam::RoRVisualSummary() const
+{
+    int props = 0, flexbodies = 0;
+    for(int i=0; i<RoRExtra.MeshMarkers.size(); i++)
+    {
+        if(RoRExtra.MeshMarkers.at(i).Flexbody) flexbodies++;
+        else props++;
+    }
+    return QString("Cab triangles: %1, wheels: %2, axles: %3, wings: %4, propellers: %5, "
+                   "turbojets: %6, fusedrag: %7, screwprops: %8, props: %9, flexbodies: %10, flares: %11")
+            .arg(RoRCab.size()).arg(RoRExtra.Wheels.size()).arg(RoRExtra.Axles.size())
+            .arg(RoRExtra.Wings.size()).arg(RoRExtra.Propellers.size()).arg(RoRExtra.Turbojets.size())
+            .arg(RoRExtra.FuseDrags.size()).arg(RoRExtra.Screwprops.size())
+            .arg(props).arg(flexbodies).arg(RoRExtra.Flares.size());
 }
 
 /* Import nodes and beams from Wavefront OBJ file */

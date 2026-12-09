@@ -1,6 +1,8 @@
 #include <QtWidgets>
 #include <QtOpenGL>
 #include <QMatrix4x4>
+#include <QQuaternion>
+#include <QHash>
 
 #include <math.h>
 
@@ -313,8 +315,9 @@ void GLWidget::draw()
     }
 
 
-    /* Drawing the outer skin (cab triangles) of an imported RoR vehicle */
-    if(DrawTris && !NBPointer->RoRCab.isEmpty()) DrawRoRCab();
+    /* Drawing the imported Rigs of Rods elements: skin, wheels, wings,
+       propellers, mesh markers, flares (see the RoR display options) */
+    DrawRoRVisuals();
 
     /* Drawing beams */
     glColor4f(0.0f,0.4f,0.6f,1.0f);
@@ -936,56 +939,492 @@ void GLWidget::renderText3D(double x, double y, double z, const QString &str, co
     renderText(qRound(win_x / dpr), qRound(height() - win_y / dpr), str, font);
 }
 
-/* Draw the cab/submesh triangles of an imported Rigs of Rods vehicle as a
-   semi-transparent, flat shaded skin. Nodes are looked up by name because
-   the node list is rebuilt whenever the JBEAM text is parsed. */
-void GLWidget::DrawRoRCab()
+/* ---------- Rigs of Rods display helpers ---------- */
+
+static inline void RoRVertex(const QVector3D &p) { glVertex3f(p.x(), p.y(), p.z()); }
+
+/* Two unit vectors perpendicular to axis and to each other */
+static void RoRBasis(const QVector3D &axis, QVector3D &u, QVector3D &v)
 {
+    QVector3D a = axis.normalized();
+    QVector3D helper = (qAbs(a.z()) < 0.9f) ? QVector3D(0,0,1) : QVector3D(1,0,0);
+    u = QVector3D::crossProduct(a, helper).normalized();
+    v = QVector3D::crossProduct(a, u).normalized();
+}
+
+static void RoRCircle(const QVector3D &center, const QVector3D &axis, float radius, int segments, GLenum mode)
+{
+    QVector3D u, v;
+    RoRBasis(axis, u, v);
+    glBegin(mode);
+    if(mode == GL_TRIANGLE_FAN) RoRVertex(center);
+    for(int i=0; i<=segments; i++)
+    {
+        float a = 2.0f*3.14159265f*i/segments;
+        RoRVertex(center + (u*qCos(a) + v*qSin(a))*radius);
+    }
+    glEnd();
+}
+
+/* Ring between two circles (tread of a wheel, jet nacelle) */
+static void RoRTube(const QVector3D &c1, float r1, const QVector3D &c2, float r2, int segments)
+{
+    QVector3D u, v;
+    RoRBasis(c2-c1, u, v);
+    glBegin(GL_QUAD_STRIP);
+    for(int i=0; i<=segments; i++)
+    {
+        float a = 2.0f*3.14159265f*i/segments;
+        QVector3D d = u*qCos(a) + v*qSin(a);
+        RoRVertex(c1 + d*r1);
+        RoRVertex(c2 + d*r2);
+    }
+    glEnd();
+}
+
+static void RoRArrow(const QVector3D &from, const QVector3D &dir, float length)
+{
+    if(length <= 0.0f || dir.lengthSquared() < 1e-8f) return;
+    QVector3D d = dir.normalized();
+    QVector3D tip = from + d*length;
+    QVector3D u, v;
+    RoRBasis(d, u, v);
+    QVector3D base = tip - d*(0.25f*length);
+    float w = 0.08f*length;
+    glBegin(GL_LINES);
+    RoRVertex(from); RoRVertex(tip);
+    RoRVertex(tip); RoRVertex(base + u*w);
+    RoRVertex(tip); RoRVertex(base - u*w);
+    RoRVertex(tip); RoRVertex(base + v*w);
+    RoRVertex(tip); RoRVertex(base - v*w);
+    glEnd();
+}
+
+/* Colors of the wing control surface types */
+static QVector3D RoRWingColor(QChar type)
+{
+    switch(type.unicode())
+    {
+    case 'n': return QVector3D(0.60f, 0.62f, 0.66f); //fixed
+    case 'a': case 'b': return QVector3D(1.00f, 0.60f, 0.15f); //ailerons
+    case 'f': return QVector3D(0.25f, 0.60f, 1.00f); //flaps
+    case 'e': return QVector3D(0.95f, 0.25f, 0.25f); //elevator
+    case 'r': return QVector3D(0.80f, 0.35f, 0.95f); //rudder
+    default:  return QVector3D(0.95f, 0.90f, 0.25f); //elevons, ruddervators, ...
+    }
+}
+
+static QVector3D RoRFlareColor(QChar type)
+{
+    switch(type.unicode())
+    {
+    case 'f': return QVector3D(1.00f, 1.00f, 0.80f); //headlight
+    case 'b': return QVector3D(1.00f, 0.15f, 0.10f); //brake light
+    case 'l': case 'r': return QVector3D(1.00f, 0.60f, 0.00f); //blinker
+    case 'R': return QVector3D(0.90f, 0.90f, 0.90f); //reverse light
+    case 'u': return QVector3D(0.30f, 0.50f, 1.00f); //user controlled
+    default:  return QVector3D(1.00f, 0.85f, 0.30f);
+    }
+}
+
+/* Draw everything imported from a Rigs of Rods file (view only). Nodes are
+   looked up by name because the node list is rebuilt whenever the JBEAM
+   text is parsed. */
+void GLWidget::DrawRoRVisuals()
+{
+    const RoRViewOptions &o = NBPointer->RoRView;
+    const RoRExtras &e = NBPointer->RoRExtra;
+    if(NBPointer->RoRCab.isEmpty() && e.Wheels.isEmpty() && e.Axles.isEmpty() && e.Wings.isEmpty()
+       && e.Propellers.isEmpty() && e.Turbojets.isEmpty() && e.FuseDrags.isEmpty()
+       && e.Screwprops.isEmpty() && e.MeshMarkers.isEmpty() && e.Flares.isEmpty()) return;
+
     QHash<QString, int> NodeIndex;
     NodeIndex.reserve(NBPointer->Nodes.size());
     for(int i=0; i<NBPointer->Nodes.size(); i++) NodeIndex.insert(NBPointer->Nodes.at(i).NodeName, i);
+    auto pos = [&](const QString &name, QVector3D &out) -> bool
+    {
+        int i = NodeIndex.value(name, -1);
+        if(i < 0) return false;
+        out = QVector3D(NBPointer->Nodes.at(i).locX, NBPointer->Nodes.at(i).locY, NBPointer->Nodes.at(i).locZ);
+        return true;
+    };
+    //Position relative to three nodes, as used by props, flexbodies and flares
+    auto relpos = [&](const QString &r, const QString &x, const QString &y,
+                      float ox, float oy, float oz, QVector3D &out, QVector3D *axes = nullptr) -> bool
+    {
+        QVector3D pr, px, py;
+        if(!pos(r, pr) || !pos(x, px) || !pos(y, py)) return false;
+        QVector3D vx = px - pr, vy = py - pr;
+        QVector3D normal = QVector3D::crossProduct(vx, vy).normalized();
+        out = pr + vx*ox + vy*oy + normal*oz;
+        if(axes) { axes[0] = vx.normalized(); axes[1] = vy.normalized(); axes[2] = normal; }
+        return true;
+    };
 
+    struct Label { QVector3D p; QString text; };
+    QVector<Label> labels;
+
+    //Save the GL state we change
     const GLboolean lighting = glIsEnabled(GL_LIGHTING);
     const GLboolean blend = glIsEnabled(GL_BLEND);
+    const GLboolean cull = glIsEnabled(GL_CULL_FACE);
+    GLfloat lineWidth = 1.0f, pointSize = 1.0f;
+    glGetFloatv(GL_LINE_WIDTH, &lineWidth);
+    glGetFloatv(GL_POINT_SIZE, &pointSize);
+
     glDisable(GL_LIGHTING);
+    glDisable(GL_CULL_FACE); //skin, wings and discs are visible from both sides
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glEnable(GL_DEPTH_TEST);
-    glDepthMask(GL_FALSE); //transparent: don't hide nodes and beams
 
-    const QVector3D LightDir = QVector3D(0.3f, 0.5f, 0.8f).normalized();
+    const int seg = qBound(8, o.WheelSegments, 128);
 
-    glBegin(GL_TRIANGLES);
-    for(int i=0; i<NBPointer->RoRCab.size(); i++)
+    /* Outer skin (cab triangles) */
+    if(o.Cab && !NBPointer->RoRCab.isEmpty())
     {
-        const RoRCabTriangle &tri = NBPointer->RoRCab.at(i);
-        int id[3];
-        bool ok = true;
-        for(int k=0; k<3; k++)
+        glDepthMask(GL_FALSE); //transparent: don't hide nodes and beams
+        const QVector3D LightDir = QVector3D(0.3f, 0.5f, 0.8f).normalized();
+        const float alpha = o.CabOpacity;
+        glBegin(GL_TRIANGLES);
+        for(int i=0; i<NBPointer->RoRCab.size(); i++)
         {
-            id[k] = NodeIndex.value(tri.Node[k], -1);
-            if(id[k] < 0) ok = false;
+            const RoRCabTriangle &tri = NBPointer->RoRCab.at(i);
+            QVector3D v[3];
+            if(!pos(tri.Node[0], v[0]) || !pos(tri.Node[1], v[1]) || !pos(tri.Node[2], v[2])) continue;
+
+            QVector3D normal = QVector3D::crossProduct(v[1]-v[0], v[2]-v[0]).normalized();
+            float shade = 0.45f + 0.55f*qAbs(QVector3D::dotProduct(normal, LightDir));
+
+            if(tri.Options.contains('c')) glColor4f(0.95f*shade, 0.70f*shade, 0.35f*shade, alpha); //contact
+            else if(tri.BackMesh) glColor4f(0.65f*shade, 0.70f*shade, 0.85f*shade, alpha);
+            else glColor4f(0.80f*shade, 0.85f*shade, 0.90f*shade, alpha);
+
+            for(int k=0; k<3; k++) RoRVertex(v[k]);
         }
-        if(!ok) continue;
-
-        QVector3D v[3];
-        for(int k=0; k<3; k++)
-            v[k] = QVector3D(NBPointer->Nodes.at(id[k]).locX, NBPointer->Nodes.at(id[k]).locY, NBPointer->Nodes.at(id[k]).locZ);
-
-        QVector3D normal = QVector3D::crossProduct(v[1]-v[0], v[2]-v[0]).normalized();
-        float shade = 0.45f + 0.55f*qAbs(QVector3D::dotProduct(normal, LightDir));
-
-        if(tri.Options.contains('c')) glColor4f(0.95f*shade, 0.70f*shade, 0.35f*shade, 0.35f); //contact
-        else if(tri.BackMesh) glColor4f(0.65f*shade, 0.70f*shade, 0.85f*shade, 0.35f);
-        else glColor4f(0.80f*shade, 0.85f*shade, 0.90f*shade, 0.35f);
-
-        for(int k=0; k<3; k++) glVertex3f(v[k].x(), v[k].y(), v[k].z());
+        glEnd();
+        glDepthMask(GL_TRUE);
     }
-    glEnd();
 
+    /* Wheels: tire, rim circles colored by brake/drive, arm node */
+    if(o.Wheels)
+    {
+        for(int i=0; i<e.Wheels.size(); i++)
+        {
+            const RoRWheel &w = e.Wheels.at(i);
+            QVector3D a, b;
+            if(!pos(w.Node1, a) || !pos(w.Node2, b)) continue;
+            QVector3D axis = b - a;
+            if(axis.lengthSquared() < 1e-8f) continue;
+            QVector3D dir = axis.normalized();
+            QVector3D center = (a + b)*0.5f;
+            float half = ((w.Width > 0.0f) ? w.Width : axis.length())*0.5f;
+            QVector3D c1 = center - dir*half, c2 = center + dir*half;
+
+            if(o.WheelsSolid)
+            {
+                glDepthMask(GL_FALSE);
+                glColor4f(0.10f, 0.10f, 0.10f, 0.60f);
+                RoRTube(c1, w.Radius, c2, w.Radius, seg);
+                glColor4f(0.25f, 0.25f, 0.27f, 0.40f);
+                RoRCircle(c1, dir, w.Radius, seg, GL_TRIANGLE_FAN);
+                RoRCircle(c2, dir, w.Radius, seg, GL_TRIANGLE_FAN);
+                glDepthMask(GL_TRUE);
+            }
+
+            bool braked = (w.Braking != 0), driven = (w.Propulsion != 0);
+            if(braked && driven) glColor4f(1.00f, 0.85f, 0.20f, 1.0f);
+            else if(braked) glColor4f(0.95f, 0.25f, 0.20f, 1.0f);
+            else if(driven) glColor4f(0.30f, 0.90f, 0.30f, 1.0f);
+            else glColor4f(0.85f, 0.85f, 0.85f, 1.0f);
+            glLineWidth(2.0f);
+            RoRCircle(c1, dir, w.Radius, seg, GL_LINE_STRIP);
+            RoRCircle(c2, dir, w.Radius, seg, GL_LINE_STRIP);
+            if(w.RimRadius > 0.0f && w.RimRadius < w.Radius)
+            {
+                glLineWidth(1.0f);
+                RoRCircle(c1, dir, w.RimRadius, seg, GL_LINE_STRIP);
+                RoRCircle(c2, dir, w.RimRadius, seg, GL_LINE_STRIP);
+            }
+
+            QVector3D arm;
+            if(o.WheelArms && pos(w.Arm, arm))
+            {
+                glLineWidth(1.0f);
+                glEnable(GL_LINE_STIPPLE);
+                glLineStipple(1, 0x0F0F);
+                glColor4f(0.90f, 0.80f, 0.30f, 1.0f);
+                glBegin(GL_LINES); RoRVertex(center); RoRVertex(arm); glEnd();
+                glDisable(GL_LINE_STIPPLE);
+            }
+        }
+    }
+
+    /* Axles: line between the centers of the two wheels */
+    if(o.Axles)
+    {
+        glLineWidth(3.0f);
+        glColor4f(1.00f, 0.55f, 0.10f, 1.0f);
+        glBegin(GL_LINES);
+        for(int i=0; i<e.Axles.size(); i++)
+        {
+            const RoRAxle &ax = e.Axles.at(i);
+            QVector3D a1, a2, b1, b2;
+            if(!pos(ax.Wheel1[0], a1) || !pos(ax.Wheel1[1], a2) || !pos(ax.Wheel2[0], b1) || !pos(ax.Wheel2[1], b2)) continue;
+            RoRVertex((a1+a2)*0.5f); RoRVertex((b1+b2)*0.5f);
+        }
+        glEnd();
+    }
+
+    /* Wings: mid surface, control surface behind the hinge line, deflection */
+    if(o.Wings)
+    {
+        for(int i=0; i<e.Wings.size(); i++)
+        {
+            const RoRWing &w = e.Wings.at(i);
+            QVector3D n[8];
+            bool ok = true;
+            for(int k=0; k<8; k++) if(!pos(w.Node[k], n[k])) ok = false;
+            if(!ok) continue;
+
+            //Nodes: front/back x inner/outer x bottom/top; use the mid surface
+            QVector3D A = (n[0]+n[2])*0.5f, B = (n[1]+n[3])*0.5f;  //leading edge
+            QVector3D D = (n[4]+n[6])*0.5f, C = (n[5]+n[7])*0.5f;  //trailing edge
+            QVector3D col = RoRWingColor(w.Type);
+            bool control = (w.Type != 'n') && o.WingControlSurfaces && (w.Chord > 0.0f) && (w.Chord < 1.0f);
+            QVector3D H1 = A + (D-A)*w.Chord, H2 = B + (C-B)*w.Chord; //hinge line
+
+            glDepthMask(GL_FALSE);
+            glBegin(GL_QUADS);
+            if(control)
+            {
+                glColor4f(0.60f, 0.62f, 0.66f, o.WingOpacity);
+                RoRVertex(A); RoRVertex(B); RoRVertex(H2); RoRVertex(H1);
+                glColor4f(col.x(), col.y(), col.z(), qMin(1.0f, o.WingOpacity + 0.2f));
+                RoRVertex(H1); RoRVertex(H2); RoRVertex(C); RoRVertex(D);
+            }
+            else
+            {
+                glColor4f(col.x(), col.y(), col.z(), o.WingOpacity);
+                RoRVertex(A); RoRVertex(B); RoRVertex(C); RoRVertex(D);
+            }
+            glEnd();
+            glDepthMask(GL_TRUE);
+
+            glLineWidth(1.0f);
+            glColor4f(col.x(), col.y(), col.z(), 1.0f);
+            glBegin(GL_LINE_LOOP); RoRVertex(A); RoRVertex(B); RoRVertex(C); RoRVertex(D); glEnd();
+            if(control)
+            {
+                glLineWidth(2.0f);
+                glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+                glBegin(GL_LINES); RoRVertex(H1); RoRVertex(H2); glEnd();
+            }
+
+            if(control && o.WingDeflection && (H2-H1).lengthSquared() > 1e-8f)
+            {
+                QVector3D hinge = (H2-H1).normalized();
+                glLineWidth(1.0f);
+                glEnable(GL_LINE_STIPPLE);
+                glLineStipple(1, 0x3333);
+                glColor4f(col.x(), col.y(), col.z(), 1.0f);
+                const float angles[2] = { w.MinDeflection, w.MaxDeflection };
+                for(int k=0; k<2; k++)
+                {
+                    if(qAbs(angles[k]) < 0.01f) continue;
+                    QQuaternion q = QQuaternion::fromAxisAndAngle(hinge, angles[k]);
+                    QVector3D C2 = H2 + q.rotatedVector(C-H2), D2 = H1 + q.rotatedVector(D-H1);
+                    glBegin(GL_LINE_LOOP); RoRVertex(H1); RoRVertex(H2); RoRVertex(C2); RoRVertex(D2); glEnd();
+                }
+                glDisable(GL_LINE_STIPPLE);
+            }
+        }
+    }
+
+    /* Propellers: disc from the blade nodes, blades, thrust arrow */
+    if(o.Propellers)
+    {
+        for(int i=0; i<e.Propellers.size(); i++)
+        {
+            const RoRPropeller &p = e.Propellers.at(i);
+            QVector3D ref, back;
+            if(!pos(p.Ref, ref) || !pos(p.Back, back)) continue;
+            QVector3D forward = ref - back;
+            if(forward.lengthSquared() < 1e-8f) continue;
+            float radius = 0.0f; int blades = 0;
+            QVector3D bladePos[4];
+            for(int k=0; k<4; k++)
+                if(pos(p.Blade[k], bladePos[k])) { radius += (bladePos[k]-ref).length(); blades++; }
+            if(blades == 0) continue;
+            radius /= blades;
+
+            glDepthMask(GL_FALSE);
+            glColor4f(0.55f, 0.80f, 1.00f, 0.18f);
+            RoRCircle(ref, forward, radius, seg, GL_TRIANGLE_FAN);
+            glDepthMask(GL_TRUE);
+            glLineWidth(1.0f);
+            glColor4f(0.55f, 0.80f, 1.00f, 1.0f);
+            RoRCircle(ref, forward, radius, seg, GL_LINE_STRIP);
+            glLineWidth(2.0f);
+            glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            glBegin(GL_LINES);
+            for(int k=0; k<4; k++) if(!p.Blade[k].isEmpty() && pos(p.Blade[k], bladePos[k])) { RoRVertex(ref); RoRVertex(bladePos[k]); }
+            glEnd();
+
+            if(o.ThrustArrows)
+            {
+                glColor4f(0.20f, 0.85f, 1.00f, 1.0f);
+                RoRArrow(ref, forward, o.ArrowLength);
+            }
+            if(o.MeshLabels) labels.append({ref + forward.normalized()*(o.ArrowLength*0.5f), QString("%1 kW").arg(p.Power)});
+        }
+    }
+
+    /* Turbojets: nacelle from front/back diameter, thrust arrow */
+    if(o.Turbojets)
+    {
+        for(int i=0; i<e.Turbojets.size(); i++)
+        {
+            const RoRTurbojet &j = e.Turbojets.at(i);
+            QVector3D front, back;
+            if(!pos(j.Front, front) || !pos(j.Back, back)) continue;
+            QVector3D forward = front - back;
+            if(forward.lengthSquared() < 1e-8f) continue;
+            float rf = j.FrontDiameter*0.5f, rb = j.BackDiameter*0.5f;
+            glDepthMask(GL_FALSE);
+            glColor4f(0.75f, 0.55f, 0.35f, 0.35f);
+            RoRTube(back, rb, front, rf, seg);
+            glDepthMask(GL_TRUE);
+            glLineWidth(1.0f);
+            glColor4f(0.95f, 0.70f, 0.40f, 1.0f);
+            RoRCircle(front, forward, rf, seg, GL_LINE_STRIP);
+            RoRCircle(back, forward, rb, seg, GL_LINE_STRIP);
+            if(o.ThrustArrows)
+            {
+                glLineWidth(2.0f);
+                glColor4f(1.00f, 0.55f, 0.20f, 1.0f);
+                RoRArrow(front, forward, o.ArrowLength);
+            }
+            if(o.MeshLabels) labels.append({front, QString("%1 kN").arg(j.DryThrust)});
+        }
+    }
+
+    /* Fuselage drag body as a wireframe spindle */
+    if(o.FuseDrag)
+    {
+        for(int i=0; i<e.FuseDrags.size(); i++)
+        {
+            const RoRFuseDrag &d = e.FuseDrags.at(i);
+            QVector3D front, back;
+            if(!pos(d.Front, front) || !pos(d.Back, back)) continue;
+            QVector3D axis = back - front;
+            float len = axis.length();
+            if(len < 1e-4f) continue;
+            float rmax = ((d.Width > 0.0f) ? d.Width : 0.2f*len)*0.5f;
+            QVector3D u, v;
+            RoRBasis(axis, u, v);
+            const int rings = 9, lines = 12;
+            glLineWidth(1.0f);
+            glColor4f(0.70f, 0.70f, 1.00f, 0.6f);
+            for(int r=1; r<rings; r++)
+            {
+                float t = float(r)/rings;
+                RoRCircle(front + axis*t, axis, rmax*qSin(3.14159265f*t), seg, GL_LINE_STRIP);
+            }
+            for(int l=0; l<lines; l++)
+            {
+                float a = 2.0f*3.14159265f*l/lines;
+                QVector3D dirv = u*qCos(a) + v*qSin(a);
+                glBegin(GL_LINE_STRIP);
+                for(int r=0; r<=rings; r++)
+                {
+                    float t = float(r)/rings;
+                    RoRVertex(front + axis*t + dirv*(rmax*qSin(3.14159265f*t)));
+                }
+                glEnd();
+            }
+        }
+    }
+
+    /* Boat propellers */
+    if(o.Screwprops)
+    {
+        for(int i=0; i<e.Screwprops.size(); i++)
+        {
+            const RoRScrewprop &p = e.Screwprops.at(i);
+            QVector3D ref, back, top;
+            if(!pos(p.Ref, ref) || !pos(p.Back, back) || !pos(p.Top, top)) continue;
+            QVector3D forward = ref - back;
+            float radius = (top - ref).length();
+            if(forward.lengthSquared() < 1e-8f) continue;
+            glDepthMask(GL_FALSE);
+            glColor4f(0.30f, 0.90f, 0.90f, 0.20f);
+            RoRCircle(ref, forward, radius, seg, GL_TRIANGLE_FAN);
+            glDepthMask(GL_TRUE);
+            glLineWidth(1.0f);
+            glColor4f(0.30f, 0.90f, 0.90f, 1.0f);
+            RoRCircle(ref, forward, radius, seg, GL_LINE_STRIP);
+            if(o.ThrustArrows) { glLineWidth(2.0f); RoRArrow(ref, forward, o.ArrowLength); }
+            if(o.MeshLabels) labels.append({ref, QString("%1 kW").arg(p.Power)});
+        }
+    }
+
+    /* Props and flexbodies: axis cross at the mesh origin */
+    if(o.PropMarkers || o.FlexbodyMarkers)
+    {
+        glLineWidth(2.0f);
+        for(int i=0; i<e.MeshMarkers.size(); i++)
+        {
+            const RoRMeshMarker &m = e.MeshMarkers.at(i);
+            if(m.Flexbody ? !o.FlexbodyMarkers : !o.PropMarkers) continue;
+            QVector3D p, ax[3];
+            if(!relpos(m.Ref, m.X, m.Y, m.OffsetX, m.OffsetY, m.OffsetZ, p, ax)) continue;
+            float s = o.MarkerSize;
+            glBegin(GL_LINES);
+            glColor4f(1.0f, 0.3f, 0.3f, 1.0f); RoRVertex(p); RoRVertex(p + ax[0]*s);
+            glColor4f(0.3f, 1.0f, 0.3f, 1.0f); RoRVertex(p); RoRVertex(p + ax[1]*s);
+            glColor4f(0.3f, 0.5f, 1.0f, 1.0f); RoRVertex(p); RoRVertex(p + ax[2]*s);
+            glEnd();
+            glPointSize(7.0f*devicePixelRatioF());
+            if(m.Flexbody) glColor4f(1.0f, 0.3f, 1.0f, 1.0f);
+            else glColor4f(0.2f, 1.0f, 1.0f, 1.0f);
+            glBegin(GL_POINTS); RoRVertex(p); glEnd();
+            if(o.MeshLabels) labels.append({p, m.Mesh});
+        }
+    }
+
+    /* Flares: colored points by type */
+    if(o.Flares)
+    {
+        glPointSize(o.FlareSize*devicePixelRatioF());
+        glBegin(GL_POINTS);
+        for(int i=0; i<e.Flares.size(); i++)
+        {
+            const RoRFlare &fl = e.Flares.at(i);
+            QVector3D p;
+            if(!relpos(fl.Ref, fl.X, fl.Y, fl.OffsetX, fl.OffsetY, fl.OffsetZ, p)) continue;
+            QVector3D c = RoRFlareColor(fl.Type);
+            glColor4f(c.x(), c.y(), c.z(), 1.0f);
+            RoRVertex(p);
+        }
+        glEnd();
+    }
+
+    //Restore the GL state
+    glLineWidth(lineWidth);
+    glPointSize(pointSize);
     glDepthMask(GL_TRUE);
     if(!blend) glDisable(GL_BLEND);
+    if(cull) glEnable(GL_CULL_FACE);
     if(lighting) glEnable(GL_LIGHTING);
+
+    if(!labels.isEmpty())
+    {
+        glColor4f(0.9f, 0.95f, 1.0f, 1.0f);
+        QFont font("Arial", 8);
+        for(int i=0; i<labels.size(); i++)
+            renderText3D(labels.at(i).p.x(), labels.at(i).p.y(), labels.at(i).p.z(), labels.at(i).text, font);
+    }
 }
 
 void GLWidget::resizeGL(int width, int height)

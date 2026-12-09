@@ -106,6 +106,106 @@ struct RoRCabTriangle
     bool BackMesh;     //submesh has "backmesh" (drawn from both sides)
 };
 
+/* Further Rigs of Rods elements, view only. All references are node names. */
+struct RoRWheel
+{
+    QString Kind;              //wheels, wheels2, meshwheels, meshwheels2, flexbodywheels
+    QString Node1, Node2, Arm; //axis nodes and arm node
+    float Radius, RimRadius, Width;
+    int Braking;               //0 none, 1 yes, 2/3 directional handbrake
+    int Propulsion;            //0 none, 1 forward, 2 backward
+};
+
+struct RoRAxle
+{
+    QString Wheel1[2], Wheel2[2];
+};
+
+struct RoRWing
+{
+    QString Node[8];
+    QChar Type;                //n a b f e r ...
+    float Chord, MinDeflection, MaxDeflection;
+    QString Airfoil;
+};
+
+struct RoRPropeller
+{
+    QString Kind;              //turboprops, turboprops2, pistonprops
+    QString Ref, Back, Blade[4];
+    float Power;
+};
+
+struct RoRTurbojet
+{
+    QString Front, Back, Side;
+    float DryThrust, FrontDiameter, BackDiameter;
+};
+
+struct RoRFuseDrag
+{
+    QString Front, Back;
+    float Width;
+};
+
+struct RoRScrewprop
+{
+    QString Ref, Back, Top;
+    float Power;
+};
+
+struct RoRMeshMarker
+{
+    bool Flexbody;             //false: props, true: flexbodies
+    QString Ref, X, Y;
+    float OffsetX, OffsetY, OffsetZ;
+    QString Mesh;
+};
+
+struct RoRFlare
+{
+    QString Ref, X, Y;
+    float OffsetX, OffsetY, OffsetZ;
+    QChar Type;                //f head, b brake, l/r blinker, R reverse, u user, ...
+};
+
+struct RoRExtras
+{
+    QVector <RoRWheel> Wheels;
+    QVector <RoRAxle> Axles;
+    QVector <RoRWing> Wings;
+    QVector <RoRPropeller> Propellers;
+    QVector <RoRTurbojet> Turbojets;
+    QVector <RoRFuseDrag> FuseDrags;
+    QVector <RoRScrewprop> Screwprops;
+    QVector <RoRMeshMarker> MeshMarkers;
+    QVector <RoRFlare> Flares;
+
+    void clear()
+    {
+        Wheels.clear(); Axles.clear(); Wings.clear(); Propellers.clear();
+        Turbojets.clear(); FuseDrags.clear(); Screwprops.clear();
+        MeshMarkers.clear(); Flares.clear();
+    }
+};
+
+/* Display options for the imported Rigs of Rods elements */
+struct RoRViewOptions
+{
+    bool Cab = true;            float CabOpacity = 0.35f;
+    bool Wheels = true;         bool WheelsSolid = true;
+    bool WheelArms = true;      bool Axles = true;
+    int  WheelSegments = 24;
+    bool Wings = true;          bool WingControlSurfaces = true;
+    bool WingDeflection = false; float WingOpacity = 0.45f;
+    bool Propellers = true;     bool Turbojets = true;
+    bool FuseDrag = true;       bool Screwprops = true;
+    bool ThrustArrows = true;   float ArrowLength = 3.0f;
+    bool PropMarkers = true;    bool FlexbodyMarkers = true;
+    bool MeshLabels = false;    float MarkerSize = 0.3f;
+    bool Flares = true;         float FlareSize = 10.0f;
+};
+
 struct KeyValue
 {
     QString name;
@@ -232,6 +332,14 @@ public:
 
     /* Cab triangles from the last Rigs of Rods import (outer skin) */
     QVector <RoRCabTriangle> RoRCab;
+    /* Wheels, aerodynamics, mesh markers and flares from the last RoR import */
+    RoRExtras RoRExtra;
+    /* Display options for the RoR elements (shared by all 3D views) */
+    RoRViewOptions RoRView;
+    /* Clear all imported RoR view data (not done by clear()) */
+    void ClearRoRVisuals() { RoRCab.clear(); RoRExtra.clear(); }
+    /* Short summary of the imported RoR elements */
+    QString RoRVisualSummary() const;
     bool TextBoxoutdated;
 
     QVector<Node> Nodes;
@@ -257,6 +365,7 @@ public:
 
     /*File import from Rigs of Rods */
     void ImportNBFile(const QString &fileName);
+    void ParseRoRExtra(const QString &line, int ParsingMode);
     void ParseLine(QString line, int ParsingMode);
 
     /* File export to RoR */

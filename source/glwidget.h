@@ -213,7 +213,7 @@ private:
     void DrawWheel(float radius, float width, int rays);
     void Draw3DCursor();
     void renderText3D(double x, double y, double z, const QString &str, const QFont &font);
-    void DrawRoRCab();
+    void DrawRoRVisuals();
     void Draw3DCursor_Scale();
     void Draw3DCursor_Rotate();
     void Draw3DCursor_Picking(int Mode); //Mode 0 = move, 1 = scale, 2 = rotate

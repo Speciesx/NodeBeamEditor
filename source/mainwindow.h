@@ -8,6 +8,8 @@
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QStackedWidget>
+#include <QPointer>
+#include <QDialog>
 
 #include "NodeBeam.h"
 #include "beamdefaultsdialog.h"
@@ -265,6 +267,13 @@ private:
 
     //Refresh OpenGL views
     void RefreshGLViews();
+
+    /* Rigs of Rods display options (View menu) */
+    void ShowRoRViewOptions();
+    void LoadRoRViewOptions();
+    void SaveRoRViewOptions();
+    QPointer<QDialog> RoRViewDialog;
+    QPointer<QLabel> RoRViewSummary;
 
     //Don't refresh GUI
     bool RefreshLock;

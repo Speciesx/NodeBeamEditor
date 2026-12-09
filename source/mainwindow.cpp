@@ -6,6 +6,15 @@
 #include <QLabel>
 
 #include "mainwindow.h"
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QCheckBox>
+#include <QSlider>
+#include <QSpinBox>
+#include <QDoubleSpinBox>
+#include <QPushButton>
+#include <QTimer>
+#include <QSettings>
 #include "ui_mainwindow.h"
 #include "glwidget.h"
 #include "glwidgetOrtho.h"
@@ -263,6 +272,11 @@ MainWindow::MainWindow(QWidget *parent) :
     nodeCountChanged(CurrentNodeBeam->Nodes.size());
     beamCountChanged(CurrentNodeBeam->Beams.size());
 
+    //Rigs of Rods display options (stored in editor.ini)
+    LoadRoRViewOptions();
+    QAction *rorViewAction = ui->menuView->addAction(tr("Rigs of Rods display options..."));
+    QObject::connect(rorViewAction, &QAction::triggered, this, [this]() { ShowRoRViewOptions(); });
+
     //Swap editor axises for RoR if necessary
     if(AppSettings->readsetting("editor_mode")=="2")
     {
@@ -393,7 +407,7 @@ void MainWindow::ShowContextMenu_Beams(const QPoint& position)
 void MainWindow::on_actionNew_triggered()
 {
     CurrentNodeBeam->clear();
-    CurrentNodeBeam->RoRCab.clear();
+    CurrentNodeBeam->ClearRoRVisuals();
     for(int i=0; i<2; i++)
     {
         glWidgetViews[i]->updateGL();
@@ -424,6 +438,7 @@ void MainWindow::on_actionImport_Rigs_of_Rods_triggered()
         AppSettings->appsett->setValue("last_ror_import_dir", QFileInfo(fileName).absolutePath());
         AppSettings->appsett->sync();
         CurrentNodeBeam->ImportNBFile(fileName);
+        if(RoRViewSummary) RoRViewSummary->setText(CurrentNodeBeam->RoRVisualSummary());
     }
 
     MainNodeBeamUpdated();
@@ -1212,7 +1227,7 @@ void MainWindow::on_actionReload_triggered()
 /* Open file that was passed as command line argument */
 void MainWindow::OpenJBEAM_cmdargument(QString fileName)
 {
-    CurrentNodeBeam->RoRCab.clear();
+    CurrentNodeBeam->ClearRoRVisuals();
     if (!fileName.isEmpty())
     {
         QFile file(fileName);
@@ -1374,7 +1389,7 @@ void MainWindow::on_pushButton_21_clicked()
 /* Open saved vehicle project from XML file */
 void MainWindow::on_actionOpen_triggered()
 {
-    CurrentNodeBeam->RoRCab.clear();
+    CurrentNodeBeam->ClearRoRVisuals();
     QString fileName = QFileDialog::getOpenFileName(this);
     if (!fileName.isEmpty()) CurrentNodeBeam->OpenProject(fileName);
 
@@ -3192,6 +3207,162 @@ void MainWindow::on_toolButton_32_clicked()
 }
 
 /* Refresh all open gl views */
+/* All Rigs of Rods display options, for load/save in editor.ini */
+#define ROR_VIEW_FIELDS(X) \
+    X(Cab) X(CabOpacity) X(Wheels) X(WheelsSolid) X(WheelArms) X(Axles) X(WheelSegments) \
+    X(Wings) X(WingControlSurfaces) X(WingDeflection) X(WingOpacity) \
+    X(Propellers) X(Turbojets) X(FuseDrag) X(Screwprops) X(ThrustArrows) X(ArrowLength) \
+    X(PropMarkers) X(FlexbodyMarkers) X(MeshLabels) X(MarkerSize) X(Flares) X(FlareSize)
+
+//Store floats as double so editor.ini stays readable
+static QVariant RoRIniValue(bool v) { return v; }
+static QVariant RoRIniValue(int v) { return v; }
+static QVariant RoRIniValue(float v) { return qRound(double(v)*10000.0)/10000.0; }
+
+void MainWindow::LoadRoRViewOptions()
+{
+    RoRViewOptions &o = CurrentNodeBeam->RoRView;
+    QSettings *s = AppSettings->appsett;
+#define ROR_LOAD(F) o.F = s->value("ror_view/" #F, o.F).value<decltype(o.F)>();
+    ROR_VIEW_FIELDS(ROR_LOAD)
+#undef ROR_LOAD
+}
+
+void MainWindow::SaveRoRViewOptions()
+{
+    const RoRViewOptions &o = CurrentNodeBeam->RoRView;
+    QSettings *s = AppSettings->appsett;
+#define ROR_SAVE(F) s->setValue("ror_view/" #F, RoRIniValue(o.F));
+    ROR_VIEW_FIELDS(ROR_SAVE)
+#undef ROR_SAVE
+    s->sync();
+}
+
+/* Non-modal dialog to switch the imported Rigs of Rods elements on/off
+   and adjust how they are drawn. Changes are applied and saved at once. */
+void MainWindow::ShowRoRViewOptions()
+{
+    if(RoRViewDialog)
+    {
+        RoRViewDialog->raise();
+        RoRViewDialog->activateWindow();
+        return;
+    }
+
+    RoRViewOptions &o = CurrentNodeBeam->RoRView;
+    QDialog *dlg = new QDialog(this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->setWindowTitle(tr("Rigs of Rods display options"));
+    RoRViewDialog = dlg;
+
+    auto changed = [this]() { SaveRoRViewOptions(); RefreshGLViews(); };
+    auto addCheck = [&](QFormLayout *l, const QString &text, bool *target)
+    {
+        QCheckBox *cb = new QCheckBox(text);
+        cb->setChecked(*target);
+        QObject::connect(cb, &QCheckBox::toggled, dlg, [target, changed](bool v) { *target = v; changed(); });
+        l->addRow(cb);
+    };
+    auto addPercent = [&](QFormLayout *l, const QString &text, float *target)
+    {
+        QSlider *sl = new QSlider(Qt::Horizontal);
+        sl->setRange(5, 100);
+        sl->setValue(qRound(*target*100.0f));
+        QObject::connect(sl, &QSlider::valueChanged, dlg, [target, changed](int v) { *target = v/100.0f; changed(); });
+        l->addRow(text, sl);
+    };
+    auto addDouble = [&](QFormLayout *l, const QString &text, float *target, double min, double max, double step, const QString &suffix)
+    {
+        QDoubleSpinBox *sb = new QDoubleSpinBox;
+        sb->setRange(min, max);
+        sb->setSingleStep(step);
+        sb->setSuffix(suffix);
+        sb->setValue(*target);
+        QObject::connect(sb, QOverload<double>::of(&QDoubleSpinBox::valueChanged), dlg,
+                         [target, changed](double v) { *target = float(v); changed(); });
+        l->addRow(text, sb);
+    };
+    auto addInt = [&](QFormLayout *l, const QString &text, int *target, int min, int max, const QString &suffix)
+    {
+        QSpinBox *sb = new QSpinBox;
+        sb->setRange(min, max);
+        sb->setSuffix(suffix);
+        sb->setValue(*target);
+        QObject::connect(sb, QOverload<int>::of(&QSpinBox::valueChanged), dlg,
+                         [target, changed](int v) { *target = v; changed(); });
+        l->addRow(text, sb);
+    };
+    auto addGroup = [&](QGridLayout *grid, int row, int col, const QString &title) -> QFormLayout*
+    {
+        QGroupBox *box = new QGroupBox(title);
+        QFormLayout *form = new QFormLayout(box);
+        grid->addWidget(box, row, col);
+        return form;
+    };
+
+    QVBoxLayout *mainLayout = new QVBoxLayout(dlg);
+    QGridLayout *grid = new QGridLayout;
+    mainLayout->addLayout(grid);
+
+    QFormLayout *skin = addGroup(grid, 0, 0, tr("Skin (submesh / cab)"));
+    addCheck(skin, tr("Show skin"), &o.Cab);
+    addPercent(skin, tr("Opacity"), &o.CabOpacity);
+
+    QFormLayout *wheels = addGroup(grid, 1, 0, tr("Wheels and axles"));
+    addCheck(wheels, tr("Show wheels"), &o.Wheels);
+    addCheck(wheels, tr("Solid tires"), &o.WheelsSolid);
+    addCheck(wheels, tr("Show arm nodes"), &o.WheelArms);
+    addCheck(wheels, tr("Show axles"), &o.Axles);
+    addInt(wheels, tr("Circle segments"), &o.WheelSegments, 8, 96, "");
+    wheels->addRow(new QLabel(tr("Rim color: red = braked, green = driven,\nyellow = both, grey = none")));
+
+    QFormLayout *aero = addGroup(grid, 0, 1, tr("Aerodynamics and propulsion"));
+    addCheck(aero, tr("Show wings"), &o.Wings);
+    addCheck(aero, tr("Highlight control surfaces"), &o.WingControlSurfaces);
+    addCheck(aero, tr("Show deflection range"), &o.WingDeflection);
+    addPercent(aero, tr("Wing opacity"), &o.WingOpacity);
+    addCheck(aero, tr("Show propellers (turboprops, pistonprops)"), &o.Propellers);
+    addCheck(aero, tr("Show turbojets"), &o.Turbojets);
+    addCheck(aero, tr("Show fuselage drag"), &o.FuseDrag);
+    addCheck(aero, tr("Show boat propellers (screwprops)"), &o.Screwprops);
+    addCheck(aero, tr("Show thrust arrows"), &o.ThrustArrows);
+    addDouble(aero, tr("Arrow length"), &o.ArrowLength, 0.5, 50.0, 0.5, " m");
+    aero->addRow(new QLabel(tr("Wings: orange = ailerons, blue = flaps,\nred = elevator, purple = rudder, grey = fixed")));
+
+    QFormLayout *meshes = addGroup(grid, 1, 1, tr("Meshes and lights"));
+    addCheck(meshes, tr("Show prop positions"), &o.PropMarkers);
+    addCheck(meshes, tr("Show flexbody positions"), &o.FlexbodyMarkers);
+    addCheck(meshes, tr("Show labels (mesh names, power)"), &o.MeshLabels);
+    addDouble(meshes, tr("Marker size"), &o.MarkerSize, 0.05, 5.0, 0.05, " m");
+    addCheck(meshes, tr("Show flares"), &o.Flares);
+    addDouble(meshes, tr("Flare size"), &o.FlareSize, 2.0, 40.0, 1.0, " px");
+
+    QLabel *summary = new QLabel(CurrentNodeBeam->RoRVisualSummary());
+    summary->setWordWrap(true);
+    RoRViewSummary = summary;
+    mainLayout->addWidget(summary);
+
+    QHBoxLayout *buttons = new QHBoxLayout;
+    QPushButton *reset = new QPushButton(tr("Reset to defaults"));
+    QPushButton *close = new QPushButton(tr("Close"));
+    buttons->addWidget(reset);
+    buttons->addStretch();
+    buttons->addWidget(close);
+    mainLayout->addLayout(buttons);
+
+    QObject::connect(close, &QPushButton::clicked, dlg, &QDialog::close);
+    QObject::connect(reset, &QPushButton::clicked, this, [this, dlg]()
+    {
+        CurrentNodeBeam->RoRView = RoRViewOptions();
+        SaveRoRViewOptions();
+        RefreshGLViews();
+        dlg->close();
+        QTimer::singleShot(0, this, [this]() { ShowRoRViewOptions(); });
+    });
+
+    dlg->show();
+}
+
 void MainWindow::RefreshGLViews()
 {
     for(int i=0; i<2; i++)
