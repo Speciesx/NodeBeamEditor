@@ -208,6 +208,8 @@ struct RoRInfo
     QStringList NodeOrder;               //node names in file order
     QStringList SkippedBeams;            //beams with unknown nodes
     QString SourceFile;                  //imported file (meshes are searched next to it)
+    QString SourceText;                  //its text (Latin-1, byte exact), the base for Save As
+    int SourceEditorMode = 0;            //axis setting used for the import
     //Other connections between two nodes: shocks, hydros, commands, ropes, ...
     QVector <QPair<QString, QString>> Connections;
     QStringList ConnectionKinds;
@@ -441,6 +443,10 @@ public:
 
     /* File export to RoR */
     void ExportRoR(const QString &fileName);
+    /* Save the imported RoR file under a new name: all sections are kept as
+       they are, only nodes (positions, deleted, new) and beams (deleted, new)
+       are updated. Returns false with an error text on failure. */
+    bool SaveRoRAs(const QString &fileName, QString &summary);
 
     /*File export to BeamNG */
     void ExportBeamNG(const QString &fileName);

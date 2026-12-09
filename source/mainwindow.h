@@ -56,6 +56,7 @@ public slots:
     void UpdateSelection();
     void Picked3D(int node, int beam, int mode);
     void PointerSelectClicked();
+    QStringList RoRFileFilters(bool open);
     void ShowContextMenu_Beams(const QPoint &position);
     void JBEAM_AddNode();
     void JBEAM_AddBeam();

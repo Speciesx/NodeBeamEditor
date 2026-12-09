@@ -14,6 +14,8 @@
 #include "NodeBeam.h"
 #include <QRegularExpression>
 #include <QHash>
+#include <QSet>
+#include <QSaveFile>
 #include <cstring>
 #include <QDir>
 #include <QFileInfo>
@@ -86,7 +88,8 @@ NodeBeam::~NodeBeam(void)
 void NodeBeam::ImportNBFile(const QString &fileName)
 {
     QFile file(fileName);
-    if (!file.open(QFile::ReadOnly | QFile::Text)) {
+    //Binary: keeps the original line endings for Save As (readLine() handles both)
+    if (!file.open(QFile::ReadOnly)) {
 //        QMessageBox::warning(this, tr("Application"),
 //                             tr("Cannot read file %1:\n%2.")
 //                             .arg(fileName)
@@ -94,6 +97,9 @@ void NodeBeam::ImportNBFile(const QString &fileName)
 //        return;
     }
 
+    //Keep the original text for Save As (Latin-1 keeps every byte as it is)
+    const QString SourceText = QString::fromLatin1(file.readAll());
+    file.seek(0);
     QTextStream in(&file);
 
     #ifndef QT_NO_CURSOR
@@ -112,6 +118,8 @@ void NodeBeam::ImportNBFile(const QString &fileName)
 
     ClearRoRVisuals();
     RoRExtra.Info.SourceFile = fileName;
+    RoRExtra.Info.SourceText = SourceText;
+    RoRExtra.Info.SourceEditorMode = EditorMode;
     int SubmeshStart = 0; //First cab triangle of the current submesh
 
     //Further RoR sections that are imported for display (ParseRoRExtra)
@@ -2129,6 +2137,197 @@ void NodeBeam::ExportBeamNG(const QString &fileName)
 }
 
 /* Export function to Rigs of Rods format */
+bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary)
+{
+    const QString &source = RoRExtra.Info.SourceText;
+    if(source.isEmpty())
+    {
+        summary = "No Rigs of Rods file is open.";
+        return false;
+    }
+    const bool rorAxes = (RoRExtra.Info.SourceEditorMode == 1);
+    const QString eol = source.contains("\r\n") ? "\r\n" : "\n";
+    QStringList lines = source.split('\n');
+    for(int i=0; i<lines.size(); i++) if(lines[i].endsWith('\r')) lines[i].chop(1);
+    const bool endsWithNewline = source.endsWith('\n');
+    if(endsWithNewline && !lines.isEmpty() && lines.last().isEmpty()) lines.removeLast();
+
+    //Current editor state
+    QHash<QString, int> nodeIndex;
+    for(int i=0; i<Nodes.size(); i++) nodeIndex.insert(Nodes.at(i).NodeName, i);
+    auto fileCoords = [&](const Node &n) -> QVector3D
+    {
+        return rorAxes ? QVector3D(n.locY, n.locZ, n.locX) : QVector3D(n.locX, n.locY, n.locZ);
+    };
+    auto beamKey = [](const QString &a, const QString &b) { return a < b ? a + "\n" + b : b + "\n" + a; };
+    QHash<QString, int> beamCount;
+    QStringList beamOrder;
+    for(int i=0; i<Beams.size(); i++)
+    {
+        const QString k = beamKey(Beams.at(i).Node1Name, Beams.at(i).Node2Name);
+        if(!beamCount.contains(k)) beamOrder.append(k);
+        beamCount[k]++;
+    }
+
+    //All node names of the file (beams between them are known to the editor)
+    QSet<QString> fileNodes;
+    {
+        bool inNodes = false, inDescription = false;
+        for(int i=0; i<lines.size(); i++)
+        {
+            const QString t = lines.at(i).trimmed();
+            if(inDescription) { if(t == "end_description") inDescription = false; continue; }
+            if(t == "description") { inDescription = true; continue; }
+            if(QRegularExpression("^[A-Za-z_][A-Za-z0-9_]*$").match(t).hasMatch()) { inNodes = (t == "nodes" || t == "nodes2"); continue; }
+            if(!inNodes || t.isEmpty() || t.startsWith(';')) continue;
+            QStringList f = t.section(';', 0, 0).split(',');
+            if(f.size() >= 4 && !f.at(0).trimmed().contains(' ')) fileNodes.insert(f.at(0).trimmed());
+        }
+    }
+
+    QStringList out;
+    int moved = 0, removedNodes = 0, removedBeams = 0;
+    int lastNodeLine = -1, lastBeamLine = -1;
+    QString section;
+    bool inDescription = false;
+    const QRegularExpression keyword("^[A-Za-z_][A-Za-z0-9_]*$");
+    for(int i=0; i<lines.size(); i++)
+    {
+        const QString &line = lines.at(i);
+        const QString t = line.trimmed();
+        if(inDescription) { if(t == "end_description") inDescription = false; out << line; continue; }
+        if(t == "description") { inDescription = true; out << line; continue; }
+        if(keyword.match(t).hasMatch()) { section = t; out << line; continue; }
+        const bool data = !t.isEmpty() && !t.startsWith(';');
+        if(data && (section == "nodes" || section == "nodes2"))
+        {
+            const int c = line.indexOf(';');
+            const QString dataPart = c >= 0 ? line.left(c) : line;
+            const QString comment = c >= 0 ? line.mid(c) : QString();
+            QStringList f = dataPart.split(',');
+            const QString name = f.isEmpty() ? QString() : f.at(0).trimmed();
+            if(f.size() >= 4 && !name.contains(' '))
+            {
+                auto it = nodeIndex.constFind(name);
+                if(it == nodeIndex.constEnd()) { removedNodes++; continue; } //deleted in the editor
+                const QVector3D p = fileCoords(Nodes.at(it.value()));
+                bool changed = false;
+                for(int k=0; k<3; k++)
+                {
+                    const QString field = f.at(k+1);
+                    if(qAbs(field.trimmed().toDouble() - p[k]) <= 5e-7) continue;
+                    //keep the leading white space and at least the original number of decimals
+                    const QString lead = field.left(field.indexOf(field.trimmed()));
+                    const int dot = field.trimmed().indexOf('.');
+                    const int decimals = qMax(3, dot >= 0 ? field.trimmed().length() - dot - 1 : 0);
+                    QString trail = field.mid(field.indexOf(field.trimmed()) + field.trimmed().length());
+                    f[k+1] = lead + QString::number(double(p[k]), 'f', decimals) + trail;
+                    changed = true;
+                }
+                if(changed) moved++;
+                out << (changed ? f.join(',') + comment : line);
+                lastNodeLine = out.size() - 1;
+                continue;
+            }
+            out << line;
+            lastNodeLine = out.size() - 1;
+            continue;
+        }
+        if(data && section == "beams")
+        {
+            QStringList f = line.section(';', 0, 0).split(',');
+            if(f.size() >= 2 && !f.at(0).trimmed().contains(' '))
+            {
+                const QString n1 = f.at(0).trimmed(), n2 = f.at(1).trimmed();
+                if(fileNodes.contains(n1) && fileNodes.contains(n2))
+                {
+                    const QString k = beamKey(n1, n2);
+                    if(beamCount.value(k, 0) <= 0) { removedBeams++; continue; } //deleted in the editor
+                    beamCount[k]--;
+                }
+            }
+            out << line;
+            lastBeamLine = out.size() - 1;
+            continue;
+        }
+        out << line;
+    }
+
+    //New nodes and beams go to the end of the last nodes/beams section
+    QStringList newNodes, newBeams;
+    for(int i=0; i<Nodes.size(); i++)
+    {
+        const Node &n = Nodes.at(i);
+        if(fileNodes.contains(n.NodeName)) continue;
+        const QVector3D p = fileCoords(n);
+        QString l = QString("%1, %2, %3, %4").arg(n.NodeName).arg(p.x(), 0, 'f', 4).arg(p.y(), 0, 'f', 4).arg(p.z(), 0, 'f', 4);
+        if(!n.Properties.trimmed().isEmpty()) l += ", " + n.Properties.trimmed();
+        newNodes << l;
+    }
+    for(int i=0; i<beamOrder.size(); i++)
+    {
+        int left = beamCount.value(beamOrder.at(i), 0);
+        const QStringList names = beamOrder.at(i).split('\n');
+        while(left-- > 0) newBeams << QString("%1, %2").arg(names.at(0), names.at(1));
+    }
+    auto insertAfter = [&out](int index, const QString &title, const QStringList &items)
+    {
+        if(items.isEmpty()) return;
+        QStringList block;
+        block << ";" + title + " (NodeBeam Editor)" << items;
+        if(index < 0)
+        {
+            //no such section yet: add it in front of "end"
+            int end = out.lastIndexOf(QRegularExpression("^\\s*end\\s*$"));
+            if(end < 0) end = out.size();
+            QStringList sectionBlock;
+            sectionBlock << title.section(' ', 1, 1) << block << QString();
+            for(int k=sectionBlock.size()-1; k>=0; k--) out.insert(end, sectionBlock.at(k));
+            return;
+        }
+        for(int k=block.size()-1; k>=0; k--) out.insert(index + 1, block.at(k));
+    };
+    //insert the later position first so the earlier index stays valid
+    if(lastBeamLine > lastNodeLine)
+    {
+        insertAfter(lastBeamLine, "added beams", newBeams);
+        insertAfter(lastNodeLine, "added nodes", newNodes);
+    }
+    else
+    {
+        insertAfter(lastNodeLine, "added nodes", newNodes);
+        insertAfter(lastBeamLine, "added beams", newBeams);
+    }
+
+    QString text = out.join(eol);
+    if(endsWithNewline) text += eol;
+
+    QSaveFile file(fileName);
+    if(!file.open(QIODevice::WriteOnly))
+    {
+        summary = "Cannot write " + fileName + ": " + file.errorString();
+        return false;
+    }
+    file.write(text.toLatin1());
+    if(!file.commit())
+    {
+        summary = "Cannot write " + fileName + ": " + file.errorString();
+        return false;
+    }
+    //The saved file is the new base for the next Save As
+    RoRExtra.Info.SourceFile = fileName;
+    RoRExtra.Info.SourceText = text;
+
+    QStringList parts;
+    if(moved) parts << QString("%1 nodes moved").arg(moved);
+    if(newNodes.size()) parts << QString("%1 nodes added").arg(newNodes.size());
+    if(removedNodes) parts << QString("%1 nodes removed").arg(removedNodes);
+    if(newBeams.size()) parts << QString("%1 beams added").arg(newBeams.size());
+    if(removedBeams) parts << QString("%1 beams removed").arg(removedBeams);
+    summary = QString("Saved %1 (%2)").arg(QFileInfo(fileName).fileName(), parts.isEmpty() ? "no changes" : parts.join(", "));
+    return true;
+}
+
 void NodeBeam::ExportRoR(const QString &fileName)
 {
     /* Try and open a file for output */

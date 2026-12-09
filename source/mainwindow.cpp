@@ -13,6 +13,9 @@
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QPushButton>
+#include <QFileDialog>
+#include <QMessageBox>
+#include <QRegularExpression>
 #include <QItemSelectionModel>
 #include <QTreeWidgetItemIterator>
 #include <QToolButton>
@@ -619,13 +622,17 @@ void MainWindow::on_actionImport_Rigs_of_Rods_triggered()
 
     //Start in the folder of the last RoR import (stored in editor.ini)
     QString lastDir = AppSettings->appsett->value("last_ror_import_dir").toString();
-    QString fileName = QFileDialog::getOpenFileName(this, tr("Import Rigs of Rods file"), lastDir,
-        tr("Rigs of Rods files (*.truck *.car *.airplane *.boat *.load *.trailer *.train *.fixed);;All files (*.*)"));
+    QString fileName = QFileDialog::getOpenFileName(this, tr("Open Rigs of Rods file"), lastDir,
+        RoRFileFilters(true).join(";;"));
     if (!fileName.isEmpty())
     {
         AppSettings->appsett->setValue("last_ror_import_dir", QFileInfo(fileName).absolutePath());
         AppSettings->appsett->sync();
+        //Open = start from an empty project (the old import mixed the file into the current one)
+        on_actionNew_triggered();
+        CurrentNodeBeam->JBEAM_temp.clear();
         CurrentNodeBeam->ImportNBFile(fileName);
+        setWindowTitle(EditorTitle + " - " + QFileInfo(fileName).fileName());
         LoadRoRMeshesUI();
     }
 
@@ -704,12 +711,77 @@ void MainWindow::on_actionSave_triggered()
     else on_actionExport_to_BeamNG_triggered();
 }
 
-/* File menu / Export to RoR triggered */
+/* File dialog filters for the Rigs of Rods file types */
+QStringList MainWindow::RoRFileFilters(bool open)
+{
+    QStringList f;
+    if(open) f << tr("All Rigs of Rods files (*.truck *.car *.airplane *.boat *.load *.trailer *.train *.fixed)");
+    f << tr("Truck (*.truck)") << tr("Car (*.car)") << tr("Airplane (*.airplane)") << tr("Boat (*.boat)")
+      << tr("Load (*.load)") << tr("Trailer (*.trailer)") << tr("Train (*.train)") << tr("Fixed (*.fixed)");
+    if(open) f << tr("All files (*.*)");
+    return f;
+}
+
+/* File menu / Save As Rigs of Rods: keeps everything of the opened file
+   and only updates nodes and beams (see NodeBeam::SaveRoRAs) */
 void MainWindow::on_actionExport_to_Rigs_of_Rods_triggered()
 {
-    QString fileName = QFileDialog::getSaveFileName(this, "Export to Rigs of Rods",QDir::currentPath(),"RoR file (*.truck);;All files (*.*)",0,QFileDialog::DontUseNativeDialog);
-    if (!fileName.isEmpty())
+    const QStringList filters = RoRFileFilters(false);
+    const QString source = CurrentNodeBeam->RoRExtra.Info.SourceFile;
+    const bool haveSource = !CurrentNodeBeam->RoRExtra.Info.SourceText.isEmpty();
+
+    //Start with the name and type of the opened file
+    QString start = AppSettings->appsett->value("last_ror_import_dir").toString();
+    QString suffix = "truck";
+    if(haveSource)
+    {
+        start = source;
+        suffix = QFileInfo(source).suffix().toLower();
+    }
+    QFileDialog dialog(this, tr("Save As Rigs of Rods file"));
+    dialog.setAcceptMode(QFileDialog::AcceptSave);
+    dialog.setFileMode(QFileDialog::AnyFile);
+    dialog.setNameFilters(filters);
+    for(int i=0; i<filters.size(); i++)
+        if(filters.at(i).contains("*." + suffix + ")")) dialog.selectNameFilter(filters.at(i));
+    dialog.setDefaultSuffix(suffix);
+    QObject::connect(&dialog, &QFileDialog::filterSelected, &dialog, [&dialog](const QString &filter)
+    {
+        QRegularExpressionMatch m = QRegularExpression("\\*\\.(\\w+)").match(filter);
+        if(m.hasMatch()) dialog.setDefaultSuffix(m.captured(1));
+    });
+    if(QFileInfo(start).isDir()) dialog.setDirectory(start);
+    else dialog.selectFile(start);
+    if(dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty()) return;
+    QString fileName = dialog.selectedFiles().first();
+
+    //Add the extension of the chosen type if the name has none of the RoR types
+    static const QStringList types = {"truck", "car", "airplane", "boat", "load", "trailer", "train", "fixed"};
+    if(!types.contains(QFileInfo(fileName).suffix().toLower()))
+    {
+        QRegularExpressionMatch m = QRegularExpression("\\*\\.(\\w+)").match(dialog.selectedNameFilter());
+        fileName += "." + (m.hasMatch() ? m.captured(1) : QString("truck"));
+    }
+    AppSettings->appsett->setValue("last_ror_import_dir", QFileInfo(fileName).absolutePath());
+    AppSettings->appsett->sync();
+
+    if(!haveSource)
+    {
+        //Nothing opened from RoR (e.g. a JBEAM project): only nodes and beams can be written
+        QMessageBox::information(this, tr("Save As Rigs of Rods"),
+            tr("No Rigs of Rods file is open, so only nodes and beams are written\n"
+               "(with default globals, cameras and cinecam)."));
         CurrentNodeBeam->ExportRoR(fileName);
+        ui->statusBar->showMessage(tr("Saved %1 (nodes and beams only)").arg(QFileInfo(fileName).fileName()), 8000);
+        return;
+    }
+    QString summary;
+    if(!CurrentNodeBeam->SaveRoRAs(fileName, summary))
+    {
+        QMessageBox::warning(this, tr("Save As Rigs of Rods"), summary);
+        return;
+    }
+    ui->statusBar->showMessage(summary, 10000);
 }
 
 //Nodes in tree widget to boxes below.
@@ -3687,7 +3759,7 @@ void MainWindow::UpdateRoRTree()
     {
         QTreeWidgetItem *it = new QTreeWidgetItem(RoRTree);
         it->setText(0, tr("No Rigs of Rods components"));
-        it->setText(1, tr("File > Import Rigs of Rods"));
+        it->setText(1, tr("File > Open Rigs of Rods"));
     }
 }
 
@@ -3879,7 +3951,7 @@ void MainWindow::UpdateRoRInfo()
 
     if(info.NodeOrder.isEmpty() && e.Wheels.isEmpty() && CurrentNodeBeam->RoRCab.isEmpty())
     {
-        RoRInfoView->setHtml(tr("<p>No Rigs of Rods file imported.</p><p>File &gt; Import Rigs of Rods ...</p>"));
+        RoRInfoView->setHtml(tr("<p>No Rigs of Rods file opened.</p><p>File &gt; Open Rigs of Rods ...</p>"));
         return;
     }
 

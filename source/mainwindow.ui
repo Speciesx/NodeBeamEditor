@@ -2682,10 +2682,10 @@ QTabWidget::tab-bar {
     <addaction name="actionExport_to_BeamNG"/>
     <addaction name="separator"/>
     <addaction name="actionImport_Rigs_of_Rods"/>
+    <addaction name="actionExport_to_Rigs_of_Rods"/>
+    <addaction name="separator"/>
     <addaction name="actionImport_OBJ"/>
     <addaction name="actionImport_reference_model_from_OBJ"/>
-    <addaction name="separator"/>
-    <addaction name="actionExport_to_Rigs_of_Rods"/>
     <addaction name="separator"/>
     <addaction name="actionExit"/>
    </widget>
@@ -2768,7 +2768,7 @@ QTabWidget::tab-bar {
   </action>
   <action name="actionExport_to_Rigs_of_Rods">
    <property name="text">
-    <string>Export to Rigs of Rods ...</string>
+    <string>Save As Rigs of Rods ...</string>
    </property>
   </action>
   <action name="actionExit">
@@ -2778,7 +2778,7 @@ QTabWidget::tab-bar {
   </action>
   <action name="actionImport_Rigs_of_Rods">
    <property name="text">
-    <string>Import Rigs of Rods ...</string>
+    <string>Open Rigs of Rods ...</string>
    </property>
   </action>
   <action name="actionImport_BeamNG">
