@@ -13,6 +13,13 @@
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QPushButton>
+#include <QTabBar>
+#include <QSplitter>
+#include <QListWidget>
+#include <QDialogButtonBox>
+#include <QDialog>
+#include <QStatusBar>
+#include <QDir>
 #include <QTimer>
 #include <QImage>
 #include <QMap>
@@ -381,6 +388,11 @@ MainWindow::MainWindow(QWidget *parent) :
     RoRInfoView->setOpenExternalLinks(false);
     ui->tabWidget->addTab(RoRInfoView, tr("Info"));
 
+    //Engine: engine, gears, torque curve, brakes and propulsion
+    RoREngineView = new QTextBrowser;
+    RoREngineView->setOpenExternalLinks(false);
+    ui->tabWidget->addTab(RoREngineView, tr("Engine"));
+
     //Display settings in the top tool row
     QScrollArea *displayScroll = new QScrollArea;
     displayScroll->setWidgetResizable(true);
@@ -571,6 +583,7 @@ void MainWindow::on_actionImport_Rigs_of_Rods_triggered()
         AppSettings->appsett->setValue("last_ror_import_dir", QFileInfo(fileName).absolutePath());
         AppSettings->appsett->sync();
         CurrentNodeBeam->ImportNBFile(fileName);
+        LoadRoRMeshesUI();
     }
 
     MainNodeBeamUpdated();
@@ -582,6 +595,20 @@ void MainWindow::on_actionImport_Rigs_of_Rods_triggered()
         int problems = 0;
         for(int i=0; i<CurrentNodeBeam->RoRIssues.size(); i++) if(CurrentNodeBeam->RoRIssues.at(i).Severity >= 1) problems++;
         if(problems > 0) ShowRoRPage(1);
+        //Widen the left panel so all RoR tabs fit without scroll buttons
+        QTimer::singleShot(0, this, [this]()
+        {
+            QSplitter *splitter = qobject_cast<QSplitter*>(ui->frame->parentWidget());
+            if(!splitter || splitter->count() < 2) return;
+            QTabBar *bar = ui->tabWidget->tabBar();
+            int need = 24;
+            for(int i=0; i<bar->count(); i++) if(bar->isTabVisible(i)) need += bar->tabRect(i).width();
+            QList<int> sizes = splitter->sizes();
+            int total = sizes.at(0) + sizes.at(1);
+            need = qMin(need, total*45/100);
+            if(sizes.at(0) >= need) return;
+            splitter->setSizes(QList<int>() << need << total - need);
+        });
     }
 }
 
@@ -3478,8 +3505,13 @@ void MainWindow::UpdateRoRTree()
     for(int i=0; i<e.MeshMarkers.size(); i++)
     {
         const RoRMeshMarker &m = e.MeshMarkers.at(i);
-        child(m.Flexbody ? flexCat : propCat, m.Mesh, QString("ref %1, x %2, y %3, offset %4/%5/%6")
-              .arg(m.Ref, m.X, m.Y, n(m.OffsetX), n(m.OffsetY), n(m.OffsetZ)), QStringList() << m.Ref << m.X << m.Y);
+        QString state;
+        auto mesh = CurrentNodeBeam->RoRMeshes.constFind(m.Mesh.toLower());
+        if(mesh != CurrentNodeBeam->RoRMeshes.constEnd())
+            state = mesh.value().Loaded ? tr(", mesh loaded") : QString(", %1").arg(mesh.value().Error);
+        child(m.Flexbody ? flexCat : propCat, m.Mesh, QString("ref %1, x %2, y %3, offset %4/%5/%6, rot %7/%8/%9%10")
+              .arg(m.Ref, m.X, m.Y, n(m.OffsetX), n(m.OffsetY), n(m.OffsetZ)).arg(n(m.RotX), n(m.RotY), n(m.RotZ), state),
+              QStringList() << m.Ref << m.X << m.Y);
     }
     if(QTreeWidgetItem *cat = category("flares", tr("Flares"), e.Flares.size(), &o.Flares))
         for(int i=0; i<e.Flares.size(); i++)
@@ -3505,7 +3537,7 @@ void MainWindow::UpdateRoRTree()
     X(Wings) X(WingControlSurfaces) X(WingDeflection) X(WingOpacity) \
     X(Propellers) X(Turbojets) X(FuseDrag) X(Screwprops) X(ThrustArrows) X(ArrowLength) \
     X(PropMarkers) X(FlexbodyMarkers) X(MeshLabels) X(MarkerSize) X(Flares) X(FlareSize) \
-    X(Cameras) X(Cinecam) X(CenterOfGravity) X(HighlightIssues)
+    X(Cameras) X(Cinecam) X(CenterOfGravity) X(HighlightIssues) X(Meshes) X(MeshOpacity)
 
 //Store floats as double so editor.ini stays readable
 static QVariant RoRIniValue(bool v) { return v; }
@@ -3540,8 +3572,8 @@ void MainWindow::ShowRoRPage(int page)
         if(index >= 0 && ui->EditorTab->isTabVisible(index)) ui->EditorTab->setCurrentIndex(index);
         return;
     }
-    QWidget *pages[] = { RoRTree, RoRChecksPage, RoRInfoView };
-    int index = ui->tabWidget->indexOf(pages[qBound(0, page, 2)]);
+    QWidget *pages[] = { RoRTree, RoRChecksPage, RoRInfoView, RoREngineView };
+    int index = ui->tabWidget->indexOf(pages[page == 4 ? 3 : qBound(0, page, 2)]);
     if(index < 0 || !ui->tabWidget->isTabVisible(index)) return;
     LeftStackWidget->setCurrentWidget(ui->tabWidget);
     ui->tabWidget->setCurrentIndex(index);
@@ -3552,13 +3584,16 @@ void MainWindow::UpdateRoRTabsVisible()
 {
     const RoRExtras &e = CurrentNodeBeam->RoRExtra;
     bool ror = !e.Info.NodeOrder.isEmpty() || !CurrentNodeBeam->RoRCab.isEmpty() || !e.Wheels.isEmpty();
-    QWidget *left[] = { RoRTree, RoRChecksPage, RoRInfoView };
-    for(int i=0; i<3; i++)
+    bool engine = ror && (!e.Info.Engine.isEmpty() || !e.Info.Brakes.isEmpty() || !e.Info.TorqueCurve.isEmpty()
+                          || !e.Propellers.isEmpty() || !e.Turbojets.isEmpty() || !e.Screwprops.isEmpty());
+    QWidget *left[] = { RoRTree, RoRChecksPage, RoRInfoView, RoREngineView };
+    bool show[] = { ror, ror, ror, engine };
+    for(int i=0; i<4; i++)
     {
         int index = ui->tabWidget->indexOf(left[i]);
         if(index < 0) continue;
-        if(!ror && ui->tabWidget->currentIndex() == index) ui->tabWidget->setCurrentIndex(0);
-        ui->tabWidget->setTabVisible(index, ror);
+        if(!show[i] && ui->tabWidget->currentIndex() == index) ui->tabWidget->setCurrentIndex(0);
+        ui->tabWidget->setTabVisible(index, show[i]);
     }
     int top = ui->EditorTab->indexOf(RoRDisplayTab);
     if(top >= 0)
@@ -3596,6 +3631,7 @@ void MainWindow::UpdateRoRAll()
     UpdateRoRTree();
     UpdateRoRIssues();
     UpdateRoRInfo();
+    UpdateRoREngine();
     for(int i=0; i<RoRDisplayRefresh.size(); i++) RoRDisplayRefresh.at(i)();
     if(RoRViewSummary) RoRViewSummary->setText(CurrentNodeBeam->RoRVisualSummary());
 }
@@ -3713,61 +3749,164 @@ void MainWindow::UpdateRoRInfo()
     }
     html += "</table>";
 
-    if(!info.Brakes.isEmpty() || !info.Engine.isEmpty() || !info.EngOption.isEmpty() || !info.TorqueCurve.isEmpty() || !info.TorqueCurveName.isEmpty())
-    {
-        html += "<h3>" + tr("Engine and brakes") + "</h3><table>";
-        QStringList b = info.Brakes.split(", ");
-        if(!info.Brakes.isEmpty()) html += row(tr("Brake force"), b.value(0) + (b.size() > 1 ? tr(", parking brake %1").arg(b.at(1)) : QString()));
-        QStringList en = info.Engine.split(", ");
-        if(en.size() >= 6)
-        {
-            html += row(tr("Shift down / up"), QString("%1 / %2 rpm").arg(en.at(0), en.at(1)));
-            html += row(tr("Torque"), QString("%1 Nm").arg(en.at(2)));
-            html += row(tr("Differential ratio"), en.at(3));
-            html += row(tr("Reverse gear"), en.at(4));
-            QStringList gears = en.mid(6);
-            while(!gears.isEmpty() && gears.last().toDouble() <= 0.0) gears.removeLast();
-            html += row(tr("Forward gears"), QString("%1: %2").arg(gears.size()).arg(gears.join(", ")));
-        }
-        else html += row(tr("Engine"), info.Engine);
-        html += row(tr("Engine options"), info.EngOption);
-        html += row(tr("Torque curve"), info.TorqueCurveName);
-        html += "</table>";
-    }
-
     html += "<h3>" + tr("Components") + "</h3><p>" + esc(CurrentNodeBeam->RoRVisualSummary()) +
             QString(", cameras: %1, cinecam: %2").arg(e.Cameras.size()).arg(e.Cinecams.size()) + "</p>";
 
-    //Torque curve as picture
+    if(!info.Engine.isEmpty() || !info.Brakes.isEmpty() || !e.Propellers.isEmpty() || !e.Turbojets.isEmpty())
+        html += "<p>" + tr("Engine, gears, brakes and propulsion: see the Engine tab.") + "</p>";
+    RoRInfoView->setHtml(html);
+}
+
+/* Engine tab: engine, engoption, gears, torque curve, brakes, propulsion */
+void MainWindow::UpdateRoREngine()
+{
+    if(!RoREngineView) return;
+    const RoRInfo &info = CurrentNodeBeam->RoRExtra.Info;
+    const RoRExtras &e = CurrentNodeBeam->RoRExtra;
+    auto esc = [](const QString &t) { return t.toHtmlEscaped(); };
+    auto row = [&esc](const QString &k, const QString &v) { return v.isEmpty() ? QString() : QString("<tr><td><b>%1</b></td><td>%2</td></tr>").arg(esc(k), esc(v)); };
+    QString html = "<style>td{padding-right:10px;} th{text-align:left;padding-right:10px;} h3{margin-top:10px;margin-bottom:2px;}</style>";
+
+    //engine: shift down rpm, shift up rpm, torque, differential, reverse, neutral, gears..., -1
+    QStringList en = info.Engine.split(", ", Qt::SkipEmptyParts);
+    double maxRpm = 0.0, torque = 0.0;
+    if(en.size() >= 6)
+    {
+        maxRpm = en.at(1).toDouble();
+        torque = en.at(2).toDouble();
+        double diff = en.at(3).toDouble();
+        html += "<h3>" + tr("Engine") + "</h3><table>";
+        html += row(tr("Shift down rpm"), en.at(0));
+        html += row(tr("Shift up rpm"), en.at(1));
+        html += row(tr("Torque"), en.at(2) + " Nm");
+        html += row(tr("Differential ratio"), en.at(3));
+        html += "</table>";
+
+        QStringList gears = en.mid(6);
+        while(!gears.isEmpty() && gears.last().toDouble() <= 0.0) gears.removeLast();
+        html += "<h3>" + tr("Gears") + "</h3><table><tr><th>" + tr("Gear") + "</th><th>" + tr("Ratio") + "</th><th>"
+                + tr("Total (x differential)") + "</th></tr>";
+        auto gearRow = [&](const QString &name, const QString &ratio)
+        {
+            double r = ratio.toDouble();
+            return QString("<tr><td>%1</td><td>%2</td><td>%3</td></tr>").arg(esc(name), esc(ratio),
+                   diff > 0.0 && r != 0.0 ? QString::number(r*diff, 'f', 2) : QString("-"));
+        };
+        html += gearRow(tr("Reverse"), en.at(4));
+        html += gearRow(tr("Neutral"), en.at(5));
+        for(int i=0; i<gears.size(); i++) html += gearRow(QString::number(i+1), gears.at(i));
+        html += "</table>";
+    }
+    else if(!info.Engine.isEmpty())
+        html += "<h3>" + tr("Engine") + "</h3><p>" + esc(info.Engine) + "</p>";
+
+    //engoption: inertia, type, clutch force, shift time, clutch time, post shift time,
+    //stall rpm, idle rpm, max idle mixture, min idle mixture, braking torque
+    if(!info.EngOption.isEmpty())
+    {
+        QStringList eo = info.EngOption.split(", ");
+        static const char *names[] = {"Inertia", "Engine type", "Clutch force", "Shift time", "Clutch time", "Post shift time",
+                                      "Stall rpm", "Idle rpm", "Max idle mixture", "Min idle mixture", "Braking torque"};
+        html += "<h3>" + tr("Engine options") + "</h3><table>";
+        for(int i=0; i<eo.size() && i<11; i++)
+        {
+            QString v = eo.at(i);
+            if(i == 1) v = (v == "t") ? tr("t (truck)") : (v == "c") ? tr("c (car)") : (v == "e") ? tr("e (electric)") : v;
+            html += row(tr(names[i]), v);
+        }
+        html += "</table>";
+    }
+
+    //Torque curve
+    if(!info.TorqueCurveName.isEmpty())
+        html += "<h3>" + tr("Torque curve") + "</h3><p>" + tr("Predefined curve: %1").arg(esc(info.TorqueCurveName)) + "</p>";
     if(info.TorqueCurve.size() >= 2)
     {
-        const int w = 280, h = 150, m = 24;
+        const int w = 330, h = 190, ml = 46, mb = 34, mt = 8, mr = 10;
         QImage img(w, h, QImage::Format_ARGB32);
         img.fill(Qt::white);
         QPainter p(&img);
         p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(QColor(160, 160, 160));
-        p.drawRect(m, 4, w - m - 6, h - m - 4);
         double maxX = 0.0, maxY = 0.0;
         for(int i=0; i<info.TorqueCurve.size(); i++) { maxX = qMax(maxX, info.TorqueCurve.at(i).x()); maxY = qMax(maxY, info.TorqueCurve.at(i).y()); }
         if(maxX <= 0.0) maxX = 1.0;
         if(maxY <= 0.0) maxY = 1.0;
+        const QRectF plot(ml, mt, w - ml - mr, h - mt - mb);
+        //grid and axis labels (relative values as in the file, torque in Nm if known)
+        QFont small = p.font(); small.setPointSize(7); p.setFont(small);
+        for(int i=0; i<=4; i++)
+        {
+            double fx = plot.left() + plot.width()*i/4.0, fy = plot.bottom() - plot.height()*i/4.0;
+            p.setPen(QColor(225, 225, 225));
+            p.drawLine(QPointF(fx, plot.top()), QPointF(fx, plot.bottom()));
+            p.drawLine(QPointF(plot.left(), fy), QPointF(plot.right(), fy));
+            p.setPen(QColor(90, 90, 90));
+            p.drawText(QRectF(fx - 20, plot.bottom() + 2, 40, 12), Qt::AlignCenter, QString::number(maxX*i/4.0, 'g', 3));
+            QString yl = torque > 0.0 ? QString::number(qRound(torque*maxY*i/4.0)) : QString::number(maxY*i/4.0, 'g', 3);
+            p.drawText(QRectF(0, fy - 6, ml - 4, 12), Qt::AlignRight | Qt::AlignVCenter, yl);
+        }
+        p.setPen(QColor(150, 150, 150));
+        p.drawRect(plot);
         QPolygonF line;
         for(int i=0; i<info.TorqueCurve.size(); i++)
-            line << QPointF(m + info.TorqueCurve.at(i).x()/maxX*(w - m - 6), h - m - info.TorqueCurve.at(i).y()/maxY*(h - m - 8));
+            line << QPointF(plot.left() + info.TorqueCurve.at(i).x()/maxX*plot.width(),
+                            plot.bottom() - info.TorqueCurve.at(i).y()/maxY*plot.height());
         p.setPen(QPen(QColor(30, 110, 220), 2));
         p.drawPolyline(line);
-        p.setPen(Qt::black);
-        p.drawText(m, h - 6, tr("rpm (relative)"));
-        p.save(); p.translate(12, h - m); p.rotate(-90); p.drawText(0, 0, tr("torque")); p.restore();
+        p.setPen(QColor(40, 40, 40));
+        p.drawText(QRectF(ml, h - 14, plot.width(), 14), Qt::AlignCenter, tr("rpm (relative, as in the file)"));
+        p.save(); p.translate(10, plot.center().y()); p.rotate(-90);
+        p.drawText(QRectF(-50, -8, 100, 14), Qt::AlignCenter, torque > 0.0 ? tr("torque (Nm)") : tr("torque (relative)"));
+        p.restore();
         p.end();
         QByteArray png;
         QBuffer buffer(&png);
         buffer.open(QIODevice::WriteOnly);
         img.save(&buffer, "PNG");
         html += "<h3>" + tr("Torque curve") + "</h3><p><img src=\"data:image/png;base64," + QString::fromLatin1(png.toBase64()) + "\"></p>";
+        html += "<table><tr><th>rpm</th><th>" + tr("torque") + "</th></tr>";
+        for(int i=0; i<info.TorqueCurve.size(); i++)
+            html += QString("<tr><td>%1</td><td>%2</td></tr>").arg(info.TorqueCurve.at(i).x()).arg(info.TorqueCurve.at(i).y());
+        html += "</table>";
     }
-    RoRInfoView->setHtml(html);
+
+    //Brakes
+    if(!info.Brakes.isEmpty())
+    {
+        QStringList b = info.Brakes.split(", ");
+        html += "<h3>" + tr("Brakes") + "</h3><table>";
+        html += row(tr("Brake force"), b.value(0));
+        if(b.size() > 1) html += row(tr("Parking brake force"), b.at(1));
+        int braked = 0;
+        for(int i=0; i<e.Wheels.size(); i++) if(e.Wheels.at(i).Braking) braked++;
+        if(!e.Wheels.isEmpty()) html += row(tr("Braked wheels"), QString("%1 / %2").arg(braked).arg(e.Wheels.size()));
+        html += "</table>";
+    }
+
+    //Propulsion
+    int driven = 0;
+    for(int i=0; i<e.Wheels.size(); i++) if(e.Wheels.at(i).Propulsion) driven++;
+    if(driven || !e.Propellers.isEmpty() || !e.Turbojets.isEmpty() || !e.Screwprops.isEmpty())
+    {
+        html += "<h3>" + tr("Propulsion") + "</h3><table>";
+        if(driven) html += row(tr("Driven wheels"), QString("%1 / %2").arg(driven).arg(e.Wheels.size()));
+        if(!e.Axles.isEmpty()) html += row(tr("Axles"), QString::number(e.Axles.size()));
+        double propPower = 0.0, jetThrust = 0.0, screwPower = 0.0;
+        for(int i=0; i<e.Propellers.size(); i++) propPower += e.Propellers.at(i).Power;
+        for(int i=0; i<e.Turbojets.size(); i++) jetThrust += e.Turbojets.at(i).DryThrust;
+        for(int i=0; i<e.Screwprops.size(); i++) screwPower += e.Screwprops.at(i).Power;
+        if(!e.Propellers.isEmpty())
+        {
+            QStringList kinds;
+            for(int i=0; i<e.Propellers.size(); i++) if(!kinds.contains(e.Propellers.at(i).Kind)) kinds << e.Propellers.at(i).Kind;
+            html += row(tr("Propellers"), tr("%1 x (%2), total %3 kW").arg(e.Propellers.size()).arg(kinds.join(", ")).arg(propPower));
+        }
+        if(!e.Turbojets.isEmpty()) html += row(tr("Turbojets"), tr("%1 x, total dry thrust %2 kN").arg(e.Turbojets.size()).arg(jetThrust));
+        if(!e.Screwprops.isEmpty()) html += row(tr("Boat propellers"), tr("%1 x, total %2 kW").arg(e.Screwprops.size()).arg(screwPower));
+        html += "</table>";
+    }
+    Q_UNUSED(maxRpm);
+    RoREngineView->setHtml(html);
 }
 
 /* Display page (former options dialog): switch the RoR elements on/off and
@@ -3891,7 +4030,22 @@ QWidget *MainWindow::BuildRoRDisplayPage()
     addCheck(aero, tr("Thrust arrows"), &o.ThrustArrows);
     addDouble(aero, tr("Arrow"), &o.ArrowLength, 0.5, 50.0, 0.5, " m");
 
-    Group meshes = addGroup(tr("Meshes and lights"), QString());
+    Group meshes = addGroup(tr("Meshes and lights"), tr("OGRE .mesh files of props and flexbodies (flexbodies undeformed); searched in the folder of the file and in the mesh folders, also inside .zip"));
+    addCheck(meshes, tr("Show meshes"), &o.Meshes);
+    addPercent(meshes, tr("Mesh opacity"), &o.MeshOpacity);
+    {
+        QWidget *buttons = new QWidget;
+        QHBoxLayout *bl = new QHBoxLayout(buttons);
+        bl->setContentsMargins(0, 0, 0, 0);
+        bl->setSpacing(4);
+        QPushButton *folders = new QPushButton(tr("Mesh folders..."));
+        QPushButton *reload = new QPushButton(tr("Reload"));
+        bl->addWidget(folders);
+        bl->addWidget(reload);
+        QObject::connect(folders, &QPushButton::clicked, this, [this]() { EditRoRMeshFolders(); });
+        QObject::connect(reload, &QPushButton::clicked, this, [this]() { LoadRoRMeshesUI(); RunRoRChecksUI(); });
+        place(meshes, buttons);
+    }
     addCheck(meshes, tr("Prop positions"), &o.PropMarkers);
     addCheck(meshes, tr("Flexbody positions"), &o.FlexbodyMarkers);
     addCheck(meshes, tr("Labels"), &o.MeshLabels);
@@ -3919,6 +4073,60 @@ QWidget *MainWindow::BuildRoRDisplayPage()
 
     mainLayout->addStretch();
     return page;
+}
+
+/* ===== Meshes of props and flexbodies ===== */
+
+/* Search and load the meshes; folders are stored in editor.ini (ror_mesh_folders) */
+void MainWindow::LoadRoRMeshesUI()
+{
+    QStringList folders = AppSettings->appsett->value("ror_mesh_folders").toStringList();
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QString summary = CurrentNodeBeam->LoadRoRMeshes(folders);
+    QApplication::restoreOverrideCursor();
+    if(!summary.isEmpty()) statusBar()->showMessage(summary, 8000);
+    UpdateRoRAll();
+    RefreshGLViews();
+}
+
+/* Dialog to edit the list of folders searched for .mesh files */
+void MainWindow::EditRoRMeshFolders()
+{
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Mesh folders"));
+    QVBoxLayout *layout = new QVBoxLayout(&dialog);
+    layout->addWidget(new QLabel(tr("Folders searched for .mesh files (with subfolders and .zip files),\n"
+                                    "after the folder of the imported file. For example the RoR resources\n"
+                                    "folder or your mods folder.")));
+    QListWidget *list = new QListWidget;
+    list->addItems(AppSettings->appsett->value("ror_mesh_folders").toStringList());
+    layout->addWidget(list);
+    QHBoxLayout *buttons = new QHBoxLayout;
+    QPushButton *add = new QPushButton(tr("Add..."));
+    QPushButton *remove = new QPushButton(tr("Remove"));
+    buttons->addWidget(add);
+    buttons->addWidget(remove);
+    buttons->addStretch();
+    layout->addLayout(buttons);
+    QDialogButtonBox *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    layout->addWidget(box);
+    QObject::connect(add, &QPushButton::clicked, &dialog, [&dialog, list]()
+    {
+        QString start = list->count() ? list->item(list->count()-1)->text() : QString();
+        QString dir = QFileDialog::getExistingDirectory(&dialog, tr("Add mesh folder"), start);
+        if(!dir.isEmpty() && list->findItems(dir, Qt::MatchExactly).isEmpty()) list->addItem(QDir::toNativeSeparators(dir));
+    });
+    QObject::connect(remove, &QPushButton::clicked, &dialog, [list]() { qDeleteAll(list->selectedItems()); });
+    QObject::connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    dialog.resize(520, 300);
+    if(dialog.exec() != QDialog::Accepted) return;
+    QStringList folders;
+    for(int i=0; i<list->count(); i++) folders << list->item(i)->text();
+    AppSettings->appsett->setValue("ror_mesh_folders", folders);
+    AppSettings->appsett->sync();
+    LoadRoRMeshesUI();
+    RunRoRChecksUI();
 }
 
 /* ===== Undo / redo =====

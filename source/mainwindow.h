@@ -289,6 +289,10 @@ private:
     void UpdateRoRTabsVisible();
     QTreeWidget *RoRIssueTree = nullptr;
     QTextBrowser *RoRInfoView = nullptr;
+    QTextBrowser *RoREngineView = nullptr;
+    void UpdateRoREngine();
+    void LoadRoRMeshesUI();
+    void EditRoRMeshFolders();
     QVector<std::function<void()>> RoRDisplayRefresh; //update the Display page from the options
     QWidget *BuildRoRDisplayPage();
     void UpdateRoRIssues();

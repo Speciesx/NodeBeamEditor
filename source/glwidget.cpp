@@ -1057,9 +1057,27 @@ void GLWidget::DrawRoRVisuals()
         QVector3D pr, px, py;
         if(!pos(r, pr) || !pos(x, px) || !pos(y, py)) return false;
         QVector3D vx = px - pr, vy = py - pr;
-        QVector3D normal = QVector3D::crossProduct(vx, vy).normalized();
+        //same as Rigs of Rods: normal = diffY x diffX
+        QVector3D normal = QVector3D::crossProduct(vy, vx).normalized();
         out = pr + vx*ox + vy*oy + normal*oz;
         if(axes) { axes[0] = vx.normalized(); axes[1] = vy.normalized(); axes[2] = normal; }
+        return true;
+    };
+    /* Orientation of a prop/flexbody mesh as in Rigs of Rods: mesh X = refx,
+       mesh Y = normal, mesh Z = refx x normal, then the rotation rz*ry*rx */
+    auto meshFrame = [&](const RoRMeshMarker &m, QVector3D &origin, QVector3D *basis) -> bool
+    {
+        QVector3D ax[3];
+        if(!relpos(m.Ref, m.X, m.Y, m.OffsetX, m.OffsetY, m.OffsetZ, origin, ax)) return false;
+        const QVector3D refx = ax[0], normal = ax[2];
+        const QVector3D refz = QVector3D::crossProduct(refx, normal).normalized();
+        QQuaternion rot = QQuaternion::fromAxisAndAngle(0, 0, 1, m.RotZ)
+                        * QQuaternion::fromAxisAndAngle(0, 1, 0, m.RotY)
+                        * QQuaternion::fromAxisAndAngle(1, 0, 0, m.RotX);
+        const QVector3D local[3] = { rot.rotatedVector(QVector3D(1, 0, 0)),
+                                     rot.rotatedVector(QVector3D(0, 1, 0)),
+                                     rot.rotatedVector(QVector3D(0, 0, 1)) };
+        for(int k=0; k<3; k++) basis[k] = refx*local[k].x() + normal*local[k].y() + refz*local[k].z();
         return true;
     };
 
@@ -1371,7 +1389,50 @@ void GLWidget::DrawRoRVisuals()
         }
     }
 
-    /* Props and flexbodies: axis cross at the mesh origin */
+    /* Props and flexbodies: the loaded meshes (flexbodies undeformed) */
+    if(o.Meshes && !NBPointer->RoRMeshes.isEmpty())
+    {
+        const float opacity = qBound(0.05f, o.MeshOpacity, 1.0f);
+        const QVector3D LightDir = QVector3D(0.3f, 0.5f, 0.8f).normalized();
+        QVector<float> verts, colors;
+        glEnableClientState(GL_VERTEX_ARRAY);
+        glEnableClientState(GL_COLOR_ARRAY);
+        for(int i=0; i<e.MeshMarkers.size(); i++)
+        {
+            const RoRMeshMarker &m = e.MeshMarkers.at(i);
+            auto it = NBPointer->RoRMeshes.constFind(m.Mesh.toLower());
+            if(it == NBPointer->RoRMeshes.constEnd() || !it.value().Loaded) continue;
+            const RoRMesh &mesh = it.value();
+            QVector3D origin, b[3];
+            if(!meshFrame(m, origin, b)) continue;
+            const QVector3D base = m.Flexbody ? QVector3D(0.72f, 0.76f, 0.86f) : QVector3D(0.80f, 0.80f, 0.76f);
+            //spinning propeller disc: a see-through quad in RoR
+            const float alpha = it.key() == "spinprop.mesh" ? 0.2f*opacity : opacity;
+            glDepthMask(alpha < 0.999f ? GL_FALSE : GL_TRUE);
+            const int n = mesh.Positions.size()/3;
+            verts.resize(n*3);
+            colors.resize(n*4);
+            for(int v=0; v<n; v++)
+            {
+                const float *pp = mesh.Positions.constData() + v*3;
+                const float *nn = mesh.Normals.constData() + v*3;
+                QVector3D wp = origin + b[0]*pp[0] + b[1]*pp[1] + b[2]*pp[2];
+                QVector3D wn = (b[0]*nn[0] + b[1]*nn[1] + b[2]*nn[2]).normalized();
+                float shade = 0.35f + 0.65f*qAbs(QVector3D::dotProduct(wn, LightDir)); //two-sided
+                verts[v*3] = wp.x(); verts[v*3+1] = wp.y(); verts[v*3+2] = wp.z();
+                colors[v*4] = base.x()*shade; colors[v*4+1] = base.y()*shade; colors[v*4+2] = base.z()*shade; colors[v*4+3] = alpha;
+            }
+            glVertexPointer(3, GL_FLOAT, 0, verts.constData());
+            glColorPointer(4, GL_FLOAT, 0, colors.constData());
+            glDrawElements(GL_TRIANGLES, mesh.Indices.size(), GL_UNSIGNED_INT, mesh.Indices.constData());
+        }
+        glDisableClientState(GL_COLOR_ARRAY);
+        glDisableClientState(GL_VERTEX_ARRAY);
+        glDepthMask(GL_TRUE);
+    }
+
+    /* Props and flexbodies: axis cross at the mesh origin (red = mesh X,
+       green = mesh Y, blue = mesh Z) */
     if(o.PropMarkers || o.FlexbodyMarkers)
     {
         glLineWidth(2.0f);
@@ -1380,7 +1441,7 @@ void GLWidget::DrawRoRVisuals()
             const RoRMeshMarker &m = e.MeshMarkers.at(i);
             if(m.Flexbody ? !o.FlexbodyMarkers : !o.PropMarkers) continue;
             QVector3D p, ax[3];
-            if(!relpos(m.Ref, m.X, m.Y, m.OffsetX, m.OffsetY, m.OffsetZ, p, ax)) continue;
+            if(!meshFrame(m, p, ax)) continue;
             float s = o.MarkerSize;
             glBegin(GL_LINES);
             glColor4f(1.0f, 0.3f, 0.3f, 1.0f); RoRVertex(p); RoRVertex(p + ax[0]*s);

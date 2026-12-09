@@ -14,6 +14,10 @@
 #include "NodeBeam.h"
 #include <QRegularExpression>
 #include <QHash>
+#include <cstring>
+#include <QDir>
+#include <QFileInfo>
+#include <QDirIterator>
 #include <QPair>
 
 #include <QJsonValue>
@@ -107,6 +111,7 @@ void NodeBeam::ImportNBFile(const QString &fileName)
     QRegularExpression SectionKeyword("^[A-Za-z_][A-Za-z0-9_]*$");
 
     ClearRoRVisuals();
+    RoRExtra.Info.SourceFile = fileName;
     int SubmeshStart = 0; //First cab triangle of the current submesh
 
     //Further RoR sections that are imported for display (ParseRoRExtra)
@@ -588,6 +593,7 @@ void NodeBeam::ParseRoRExtra(const QString &line, int ParsingMode)
         m.Flexbody = (ParsingMode == 51);
         m.Ref = str(0); m.X = str(1); m.Y = str(2);
         m.OffsetX = num(3); m.OffsetY = num(4); m.OffsetZ = num(5);
+        m.RotX = num(6); m.RotY = num(7); m.RotZ = num(8);
         m.Mesh = f.mid(9).join(",").section(' ', 0, 0);
         RoRExtra.MeshMarkers.append(m);
         break;
@@ -876,6 +882,11 @@ QVector<RoRIssue> NodeBeam::RunRoRChecks() const
         QString label = QString("%1 %2 (%3)").arg(m.Flexbody ? "Flexbody" : "Prop").arg(i+1).arg(m.Mesh);
         if(refs("Meshes and lights", label, QStringList() << m.Ref << m.X << m.Y)) collinear("Meshes and lights", label, m.Ref, m.X, m.Y);
     }
+    //Mesh files (only after they were searched)
+    for(auto it = RoRMeshes.constBegin(); it != RoRMeshes.constEnd(); ++it)
+        if(!it.value().Loaded)
+            add(0, "Meshes and lights", QString("Mesh %1: %2%3").arg(it.key(), it.value().Error,
+                it.value().Error == "file not found" ? " (add the folder under RoR > Mesh folders)" : ""), QStringList());
     for(int i=0; i<e.Flares.size(); i++)
     {
         const RoRFlare &fl = e.Flares.at(i);
@@ -905,6 +916,485 @@ QVector<RoRIssue> NodeBeam::RunRoRChecks() const
             .arg(mass > 0.0f ? QString(", total mass %1 kg").arg(mass, 0, 'f', 0) : QString()), QStringList());
 
     return issues;
+}
+
+/* ===== Meshes for props and flexbodies (OGRE binary .mesh) ===== */
+
+/* Raw deflate decoder (RFC 1951, after Mark Adler's puff) for .zip entries;
+   Qt has no public zip API. Returns an empty array on error. */
+namespace
+{
+struct RoRInflater
+{
+    const uchar *in; int inLen; int inPos = 0;
+    quint32 bitBuf = 0; int bitCnt = 0; bool error = false; bool lastBlock = false;
+    QByteArray out;
+
+    int bits(int need)
+    {
+        quint32 val = bitBuf;
+        while(bitCnt < need)
+        {
+            if(inPos >= inLen) { error = true; return 0; }
+            val |= quint32(in[inPos++]) << bitCnt;
+            bitCnt += 8;
+        }
+        bitBuf = val >> need;
+        bitCnt -= need;
+        return int(val & ((1u << need) - 1));
+    }
+    struct Huffman { short count[16]; short symbol[288]; };
+    int decode(const Huffman &h)
+    {
+        int code = 0, first = 0, index = 0;
+        for(int len=1; len<=15; len++)
+        {
+            code |= bits(1);
+            if(error) return -1;
+            int count = h.count[len];
+            if(code - count < first) return h.symbol[index + (code - first)];
+            index += count; first += count; first <<= 1; code <<= 1;
+        }
+        error = true;
+        return -1;
+    }
+    static void construct(Huffman &h, const short *length, int n)
+    {
+        for(int len=0; len<16; len++) h.count[len] = 0;
+        for(int s=0; s<n; s++) h.count[length[s]]++;
+        short offs[16]; offs[1] = 0;
+        for(int len=1; len<15; len++) offs[len+1] = offs[len] + h.count[len];
+        for(int s=0; s<n; s++) if(length[s] != 0) h.symbol[offs[length[s]]++] = short(s);
+    }
+    bool codes(const Huffman &lencode, const Huffman &distcode)
+    {
+        static const short lbase[29] = {3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258};
+        static const short lext[29] = {0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
+        static const short dbase[30] = {1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577};
+        static const short dext[30] = {0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13};
+        for(;;)
+        {
+            int symbol = decode(lencode);
+            if(symbol < 0 || error) return false;
+            if(symbol < 256) out.append(char(symbol));
+            else if(symbol == 256) return true;
+            else
+            {
+                symbol -= 257;
+                if(symbol >= 29) return false;
+                int len = lbase[symbol] + bits(lext[symbol]);
+                int ds = decode(distcode);
+                if(ds < 0 || ds >= 30 || error) return false;
+                int dist = dbase[ds] + bits(dext[ds]);
+                if(dist > out.size() || error) return false;
+                int from = out.size() - dist;
+                for(int i=0; i<len; i++) out.append(out.at(from + i));
+            }
+        }
+    }
+    bool block()
+    {
+        lastBlock = bits(1) != 0;
+        int type = bits(2);
+        if(error) return false;
+        if(type == 0)
+        {
+            bitBuf = 0; bitCnt = 0;
+            if(inPos + 4 > inLen) return false;
+            int len = in[inPos] | (in[inPos+1] << 8);
+            inPos += 4;
+            if(inPos + len > inLen) return false;
+            out.append(reinterpret_cast<const char*>(in + inPos), len);
+            inPos += len;
+        }
+        else if(type == 1)
+        {
+            static Huffman lencode, distcode;
+            static bool built = false;
+            if(!built)
+            {
+                short lengths[288];
+                int s = 0;
+                for(; s<144; s++) lengths[s] = 8;
+                for(; s<256; s++) lengths[s] = 9;
+                for(; s<280; s++) lengths[s] = 7;
+                for(; s<288; s++) lengths[s] = 8;
+                construct(lencode, lengths, 288);
+                for(s=0; s<30; s++) lengths[s] = 5;
+                construct(distcode, lengths, 30);
+                built = true;
+            }
+            if(!codes(lencode, distcode)) return false;
+        }
+        else if(type == 2)
+        {
+            static const short order[19] = {16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
+            int nlen = bits(5) + 257, ndist = bits(5) + 1, ncode = bits(4) + 4;
+            if(error || nlen > 286 || ndist > 30) return false;
+            short lengths[320] = {0};
+            for(int i=0; i<ncode; i++) lengths[order[i]] = short(bits(3));
+            Huffman lencode, distcode;
+            construct(lencode, lengths, 19);
+            int index = 0;
+            while(index < nlen + ndist)
+            {
+                int symbol = decode(lencode);
+                if(symbol < 0 || error) return false;
+                if(symbol < 16) lengths[index++] = short(symbol);
+                else
+                {
+                    short len = 0; int rep;
+                    if(symbol == 16) { if(index == 0) return false; len = lengths[index-1]; rep = 3 + bits(2); }
+                    else if(symbol == 17) rep = 3 + bits(3);
+                    else rep = 11 + bits(7);
+                    if(index + rep > nlen + ndist) return false;
+                    while(rep--) lengths[index++] = len;
+                }
+            }
+            construct(lencode, lengths, nlen);
+            construct(distcode, lengths + nlen, ndist);
+            if(!codes(lencode, distcode)) return false;
+        }
+        else return false;
+        return true;
+    }
+};
+}
+
+static QByteArray RoRInflate(const QByteArray &raw, int expectedSize)
+{
+    RoRInflater inf;
+    inf.in = reinterpret_cast<const uchar*>(raw.constData());
+    inf.inLen = raw.size();
+    inf.out.reserve(expectedSize);
+    do
+    {
+        if(!inf.block()) return QByteArray();
+    } while(!inf.lastBlock);
+    return inf.out;
+}
+
+/* One entry of a .zip file */
+struct RoRZipEntry { QString Name; int Method; quint32 CompSize, Size, LocalOffset; };
+
+static QVector<RoRZipEntry> RoRZipList(const QByteArray &zip)
+{
+    QVector<RoRZipEntry> list;
+    auto u16 = [&zip](int p) { return quint32(uchar(zip.at(p))) | (quint32(uchar(zip.at(p+1))) << 8); };
+    auto u32 = [&zip, &u16](int p) { return u16(p) | (u16(p+2) << 16); };
+    int eocd = -1;
+    for(int p = zip.size() - 22; p >= qMax(0, zip.size() - 22 - 65536); p--)
+        if(u32(p) == 0x06054b50) { eocd = p; break; }
+    if(eocd < 0) return list;
+    int count = int(u16(eocd + 10));
+    int p = int(u32(eocd + 16));
+    for(int i=0; i<count; i++)
+    {
+        if(p < 0 || p + 46 > zip.size() || u32(p) != 0x02014b50) break;
+        RoRZipEntry e;
+        e.Method = int(u16(p + 10));
+        e.CompSize = u32(p + 20);
+        e.Size = u32(p + 24);
+        int nameLen = int(u16(p + 28)), extraLen = int(u16(p + 30)), commentLen = int(u16(p + 32));
+        e.LocalOffset = u32(p + 42);
+        if(p + 46 + nameLen > zip.size()) break;
+        e.Name = QString::fromUtf8(zip.mid(p + 46, nameLen));
+        list.append(e);
+        p += 46 + nameLen + extraLen + commentLen;
+    }
+    return list;
+}
+
+static QByteArray RoRZipRead(const QByteArray &zip, const RoRZipEntry &e)
+{
+    int p = int(e.LocalOffset);
+    if(p < 0 || p + 30 > zip.size()) return QByteArray();
+    auto u16 = [&zip](int q) { return int(uchar(zip.at(q))) | (int(uchar(zip.at(q+1))) << 8); };
+    int start = p + 30 + u16(p + 26) + u16(p + 28);
+    if(start + int(e.CompSize) > zip.size()) return QByteArray();
+    QByteArray data = zip.mid(start, int(e.CompSize));
+    if(e.Method == 0) return data;
+    if(e.Method == 8) return RoRInflate(data, int(e.Size));
+    return QByteArray();
+}
+
+/* OGRE binary mesh (MeshSerializer v1.x): positions, normals and the
+   triangle lists of all submeshes. Unknown chunks are skipped. */
+static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
+{
+    const uchar *d = reinterpret_cast<const uchar*>(data.constData());
+    const int size = data.size();
+    int p = 0;
+    bool bigEndian = false, ok = true;
+    auto u16 = [&]() -> quint32
+    {
+        if(p + 2 > size) { ok = false; return 0; }
+        quint32 v = bigEndian ? (quint32(d[p]) << 8 | d[p+1]) : (quint32(d[p]) | quint32(d[p+1]) << 8);
+        p += 2; return v;
+    };
+    auto u32 = [&]() -> quint32
+    {
+        if(p + 4 > size) { ok = false; return 0; }
+        quint32 v = bigEndian ? (quint32(d[p]) << 24 | quint32(d[p+1]) << 16 | quint32(d[p+2]) << 8 | d[p+3])
+                              : (quint32(d[p]) | quint32(d[p+1]) << 8 | quint32(d[p+2]) << 16 | quint32(d[p+3]) << 24);
+        p += 4; return v;
+    };
+    auto boolean = [&]() -> bool { if(p + 1 > size) { ok = false; return false; } return d[p++] != 0; };
+    auto string = [&]() -> QString
+    {
+        int start = p;
+        while(p < size && d[p] != '\n') p++;
+        QString s = QString::fromLatin1(reinterpret_cast<const char*>(d + start), p - start);
+        if(p < size) p++;
+        return s;
+    };
+    auto floatAt = [&](int q) -> float
+    {
+        quint32 v = bigEndian ? (quint32(d[q]) << 24 | quint32(d[q+1]) << 16 | quint32(d[q+2]) << 8 | d[q+3])
+                              : (quint32(d[q]) | quint32(d[q+1]) << 8 | quint32(d[q+2]) << 16 | quint32(d[q+3]) << 24);
+        float f; memcpy(&f, &v, 4); return f;
+    };
+
+    struct Element { int source, type, semantic, offset; };
+    struct Geometry { quint32 count = 0; QVector<Element> elements; QHash<int, QPair<int, QByteArray>> buffers; int base = -1; };
+
+    //Geometry chunk: vertex count, declaration, buffers
+    auto readGeometry = [&](int end, Geometry &g)
+    {
+        g.count = u32();
+        while(ok && p + 6 <= end)
+        {
+            int start = p;
+            quint32 id = u16(), len = u32();
+            int cend = start + int(len);
+            if(len < 6 || cend > end) { ok = false; break; }
+            if(id == 0x5100)
+            {
+                while(ok && p + 6 <= cend)
+                {
+                    int es = p;
+                    quint32 eid = u16(), elen = u32();
+                    if(elen < 6 || es + int(elen) > cend) { ok = false; break; }
+                    if(eid == 0x5110)
+                    {
+                        Element el;
+                        el.source = int(u16()); el.type = int(u16()); el.semantic = int(u16()); el.offset = int(u16());
+                        u16(); //index
+                        g.elements.append(el);
+                    }
+                    p = es + int(elen);
+                }
+            }
+            else if(id == 0x5200)
+            {
+                int bind = int(u16()), vsize = int(u16());
+                while(ok && p + 6 <= cend)
+                {
+                    int bs = p;
+                    quint32 bid = u16(), blen = u32();
+                    if(blen < 6 || bs + int(blen) > cend) { ok = false; break; }
+                    if(bid == 0x5210) g.buffers.insert(bind, qMakePair(vsize, data.mid(p, int(blen) - 6)));
+                    p = bs + int(blen);
+                }
+            }
+            p = cend;
+        }
+    };
+    //Append the vertices of a geometry to the mesh (once), returns the first index
+    auto addGeometry = [&](Geometry &g) -> int
+    {
+        if(g.base >= 0) return g.base;
+        g.base = mesh.Positions.size()/3;
+        const Element *pos = nullptr, *nrm = nullptr;
+        for(int i=0; i<g.elements.size(); i++)
+        {
+            if(g.elements.at(i).semantic == 1 && !pos) pos = &g.elements.at(i);
+            if(g.elements.at(i).semantic == 4 && !nrm) nrm = &g.elements.at(i);
+        }
+        //VET_FLOAT3 = 2, VET_FLOAT4 = 3
+        auto read = [&](const Element *el, QVector<float> &target) -> bool
+        {
+            if(!el || (el->type != 2 && el->type != 3) || !g.buffers.contains(el->source)) return false;
+            const QPair<int, QByteArray> &buf = g.buffers[el->source];
+            for(quint32 v=0; v<g.count; v++)
+            {
+                int q = int(v)*buf.first + el->offset;
+                if(q + 12 > buf.second.size()) return false;
+                const uchar *b = reinterpret_cast<const uchar*>(buf.second.constData()) + q;
+                for(int k=0; k<3; k++)
+                {
+                    const uchar *dd = d; d = b; float f = floatAt(4*k); d = dd;
+                    target.append(f);
+                }
+            }
+            return true;
+        };
+        if(!read(pos, mesh.Positions)) { mesh.Error = "unsupported vertex position format"; ok = false; return g.base; }
+        if(!read(nrm, mesh.Normals)) mesh.Normals.resize(mesh.Positions.size()); //computed later
+        return g.base;
+    };
+
+    if(size < 2) { mesh.Error = "empty file"; return false; }
+    quint32 header = quint32(d[0]) | quint32(d[1]) << 8;
+    if(header == 0x0010) bigEndian = true;
+    else if(header != 0x1000) { mesh.Error = "not an OGRE mesh"; return false; }
+    p = 2;
+    QString version = string();
+    if(!version.startsWith("[MeshSerializer_v")) { mesh.Error = "unknown version " + version; return false; }
+
+    Geometry shared;
+    while(ok && p + 6 <= size)
+    {
+        int start = p;
+        quint32 id = u16(), len = u32();
+        int end = start + int(len);
+        if(len < 6 || end > size) { ok = false; break; }
+        if(id == 0x3000)
+        {
+            boolean(); //skeletally animated
+            while(ok && p + 6 <= end)
+            {
+                int cs = p;
+                quint32 cid = u16(), clen = u32();
+                int cend = cs + int(clen);
+                if(clen < 6 || cend > end) { ok = false; break; }
+                if(cid == 0x5000) readGeometry(cend, shared);
+                else if(cid == 0x4000)
+                {
+                    string(); //material
+                    bool useShared = boolean();
+                    quint32 count = u32();
+                    bool idx32 = boolean();
+                    QVector<quint32> idx;
+                    idx.reserve(int(count));
+                    for(quint32 i=0; ok && i<count; i++) idx.append(idx32 ? u32() : u16());
+                    Geometry local;
+                    int operation = 4; //triangle list
+                    while(ok && p + 6 <= cend)
+                    {
+                        int ss = p;
+                        quint32 sid = u16(), slen = u32();
+                        int send = ss + int(slen);
+                        if(slen < 6 || send > cend) { ok = false; break; }
+                        if(sid == 0x5000) readGeometry(send, local);
+                        else if(sid == 0x4010) operation = int(u16());
+                        p = send;
+                    }
+                    if(!ok) break;
+                    int base = addGeometry(useShared ? shared : local);
+                    if(!ok) break;
+                    if(operation == 4)
+                        for(int i=0; i+2<idx.size(); i+=3) mesh.Indices << base+idx[i] << base+idx[i+1] << base+idx[i+2];
+                    else if(operation == 5) //strip
+                        for(int i=0; i+2<idx.size(); i++)
+                        {
+                            if(i % 2 == 0) mesh.Indices << base+idx[i] << base+idx[i+1] << base+idx[i+2];
+                            else mesh.Indices << base+idx[i+1] << base+idx[i] << base+idx[i+2];
+                        }
+                    else if(operation == 6) //fan
+                        for(int i=1; i+1<idx.size(); i++) mesh.Indices << base+idx[0] << base+idx[i] << base+idx[i+1];
+                }
+                p = cend;
+            }
+        }
+        p = end;
+    }
+    if(!ok || mesh.Positions.isEmpty() || mesh.Indices.isEmpty())
+    {
+        if(mesh.Error.isEmpty()) mesh.Error = "could not read the mesh";
+        mesh.Positions.clear(); mesh.Normals.clear(); mesh.Indices.clear();
+        return false;
+    }
+    //Normals missing: compute them from the triangles
+    bool haveNormals = false;
+    for(int i=0; i<mesh.Normals.size() && !haveNormals; i++) if(mesh.Normals.at(i) != 0.0f) haveNormals = true;
+    if(!haveNormals)
+    {
+        mesh.Normals.fill(0.0f, mesh.Positions.size());
+        for(int i=0; i+2<mesh.Indices.size(); i+=3)
+        {
+            quint32 a = mesh.Indices[i], b = mesh.Indices[i+1], c = mesh.Indices[i+2];
+            if(int(qMax(a, qMax(b, c)))*3 + 2 >= mesh.Positions.size()) continue;
+            QVector3D pa(mesh.Positions[a*3], mesh.Positions[a*3+1], mesh.Positions[a*3+2]);
+            QVector3D pb(mesh.Positions[b*3], mesh.Positions[b*3+1], mesh.Positions[b*3+2]);
+            QVector3D pc(mesh.Positions[c*3], mesh.Positions[c*3+1], mesh.Positions[c*3+2]);
+            QVector3D n = QVector3D::crossProduct(pb - pa, pc - pa);
+            for(quint32 v : {a, b, c}) { mesh.Normals[v*3] += n.x(); mesh.Normals[v*3+1] += n.y(); mesh.Normals[v*3+2] += n.z(); }
+        }
+    }
+    //Drop indices outside the vertex data
+    const quint32 vcount = quint32(mesh.Positions.size()/3);
+    for(int i=0; i<mesh.Indices.size(); i++) if(mesh.Indices.at(i) >= vcount) { mesh.Indices.clear(); mesh.Error = "invalid indices"; return false; }
+    mesh.Loaded = true;
+    return true;
+}
+
+/* Load the meshes of all props and flexbodies. Search order: folder of the
+   imported file (with subfolders), then the given folders (with subfolders);
+   .zip files in these folders are searched as well. */
+QString NodeBeam::LoadRoRMeshes(const QStringList &folders)
+{
+    RoRMeshes.clear();
+    QStringList needed;
+    for(int i=0; i<RoRExtra.MeshMarkers.size(); i++)
+    {
+        QString name = RoRExtra.MeshMarkers.at(i).Mesh.toLower();
+        if(name.endsWith(".mesh") && !needed.contains(name)) needed.append(name);
+    }
+    if(needed.isEmpty()) return QString();
+
+    QStringList roots;
+    if(!RoRExtra.Info.SourceFile.isEmpty()) roots << QFileInfo(RoRExtra.Info.SourceFile).absolutePath();
+    for(int i=0; i<folders.size(); i++) if(!folders.at(i).isEmpty() && !roots.contains(folders.at(i))) roots << folders.at(i);
+
+    QStringList remaining = needed;
+    for(int r=0; r<roots.size() && !remaining.isEmpty(); r++)
+    {
+        QDirIterator it(roots.at(r), QStringList() << "*.mesh" << "*.zip", QDir::Files, QDirIterator::Subdirectories);
+        QStringList zips;
+        while(it.hasNext() && !remaining.isEmpty())
+        {
+            QString path = it.next();
+            QString lower = QFileInfo(path).fileName().toLower();
+            if(lower.endsWith(".zip")) { zips << path; continue; }
+            if(!remaining.contains(lower)) continue;
+            QFile file(path);
+            RoRMesh mesh;
+            mesh.Source = path;
+            if(file.open(QIODevice::ReadOnly)) RoRReadOgreMesh(file.readAll(), mesh);
+            else mesh.Error = "cannot open file";
+            RoRMeshes.insert(lower, mesh);
+            remaining.removeAll(lower);
+        }
+        for(int z=0; z<zips.size() && !remaining.isEmpty(); z++)
+        {
+            QFile file(zips.at(z));
+            if(!file.open(QIODevice::ReadOnly)) continue;
+            QByteArray zip = file.readAll();
+            QVector<RoRZipEntry> entries = RoRZipList(zip);
+            for(int i=0; i<entries.size() && !remaining.isEmpty(); i++)
+            {
+                QString lower = entries.at(i).Name.section('/', -1).toLower();
+                if(!remaining.contains(lower)) continue;
+                RoRMesh mesh;
+                mesh.Source = zips.at(z) + ":" + entries.at(i).Name;
+                QByteArray data = RoRZipRead(zip, entries.at(i));
+                if(data.isEmpty()) mesh.Error = "cannot unpack from zip";
+                else RoRReadOgreMesh(data, mesh);
+                RoRMeshes.insert(lower, mesh);
+                remaining.removeAll(lower);
+            }
+        }
+    }
+    for(int i=0; i<remaining.size(); i++)
+    {
+        RoRMesh mesh;
+        mesh.Error = "file not found";
+        RoRMeshes.insert(remaining.at(i), mesh);
+    }
+    int loaded = 0;
+    for(auto it = RoRMeshes.constBegin(); it != RoRMeshes.constEnd(); ++it) if(it.value().Loaded) loaded++;
+    return QString("Meshes: %1 of %2 loaded").arg(loaded).arg(needed.size());
 }
 
 /* Short summary of the imported RoR elements, e.g. for the options dialog */

@@ -161,7 +161,19 @@ struct RoRMeshMarker
     bool Flexbody;             //false: props, true: flexbodies
     QString Ref, X, Y;
     float OffsetX, OffsetY, OffsetZ;
+    float RotX, RotY, RotZ;    //degrees
     QString Mesh;
+};
+
+/* Triangle mesh loaded from an OGRE .mesh file (props, flexbodies) */
+struct RoRMesh
+{
+    bool Loaded = false;
+    QString Source;            //file or zip:entry it was loaded from
+    QString Error;             //why it could not be loaded
+    QVector <float> Positions; //x, y, z per vertex
+    QVector <float> Normals;   //x, y, z per vertex
+    QVector <quint32> Indices; //triangle list
 };
 
 struct RoRFlare
@@ -195,6 +207,7 @@ struct RoRInfo
     float DefaultLoadWeight = -1.0f;     //set_node_defaults, -1 = not set
     QStringList NodeOrder;               //node names in file order
     QStringList SkippedBeams;            //beams with unknown nodes
+    QString SourceFile;                  //imported file (meshes are searched next to it)
     //Other connections between two nodes: shocks, hydros, commands, ropes, ...
     QVector <QPair<QString, QString>> Connections;
     QStringList ConnectionKinds;
@@ -249,6 +262,7 @@ struct RoRViewOptions
     bool Flares = true;         float FlareSize = 10.0f;
     bool Cameras = true;        bool Cinecam = true;
     bool CenterOfGravity = true; bool HighlightIssues = true;
+    bool Meshes = true;         float MeshOpacity = 1.0f;
 };
 
 struct KeyValue
@@ -382,7 +396,7 @@ public:
     /* Display options for the RoR elements (shared by all 3D views) */
     RoRViewOptions RoRView;
     /* Clear all imported RoR view data (not done by clear()) */
-    void ClearRoRVisuals() { RoRCab.clear(); RoRExtra.clear(); RoRIssues.clear(); RoRIssueNodes.clear(); }
+    void ClearRoRVisuals() { RoRCab.clear(); RoRExtra.clear(); RoRIssues.clear(); RoRIssueNodes.clear(); RoRMeshes.clear(); }
     /* Checks of the current vehicle (after a RoR import) */
     QVector <RoRIssue> RoRIssues;
     QStringList RoRIssueNodes;           //nodes of warnings/errors, highlighted in 3D
@@ -391,6 +405,10 @@ public:
        nodes by attached beam length, cargo mass on the load nodes */
     bool RoRCenterOfGravity(QVector3D &cog, float &mass) const;
     void ParseRoRInfo(const QString &line, int ParsingMode);
+    /* Meshes of props and flexbodies by file name (lower case). Searched
+       next to the imported file and in the given folders (also in .zip). */
+    QHash <QString, RoRMesh> RoRMeshes;
+    QString LoadRoRMeshes(const QStringList &folders);
     /* Short summary of the imported RoR elements */
     QString RoRVisualSummary() const;
     bool TextBoxoutdated;
