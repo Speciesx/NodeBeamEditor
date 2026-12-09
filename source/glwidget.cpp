@@ -1036,7 +1036,9 @@ void GLWidget::DrawRoRVisuals()
     const RoRExtras &e = NBPointer->RoRExtra;
     if(NBPointer->RoRCab.isEmpty() && e.Wheels.isEmpty() && e.Axles.isEmpty() && e.Wings.isEmpty()
        && e.Propellers.isEmpty() && e.Turbojets.isEmpty() && e.FuseDrags.isEmpty()
-       && e.Screwprops.isEmpty() && e.MeshMarkers.isEmpty() && e.Flares.isEmpty()) return;
+       && e.Screwprops.isEmpty() && e.MeshMarkers.isEmpty() && e.Flares.isEmpty()
+       && e.Cameras.isEmpty() && e.Cinecams.isEmpty() && NBPointer->RoRIssueNodes.isEmpty()
+       && !(o.CenterOfGravity && (e.Info.DryMass > 0.0f || !e.Info.NodeOrder.isEmpty()))) return;
 
     QHash<QString, int> NodeIndex;
     NodeIndex.reserve(NBPointer->Nodes.size());
@@ -1408,6 +1410,88 @@ void GLWidget::DrawRoRVisuals()
             RoRVertex(p);
         }
         glEnd();
+    }
+
+    /* Cameras: center -> back and center -> left, forward arrow */
+    if(o.Cameras)
+    {
+        for(int i=0; i<e.Cameras.size(); i++)
+        {
+            const RoRCamera &c = e.Cameras.at(i);
+            QVector3D pc, pb, pl;
+            if(!pos(c.Center, pc) || !pos(c.Back, pb) || !pos(c.Left, pl)) continue;
+            glLineWidth(3.0f);
+            glBegin(GL_LINES);
+            glColor4f(1.0f, 1.0f, 1.0f, 1.0f); RoRVertex(pc); RoRVertex(pb);
+            glColor4f(0.3f, 1.0f, 0.3f, 1.0f); RoRVertex(pc); RoRVertex(pl);
+            glEnd();
+            glLineWidth(2.0f);
+            glColor4f(1.0f, 1.0f, 0.3f, 1.0f);
+            RoRArrow(pc, pc - pb, o.ArrowLength*0.5f);
+            if(o.MeshLabels) labels.append({pc, QString("camera %1").arg(i+1)});
+        }
+    }
+
+    /* Cinecam: driver camera position, dashed lines to its 8 nodes */
+    if(o.Cinecam)
+    {
+        for(int i=0; i<e.Cinecams.size(); i++)
+        {
+            const RoRCinecam &c = e.Cinecams.at(i);
+            glLineWidth(1.0f);
+            glEnable(GL_LINE_STIPPLE);
+            glLineStipple(1, 0x0F0F);
+            glColor4f(1.0f, 0.9f, 0.2f, 0.8f);
+            glBegin(GL_LINES);
+            for(int k=0; k<8; k++)
+            {
+                QVector3D p;
+                if(pos(c.Node[k], p)) { RoRVertex(c.Position); RoRVertex(p); }
+            }
+            glEnd();
+            glDisable(GL_LINE_STIPPLE);
+            glPointSize(12.0f*devicePixelRatioF());
+            glColor4f(1.0f, 0.9f, 0.2f, 1.0f);
+            glBegin(GL_POINTS); RoRVertex(c.Position); glEnd();
+            if(o.MeshLabels) labels.append({c.Position, QString("cinecam %1").arg(i+1)});
+        }
+    }
+
+    /* Center of gravity (approx.) */
+    if(o.CenterOfGravity)
+    {
+        QVector3D cog; float mass = 0.0f;
+        if(NBPointer->RoRCenterOfGravity(cog, mass))
+        {
+            float r = qMax(0.1f, o.MarkerSize);
+            glLineWidth(2.0f);
+            glColor4f(1.0f, 0.2f, 0.9f, 1.0f);
+            RoRCircle(cog, QVector3D(1,0,0), r, seg, GL_LINE_STRIP);
+            RoRCircle(cog, QVector3D(0,1,0), r, seg, GL_LINE_STRIP);
+            RoRCircle(cog, QVector3D(0,0,1), r, seg, GL_LINE_STRIP);
+            glBegin(GL_LINES);
+            RoRVertex(cog - QVector3D(2*r,0,0)); RoRVertex(cog + QVector3D(2*r,0,0));
+            RoRVertex(cog - QVector3D(0,2*r,0)); RoRVertex(cog + QVector3D(0,2*r,0));
+            RoRVertex(cog - QVector3D(0,0,2*r)); RoRVertex(cog + QVector3D(0,0,2*r));
+            glEnd();
+            labels.append({cog + QVector3D(0,0,2*r), mass > 0.0f ? QString("CoG %1 kg").arg(mass, 0, 'f', 0) : QString("CoG")});
+        }
+    }
+
+    /* Nodes with warnings/errors of the RoR checks (always on top) */
+    if(o.HighlightIssues && !NBPointer->RoRIssueNodes.isEmpty())
+    {
+        glDisable(GL_DEPTH_TEST);
+        glPointSize(14.0f*devicePixelRatioF());
+        glColor4f(1.0f, 0.1f, 0.1f, 0.85f);
+        glBegin(GL_POINTS);
+        for(int i=0; i<NBPointer->RoRIssueNodes.size(); i++)
+        {
+            QVector3D p;
+            if(pos(NBPointer->RoRIssueNodes.at(i), p)) RoRVertex(p);
+        }
+        glEnd();
+        glEnable(GL_DEPTH_TEST);
     }
 
     //Restore the GL state

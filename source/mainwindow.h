@@ -9,6 +9,9 @@
 #include <QPlainTextEdit>
 #include <QStackedWidget>
 #include <QPointer>
+#include <QTabWidget>
+#include <QTextBrowser>
+#include <functional>
 #include <QTimer>
 #include <QAction>
 #include <QDialog>
@@ -271,14 +274,25 @@ private:
     void RefreshGLViews();
 
     /* Rigs of Rods display options (View menu) */
-    void ShowRoRViewOptions();
+    void ShowRoRViewOptions();   //opens the RoR tab, page "Display"
+    void ShowRoRPage(int page);   //0 Components, 1 Checks, 2 Info, 3 Display
     void LoadRoRViewOptions();
     void SaveRoRViewOptions();
-    QPointer<QDialog> RoRViewDialog;
     QPointer<QLabel> RoRViewSummary;
     /* "RoR" tab: tree of the imported Rigs of Rods components */
     QTreeWidget *RoRTree = nullptr;
     void UpdateRoRTree();
+    /* RoR tab pages: Components, Checks, Info, Display */
+    QTabWidget *RoRPages = nullptr;
+    QTreeWidget *RoRIssueTree = nullptr;
+    QTextBrowser *RoRInfoView = nullptr;
+    QVector<std::function<void()>> RoRDisplayRefresh; //update the Display page from the options
+    QWidget *BuildRoRDisplayPage();
+    void UpdateRoRIssues();
+    void UpdateRoRInfo();
+    void UpdateRoRAll();
+    void RunRoRChecksUI();
+    void SelectRoRNodes(const QStringList &names);
 
     /* Undo / redo: snapshots of all JBEAM text widgets */
     void UndoCheckpoint();

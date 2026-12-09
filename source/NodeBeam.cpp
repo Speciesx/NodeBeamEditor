@@ -14,6 +14,7 @@
 #include "NodeBeam.h"
 #include <QRegularExpression>
 #include <QHash>
+#include <QPair>
 
 #include <QJsonValue>
 #include <QJsonArray>
@@ -114,12 +115,33 @@ void NodeBeam::ImportNBFile(const QString &fileName)
         {"flexbodywheels", 34}, {"axles", 35},
         {"wings", 40}, {"turboprops", 41}, {"turboprops2", 42}, {"pistonprops", 43},
         {"turbojets", 44}, {"fusedrag", 45}, {"screwprops", 46},
-        {"props", 50}, {"flexbodies", 51}, {"flares", 52}, {"flares2", 53}
+        {"props", 50}, {"flexbodies", 51}, {"flares", 52}, {"flares2", 53},
+        //sections that connect two nodes like a beam (first two fields)
+        {"shocks", 60}, {"shocks2", 61}, {"shocks3", 62}, {"hydros", 63}, {"commands", 64},
+        {"commands2", 65}, {"animators", 66}, {"triggers", 67}, {"ropes", 68}
     };
 
     while(!in.atEnd())
     {
         CurrentLine = in.readLine().trimmed();
+
+        //Free text of the description section (may contain single words)
+        if(ParsingMode == 5 && CurrentLine != "end_description")
+        {
+            RoRExtra.Info.Description += CurrentLine + "\n";
+            continue;
+        }
+        //Single line directives with arguments
+        if(CurrentLine.startsWith("author ") || CurrentLine.startsWith("author\t"))
+        {
+            RoRExtra.Info.Authors.append(CurrentLine.mid(7).simplified());
+            continue;
+        }
+        if(CurrentLine.startsWith("fileinfo ") || CurrentLine.startsWith("fileinfo\t"))
+        {
+            RoRExtra.Info.FileInfo = CurrentLine.mid(9).simplified();
+            continue;
+        }
 
         if(CurrentLine == "globals")
         {
@@ -205,6 +227,12 @@ void NodeBeam::ImportNBFile(const QString &fileName)
             ParsingMode = 0;
             for(int i=SubmeshStart; i<RoRCab.size(); i++) RoRCab[i].BackMesh = true;
         }
+        else if(ParsingMode == 9 && RoRExtra.Info.TorqueCurve.isEmpty() && RoRExtra.Info.TorqueCurveName.isEmpty()
+                && SectionKeyword.match(CurrentLine).hasMatch() && !ExtraSections.contains(CurrentLine))
+        {
+            //torquecurve with the name of a predefined curve, e.g. "turbodiesel"
+            RoRExtra.Info.TorqueCurveName = CurrentLine;
+        }
         else if(ExtraSections.contains(CurrentLine))
         {
             ParsingMode = ExtraSections.value(CurrentLine);
@@ -264,7 +292,12 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
             NodeGroups[NodeGroups.size()-1].draw=1;
             qDebug()<<"New node group added: " << NodeGroups[NodeGroups.size()-1].NodeGroupName << ", " << NodeGroups[NodeGroups.size()-1].NodeGroupID;
         }
-        else if(line.indexOf("set_node_defaults")!=-1);
+        else if(line.indexOf("set_node_defaults")!=-1)
+        {
+            //set_node_defaults loadweight, friction, volume, surface, options
+            QStringList d = line.section(';', 0, 0).trimmed().mid(QString("set_node_defaults").length()).split(',');
+            if(!d.isEmpty() && !d.at(0).trimmed().isEmpty()) RoRExtra.Info.DefaultLoadWeight = d.at(0).trimmed().toFloat();
+        }
         else
         {
             QString data = line.section(';', 0, 0);
@@ -289,6 +322,11 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
                     TempNode.locZ = z;
                 }
                 TempNode.Properties = (fields.size() >= 5) ? fields.mid(4).join(",").remove(' ') : QString();
+                //Options and load weight, kept for the RoR checks and the center of gravity
+                RoRExtra.Info.NodeOrder.append(TempNode.NodeName);
+                if(fields.size() >= 5 && fields.at(4).contains('l')) RoRExtra.Info.LoadNodes.append(TempNode.NodeName);
+                if(fields.size() >= 6 && !fields.at(5).trimmed().isEmpty())
+                    RoRExtra.Info.NodeLoadWeight.insert(TempNode.NodeName, fields.at(5).trimmed().toFloat());
                 AddNode();
             }
             grid_index=0;
@@ -378,8 +416,12 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
                     Node2Found=1;
                 }
             }
-            // Skip beams that reference unknown nodes
-            if(!Node1Found || !Node2Found) return;
+            // Skip beams that reference unknown nodes (listed in the RoR checks)
+            if(!Node1Found || !Node2Found)
+            {
+                RoRExtra.Info.SkippedBeams.append(TempBeam.Node1Name + ", " + TempBeam.Node2Name);
+                return;
+            }
             TempBeam.draw = 1;
             AddBeamT(1);
         }
@@ -391,6 +433,11 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
     else if(ParsingMode >= 30)
     {
         ParseRoRExtra(line, ParsingMode);
+    }
+    else if(ParsingMode == 4 || ParsingMode == 7 || ParsingMode == 8 || ParsingMode == 9
+            || ParsingMode == 11 || ParsingMode == 14 || ParsingMode == 15)
+    {
+        ParseRoRInfo(line, ParsingMode);
     }
     else if(ParsingMode == 21)
     {
@@ -442,6 +489,17 @@ void NodeBeam::ParseRoRExtra(const QString &line, int ParsingMode)
     QStringList f = data.split(',');
     if(f.size() < 2) f = data.split(' ', Qt::SkipEmptyParts);
     for(int i=0; i<f.size(); i++) f[i] = f[i].trimmed();
+
+    if(ParsingMode >= 60)
+    {
+        static const char *kinds[] = {"shocks", "shocks2", "shocks3", "hydros", "commands", "commands2", "animators", "triggers", "ropes"};
+        if(f.size() >= 2)
+        {
+            RoRExtra.Info.Connections.append(qMakePair(f.at(0), f.at(1)));
+            RoRExtra.Info.ConnectionKinds.append(kinds[ParsingMode-60]);
+        }
+        return;
+    }
     auto num = [&f](int i) { return (i < f.size()) ? f.at(i).toFloat() : 0.0f; };
     auto str = [&f](int i) { return (i < f.size()) ? f.at(i) : QString(); };
 
@@ -549,6 +607,304 @@ void NodeBeam::ParseRoRExtra(const QString &line, int ParsingMode)
         break;
     }
     }
+}
+
+/* Rigs of Rods import: globals, engine, engoption, torquecurve, brakes,
+   cameras and cinecam */
+void NodeBeam::ParseRoRInfo(const QString &line, int ParsingMode)
+{
+    QString data = line.section(';', 0, 0).trimmed();
+    data.replace('\t', ' ');
+    if(data.isEmpty()) return;
+    //Directives like set_beam_defaults have a space in their first field
+    if(data.section(',', 0, 0).trimmed().contains(' ')) return;
+    QStringList f = data.split(',');
+    for(int i=0; i<f.size(); i++) f[i] = f[i].trimmed();
+    RoRInfo &info = RoRExtra.Info;
+
+    switch(ParsingMode)
+    {
+    case 4: //globals: dry mass, cargo mass, material
+        if(f.size() >= 2) { info.DryMass = f.at(0).toFloat(); info.CargoMass = f.at(1).toFloat(); }
+        if(f.size() >= 3) info.Material = f.at(2);
+        break;
+    case 7: info.Engine = f.join(", "); break;
+    case 8: info.EngOption = f.join(", "); break;
+    case 9: //torquecurve: "rpm, torque" points or the name of a predefined curve
+        if(f.size() >= 2) info.TorqueCurve.append(QPointF(f.at(0).toDouble(), f.at(1).toDouble()));
+        else info.TorqueCurveName = f.at(0);
+        break;
+    case 11: info.Brakes = f.join(", "); break;
+    case 14: //cameras: center, back, left
+        if(f.size() >= 3)
+        {
+            RoRCamera c;
+            c.Center = f.at(0); c.Back = f.at(1); c.Left = f.at(2);
+            RoRExtra.Cameras.append(c);
+        }
+        break;
+    case 15: //cinecam: x, y, z, 8 nodes, spring, damping
+        if(f.size() >= 11)
+        {
+            RoRCinecam c;
+            float x = f.at(0).toFloat(), y = f.at(1).toFloat(), z = f.at(2).toFloat();
+            //Same axes as the nodes
+            if(EditorMode == 1) c.Position = QVector3D(z, x, y);
+            else c.Position = QVector3D(x, y, z);
+            for(int i=0; i<8; i++) c.Node[i] = f.at(3+i);
+            RoRExtra.Cinecams.append(c);
+        }
+        break;
+    }
+}
+
+/* Approximate center of gravity of a RoR vehicle: the dry mass is spread
+   over the nodes by the length of the attached beams, the cargo mass over
+   the load nodes ("l", load weight or set_node_defaults). Without a dry
+   mass every node counts the same. */
+bool NodeBeam::RoRCenterOfGravity(QVector3D &cog, float &mass) const
+{
+    const int count = Nodes.size();
+    if(count == 0) return false;
+    QVector<double> weight(count, 0.0);
+    double total = 0.0;
+    for(int i=0; i<Beams.size(); i++)
+    {
+        int a = Beams.at(i).Node1GlobalID, b = Beams.at(i).Node2GlobalID;
+        if(a < 0 || b < 0 || a >= count || b >= count) continue;
+        double len = (QVector3D(Nodes.at(a).locX, Nodes.at(a).locY, Nodes.at(a).locZ)
+                    - QVector3D(Nodes.at(b).locX, Nodes.at(b).locY, Nodes.at(b).locZ)).length();
+        weight[a] += 0.5*len; weight[b] += 0.5*len;
+        total += len;
+    }
+    const RoRInfo &info = RoRExtra.Info;
+    QVector<double> m(count, 0.0);
+    for(int i=0; i<count; i++)
+        m[i] = (info.DryMass > 0.0f && total > 0.0) ? info.DryMass*weight.at(i)/total : 1.0;
+
+    //Load nodes
+    QHash<QString, int> index;
+    for(int i=0; i<count; i++) index.insert(Nodes.at(i).NodeName, i);
+    int withoutWeight = 0;
+    for(int i=0; i<info.LoadNodes.size(); i++) if(!info.NodeLoadWeight.contains(info.LoadNodes.at(i))) withoutWeight++;
+    for(int i=0; i<info.LoadNodes.size(); i++)
+    {
+        int id = index.value(info.LoadNodes.at(i), -1);
+        if(id < 0) continue;
+        if(info.NodeLoadWeight.contains(info.LoadNodes.at(i))) m[id] += info.NodeLoadWeight.value(info.LoadNodes.at(i));
+        else if(info.DefaultLoadWeight >= 0.0f) m[id] += info.DefaultLoadWeight;
+        else if(withoutWeight > 0) m[id] += info.CargoMass/withoutWeight;
+    }
+
+    double sum = 0.0; QVector3D p(0,0,0);
+    for(int i=0; i<count; i++)
+    {
+        sum += m.at(i);
+        p += QVector3D(Nodes.at(i).locX, Nodes.at(i).locY, Nodes.at(i).locZ)*float(m.at(i));
+    }
+    if(sum <= 0.0) return false;
+    cog = p/float(sum);
+    mass = (info.DryMass > 0.0f) ? float(sum) : 0.0f;
+    return true;
+}
+
+/* Checks of the current vehicle. Uses the node/beam model and the data of
+   the last RoR import. Severity: 0 info, 1 warning, 2 error. */
+QVector<RoRIssue> NodeBeam::RunRoRChecks() const
+{
+    QVector<RoRIssue> issues;
+    auto add = [&issues](int severity, const QString &category, const QString &text, const QStringList &nodes)
+    {
+        RoRIssue i; i.Severity = severity; i.Category = category; i.Text = text; i.Nodes = nodes;
+        issues.append(i);
+    };
+    const int count = Nodes.size();
+    QHash<QString, int> index;
+    for(int i=0; i<count; i++) index.insert(Nodes.at(i).NodeName, i);
+    auto P = [&](int i) { return QVector3D(Nodes.at(i).locX, Nodes.at(i).locY, Nodes.at(i).locZ); };
+    auto missing = [&index](const QStringList &names)
+    {
+        QStringList m;
+        for(int i=0; i<names.size(); i++)
+            if(!names.at(i).isEmpty() && names.at(i) != "9999" && !index.contains(names.at(i))) m.append(names.at(i));
+        return m;
+    };
+    auto existing = [&index](const QStringList &names)
+    {
+        QStringList e;
+        for(int i=0; i<names.size(); i++) if(index.contains(names.at(i))) e.append(names.at(i));
+        return e;
+    };
+    const RoRInfo &info = RoRExtra.Info;
+
+    /* --- Nodes --- */
+    QHash<QString, int> seen;
+    for(int i=0; i<count; i++)
+    {
+        const QString &name = Nodes.at(i).NodeName;
+        if(seen.contains(name)) add(2, "Nodes", QString("Duplicate node name %1").arg(name), QStringList() << name);
+        seen.insert(name, i);
+    }
+    //RoR needs node numbers 0, 1, 2, ... in order (named nodes are separate)
+    bool numeric = !info.NodeOrder.isEmpty();
+    for(int i=0; i<info.NodeOrder.size() && numeric; i++) { bool ok; info.NodeOrder.at(i).toInt(&ok); if(!ok) numeric = false; }
+    if(numeric)
+        for(int i=0; i<info.NodeOrder.size(); i++)
+            if(info.NodeOrder.at(i).toInt() != i)
+            {
+                add(2, "Nodes", QString("Node numbering: node %1 found where %2 was expected (RoR needs 0, 1, 2, ... in order)")
+                    .arg(info.NodeOrder.at(i)).arg(i), QStringList() << info.NodeOrder.at(i));
+                break;
+            }
+    //Nodes at the same position
+    QHash<QString, int> grid;
+    for(int i=0; i<count; i++)
+    {
+        QString key = QString("%1|%2|%3").arg(qRound(Nodes.at(i).locX*1000.0f)).arg(qRound(Nodes.at(i).locY*1000.0f)).arg(qRound(Nodes.at(i).locZ*1000.0f));
+        if(grid.contains(key))
+        {
+            int j = grid.value(key);
+            add(1, "Nodes", QString("Nodes %1 and %2 are at the same position").arg(Nodes.at(j).NodeName, Nodes.at(i).NodeName),
+                QStringList() << Nodes.at(j).NodeName << Nodes.at(i).NodeName);
+        }
+        else grid.insert(key, i);
+    }
+
+    //Connection (shock, hydro, ...) to unknown nodes
+    auto refs0 = [&](const QStringList &names, const QString &label)
+    {
+        QStringList m = missing(names);
+        if(!m.isEmpty()) add(2, "Beams", QString("%1: unknown node(s) %2").arg(label, m.join(", ")), existing(names));
+        return m.isEmpty();
+    };
+
+    /* --- Beams --- */
+    QVector<int> degree(count, 0);
+    QHash<QPair<int,int>, int> pairs;
+    for(int i=0; i<Beams.size(); i++)
+    {
+        int a = Beams.at(i).Node1GlobalID, b = Beams.at(i).Node2GlobalID;
+        if(a < 0 || b < 0 || a >= count || b >= count) continue;
+        degree[a]++; degree[b]++;
+        QStringList nodes = QStringList() << Nodes.at(a).NodeName << Nodes.at(b).NodeName;
+        QString pair = nodes.join(", ");
+        if(a == b) { add(2, "Beams", QString("Beam %1 connects a node with itself").arg(pair), nodes); continue; }
+        QPair<int,int> key(qMin(a,b), qMax(a,b));
+        pairs[key]++;
+        if(pairs.value(key) == 2) add(1, "Beams", QString("Duplicate beam %1").arg(pair), nodes);
+        float len = (P(a) - P(b)).length();
+        if(len < 0.001f) add(2, "Beams", QString("Beam %1 has zero length").arg(pair), nodes);
+        else if(len < 0.02f) add(1, "Beams", QString("Beam %1 is very short (%2 mm)").arg(pair).arg(len*1000.0f, 0, 'f', 1), nodes);
+        else if(len > 12.0f) add(0, "Beams", QString("Beam %1 is very long (%2 m)").arg(pair).arg(len, 0, 'f', 1), nodes);
+    }
+    for(int i=0; i<info.SkippedBeams.size(); i++)
+        add(2, "Beams", QString("Beam %1 references an unknown node (not imported)").arg(info.SkippedBeams.at(i)),
+            existing(info.SkippedBeams.at(i).split(", ")));
+    //shocks, hydros, commands, ropes, ... also connect nodes
+    for(int i=0; i<info.Connections.size(); i++)
+    {
+        QStringList n = QStringList() << info.Connections.at(i).first << info.Connections.at(i).second;
+        if(refs0(n, QString("%1 %2").arg(info.ConnectionKinds.value(i)).arg(n.join(", ")))) 
+        {
+            degree[index.value(n.at(0))]++;
+            degree[index.value(n.at(1))]++;
+        }
+    }
+    int floating = 0;
+    for(int i=0; i<count; i++)
+        if(degree.at(i) == 0 && floating++ < 200)
+            add(1, "Nodes", QString("Node %1 has no beams").arg(Nodes.at(i).NodeName), QStringList() << Nodes.at(i).NodeName);
+
+    /* --- Components: references to unknown nodes and broken geometry --- */
+    auto refs = [&](const QString &category, const QString &label, const QStringList &names)
+    {
+        QStringList m = missing(names);
+        if(!m.isEmpty()) add(2, category, QString("%1: unknown node(s) %2").arg(label, m.join(", ")), existing(names));
+        return m.isEmpty();
+    };
+    auto collinear = [&](const QString &category, const QString &label, const QString &r, const QString &x, const QString &y)
+    {
+        if(!index.contains(r) || !index.contains(x) || !index.contains(y)) return;
+        QVector3D pr = P(index.value(r));
+        if(QVector3D::crossProduct(P(index.value(x)) - pr, P(index.value(y)) - pr).length() < 1e-6f)
+            add(1, category, QString("%1: reference nodes %2, %3, %4 are on one line (no orientation)").arg(label, r, x, y),
+                QStringList() << r << x << y);
+    };
+    const RoRExtras &e = RoRExtra;
+    for(int i=0; i<RoRCab.size(); i++)
+    {
+        const RoRCabTriangle &t = RoRCab.at(i);
+        QStringList n = QStringList() << t.Node[0] << t.Node[1] << t.Node[2];
+        QString label = QString("Skin triangle %1 (%2)").arg(i+1).arg(n.join(","));
+        if(refs("Skin", label, n))
+        {
+            QVector3D a = P(index.value(t.Node[0])), b = P(index.value(t.Node[1])), c = P(index.value(t.Node[2]));
+            if(QVector3D::crossProduct(b-a, c-a).length() < 1e-6f) add(1, "Skin", label + ": triangle has no area", n);
+        }
+    }
+    for(int i=0; i<e.Wheels.size(); i++)
+    {
+        const RoRWheel &w = e.Wheels.at(i);
+        QStringList n = QStringList() << w.Node1 << w.Node2 << w.Arm;
+        QString label = QString("Wheel %1 (%2)").arg(i+1).arg(w.Kind);
+        if(refs("Wheels", label, n) && (w.Node1 == w.Node2 || (P(index.value(w.Node1)) - P(index.value(w.Node2))).length() < 0.001f))
+            add(2, "Wheels", label + ": axis nodes are at the same position", n);
+        if(w.Radius <= 0.0f) add(2, "Wheels", label + ": radius is zero", n);
+    }
+    for(int i=0; i<e.Axles.size(); i++)
+        refs("Wheels", QString("Axle %1").arg(i+1), QStringList() << e.Axles.at(i).Wheel1[0] << e.Axles.at(i).Wheel1[1] << e.Axles.at(i).Wheel2[0] << e.Axles.at(i).Wheel2[1]);
+    for(int i=0; i<e.Wings.size(); i++)
+    {
+        QStringList n;
+        for(int k=0; k<8; k++) n << e.Wings.at(i).Node[k];
+        refs("Aerodynamics", QString("Wing %1").arg(i+1), n);
+    }
+    for(int i=0; i<e.Propellers.size(); i++)
+    {
+        const RoRPropeller &p = e.Propellers.at(i);
+        refs("Aerodynamics", QString("Propeller %1 (%2)").arg(i+1).arg(p.Kind), QStringList() << p.Ref << p.Back << p.Blade[0] << p.Blade[1] << p.Blade[2] << p.Blade[3]);
+    }
+    for(int i=0; i<e.Turbojets.size(); i++)
+        refs("Aerodynamics", QString("Turbojet %1").arg(i+1), QStringList() << e.Turbojets.at(i).Front << e.Turbojets.at(i).Back << e.Turbojets.at(i).Side);
+    for(int i=0; i<e.FuseDrags.size(); i++)
+        refs("Aerodynamics", QString("Fusedrag %1").arg(i+1), QStringList() << e.FuseDrags.at(i).Front << e.FuseDrags.at(i).Back);
+    for(int i=0; i<e.Screwprops.size(); i++)
+        refs("Aerodynamics", QString("Screwprop %1").arg(i+1), QStringList() << e.Screwprops.at(i).Ref << e.Screwprops.at(i).Back << e.Screwprops.at(i).Top);
+    for(int i=0; i<e.MeshMarkers.size(); i++)
+    {
+        const RoRMeshMarker &m = e.MeshMarkers.at(i);
+        QString label = QString("%1 %2 (%3)").arg(m.Flexbody ? "Flexbody" : "Prop").arg(i+1).arg(m.Mesh);
+        if(refs("Meshes and lights", label, QStringList() << m.Ref << m.X << m.Y)) collinear("Meshes and lights", label, m.Ref, m.X, m.Y);
+    }
+    for(int i=0; i<e.Flares.size(); i++)
+    {
+        const RoRFlare &fl = e.Flares.at(i);
+        QString label = QString("Flare %1").arg(i+1);
+        if(refs("Meshes and lights", label, QStringList() << fl.Ref << fl.X << fl.Y)) collinear("Meshes and lights", label, fl.Ref, fl.X, fl.Y);
+    }
+    for(int i=0; i<e.Cameras.size(); i++)
+    {
+        const RoRCamera &c = e.Cameras.at(i);
+        if(refs("Cameras", QString("Camera %1").arg(i+1), QStringList() << c.Center << c.Back << c.Left))
+            collinear("Cameras", QString("Camera %1").arg(i+1), c.Center, c.Back, c.Left);
+    }
+    for(int i=0; i<e.Cinecams.size(); i++)
+    {
+        QStringList n;
+        for(int k=0; k<8; k++) n << e.Cinecams.at(i).Node[k];
+        refs("Cameras", QString("Cinecam %1").arg(i+1), n);
+    }
+
+    /* --- Mass --- */
+    if(info.DryMass <= 0.0f) add(1, "Mass", "globals: no dry mass set", QStringList());
+    if(info.CargoMass > 0.0f && info.LoadNodes.isEmpty())
+        add(1, "Mass", QString("globals: cargo mass %1 kg but no load nodes (option l)").arg(info.CargoMass), QStringList());
+    QVector3D cog; float mass = 0.0f;
+    if(RoRCenterOfGravity(cog, mass))
+        add(0, "Mass", QString("Center of gravity (approx.) %1 / %2 / %3%4").arg(cog.x(), 0, 'f', 2).arg(cog.y(), 0, 'f', 2).arg(cog.z(), 0, 'f', 2)
+            .arg(mass > 0.0f ? QString(", total mass %1 kg").arg(mass, 0, 'f', 0) : QString()), QStringList());
+
+    return issues;
 }
 
 /* Short summary of the imported RoR elements, e.g. for the options dialog */

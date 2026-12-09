@@ -7,6 +7,8 @@
 #include <QXmlStreamReader>
 #include <QJsonDocument>
 #include <QVector3D>
+#include <QPointF>
+#include <QHash>
 
 /*LUA*/
 extern "C"
@@ -169,6 +171,43 @@ struct RoRFlare
     QChar Type;                //f head, b brake, l/r blinker, R reverse, u user, ...
 };
 
+struct RoRCamera
+{
+    QString Center, Back, Left;
+};
+
+struct RoRCinecam
+{
+    QVector3D Position;        //in editor axes
+    QString Node[8];
+};
+
+/* General information from a Rigs of Rods file */
+struct RoRInfo
+{
+    QString FileInfo, Description, Material;
+    QStringList Authors;
+    float DryMass = 0.0f, CargoMass = 0.0f;
+    QString Brakes, Engine, EngOption, TorqueCurveName;
+    QVector <QPointF> TorqueCurve;       //rpm fraction, torque fraction
+    QStringList LoadNodes;               //nodes with option "l"
+    QHash <QString, float> NodeLoadWeight; //explicit load weight per node
+    float DefaultLoadWeight = -1.0f;     //set_node_defaults, -1 = not set
+    QStringList NodeOrder;               //node names in file order
+    QStringList SkippedBeams;            //beams with unknown nodes
+    //Other connections between two nodes: shocks, hydros, commands, ropes, ...
+    QVector <QPair<QString, QString>> Connections;
+    QStringList ConnectionKinds;
+};
+
+/* Result of the Rigs of Rods checks */
+struct RoRIssue
+{
+    int Severity;              //0 info, 1 warning, 2 error
+    QString Category, Text;
+    QStringList Nodes;
+};
+
 struct RoRExtras
 {
     QVector <RoRWheel> Wheels;
@@ -180,9 +219,13 @@ struct RoRExtras
     QVector <RoRScrewprop> Screwprops;
     QVector <RoRMeshMarker> MeshMarkers;
     QVector <RoRFlare> Flares;
+    QVector <RoRCamera> Cameras;
+    QVector <RoRCinecam> Cinecams;
+    RoRInfo Info;
 
     void clear()
     {
+        Cameras.clear(); Cinecams.clear(); Info = RoRInfo();
         Wheels.clear(); Axles.clear(); Wings.clear(); Propellers.clear();
         Turbojets.clear(); FuseDrags.clear(); Screwprops.clear();
         MeshMarkers.clear(); Flares.clear();
@@ -204,6 +247,8 @@ struct RoRViewOptions
     bool PropMarkers = true;    bool FlexbodyMarkers = true;
     bool MeshLabels = false;    float MarkerSize = 0.3f;
     bool Flares = true;         float FlareSize = 10.0f;
+    bool Cameras = true;        bool Cinecam = true;
+    bool CenterOfGravity = true; bool HighlightIssues = true;
 };
 
 struct KeyValue
@@ -337,7 +382,15 @@ public:
     /* Display options for the RoR elements (shared by all 3D views) */
     RoRViewOptions RoRView;
     /* Clear all imported RoR view data (not done by clear()) */
-    void ClearRoRVisuals() { RoRCab.clear(); RoRExtra.clear(); }
+    void ClearRoRVisuals() { RoRCab.clear(); RoRExtra.clear(); RoRIssues.clear(); RoRIssueNodes.clear(); }
+    /* Checks of the current vehicle (after a RoR import) */
+    QVector <RoRIssue> RoRIssues;
+    QStringList RoRIssueNodes;           //nodes of warnings/errors, highlighted in 3D
+    QVector <RoRIssue> RunRoRChecks() const;
+    /* Approximate center of gravity like RoR: dry mass spread over the
+       nodes by attached beam length, cargo mass on the load nodes */
+    bool RoRCenterOfGravity(QVector3D &cog, float &mass) const;
+    void ParseRoRInfo(const QString &line, int ParsingMode);
     /* Short summary of the imported RoR elements */
     QString RoRVisualSummary() const;
     bool TextBoxoutdated;

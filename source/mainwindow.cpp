@@ -14,6 +14,11 @@
 #include <QDoubleSpinBox>
 #include <QPushButton>
 #include <QTimer>
+#include <QImage>
+#include <QMap>
+#include <QBuffer>
+#include <QPainter>
+#include <QScrollArea>
 #include <QHeaderView>
 #include <QSignalBlocker>
 #include <QSet>
@@ -310,13 +315,16 @@ MainWindow::MainWindow(QWidget *parent) :
     //Rigs of Rods display options (stored in editor.ini)
     LoadRoRViewOptions();
 
-    //"RoR" tab: imported Rigs of Rods components. Category check boxes switch
-    //the display, clicking an entry selects its nodes.
+    //"RoR" tab with the pages Components, Checks, Info and Display
+    RoRPages = new QTabWidget;
+    ui->tabWidget->addTab(RoRPages, tr("RoR"));
+
+    //Components: category check boxes switch the display, clicking an entry selects its nodes
     RoRTree = new QTreeWidget;
     RoRTree->setColumnCount(2);
     RoRTree->setHeaderLabels(QStringList() << tr("Component") << tr("Details"));
     RoRTree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    ui->tabWidget->addTab(RoRTree, tr("RoR"));
+    RoRPages->addTab(RoRTree, tr("Components"));
     QObject::connect(RoRTree, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *item, int column)
     {
         if(column != 0 || item->parent()) return;
@@ -324,25 +332,62 @@ MainWindow::MainWindow(QWidget *parent) :
         if(!option) return;
         *option = (item->checkState(0) == Qt::Checked);
         SaveRoRViewOptions();
+        for(int i=0; i<RoRDisplayRefresh.size(); i++) RoRDisplayRefresh.at(i)();
         RefreshGLViews();
     });
     QObject::connect(RoRTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item, int)
     {
-        QStringList names = item->data(0, Qt::UserRole).toStringList();
-        if(names.isEmpty()) return;
-        QHash<QString, int> index;
-        for(int i=0; i<CurrentNodeBeam->Nodes.size(); i++) index.insert(CurrentNodeBeam->Nodes.at(i).NodeName, i);
-        CurrentNodeBeam->SelectedNodes.clear();
-        for(int i=0; i<names.size(); i++)
-        {
-            int id = index.value(names.at(i), -1);
-            if(id >= 0 && !CurrentNodeBeam->SelectedNodes.contains(id)) CurrentNodeBeam->SelectedNodes.append(id);
-        }
-        CurrentNodeBeam->SelectedNodes2 = CurrentNodeBeam->SelectedNodes;
-        StatusBar_info->setText(tr("Selected nodes: %1").arg(names.join(", ")));
+        SelectRoRNodes(item->data(0, Qt::UserRole).toStringList());
+    });
+
+    //Checks
+    QWidget *checksPage = new QWidget;
+    QVBoxLayout *checksLayout = new QVBoxLayout(checksPage);
+    checksLayout->setContentsMargins(4, 4, 4, 4);
+    QHBoxLayout *checksButtons = new QHBoxLayout;
+    QPushButton *runChecks = new QPushButton(tr("Run checks"));
+    QCheckBox *highlight = new QCheckBox(tr("Highlight problem nodes"));
+    highlight->setChecked(CurrentNodeBeam->RoRView.HighlightIssues);
+    checksButtons->addWidget(runChecks);
+    checksButtons->addWidget(highlight);
+    checksButtons->addStretch();
+    checksLayout->addLayout(checksButtons);
+    RoRIssueTree = new QTreeWidget;
+    RoRIssueTree->setColumnCount(2);
+    RoRIssueTree->setHeaderLabels(QStringList() << tr("Check") << tr("Message"));
+    RoRIssueTree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    checksLayout->addWidget(RoRIssueTree);
+    RoRPages->addTab(checksPage, tr("Checks"));
+    QObject::connect(runChecks, &QPushButton::clicked, this, [this]() { RunRoRChecksUI(); });
+    QObject::connect(highlight, &QCheckBox::toggled, this, [this](bool v)
+    {
+        CurrentNodeBeam->RoRView.HighlightIssues = v;
+        SaveRoRViewOptions();
+        for(int i=0; i<RoRDisplayRefresh.size(); i++) RoRDisplayRefresh.at(i)();
         RefreshGLViews();
     });
-    UpdateRoRTree();
+    RoRDisplayRefresh.append([this, highlight]()
+    {
+        QSignalBlocker b(highlight);
+        highlight->setChecked(CurrentNodeBeam->RoRView.HighlightIssues);
+    });
+    QObject::connect(RoRIssueTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item, int)
+    {
+        SelectRoRNodes(item->data(0, Qt::UserRole).toStringList());
+    });
+
+    //Info
+    RoRInfoView = new QTextBrowser;
+    RoRInfoView->setOpenExternalLinks(false);
+    RoRPages->addTab(RoRInfoView, tr("Info"));
+
+    //Display (former options dialog)
+    QScrollArea *displayScroll = new QScrollArea;
+    displayScroll->setWidgetResizable(true);
+    displayScroll->setWidget(BuildRoRDisplayPage());
+    RoRPages->addTab(displayScroll, tr("Display"));
+
+    UpdateRoRAll();
 
     //View menu: show a page of the left tab widget (Beams/Script had no function)
     auto showLeftTab = [this](const QString &title)
@@ -354,8 +399,10 @@ MainWindow::MainWindow(QWidget *parent) :
     QObject::connect(ui->actionBeams, &QAction::triggered, this, [showLeftTab]() { showLeftTab("Beams"); });
     QObject::connect(ui->actionScript, &QAction::triggered, this, [showLeftTab]() { showLeftTab("Script"); });
     QAction *rorTreeAction = ui->menuView->addAction(tr("RoR components"));
-    QObject::connect(rorTreeAction, &QAction::triggered, this, [showLeftTab]() { showLeftTab("RoR"); });
-    QAction *rorViewAction = ui->menuView->addAction(tr("Rigs of Rods display options..."));
+    QObject::connect(rorTreeAction, &QAction::triggered, this, [this]() { ShowRoRPage(0); });
+    QAction *rorChecksAction = ui->menuView->addAction(tr("RoR checks"));
+    QObject::connect(rorChecksAction, &QAction::triggered, this, [this]() { ShowRoRPage(1); });
+    QAction *rorViewAction = ui->menuView->addAction(tr("RoR display options"));
     QObject::connect(rorViewAction, &QAction::triggered, this, [this]() { ShowRoRViewOptions(); });
 
     //Swap editor axises for RoR if necessary
@@ -490,7 +537,7 @@ void MainWindow::on_actionNew_triggered()
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->clear();
     CurrentNodeBeam->ClearRoRVisuals();
-    UpdateRoRTree();
+    UpdateRoRAll();
     for(int i=0; i<2; i++)
     {
         glWidgetViews[i]->updateGL();
@@ -521,12 +568,18 @@ void MainWindow::on_actionImport_Rigs_of_Rods_triggered()
         AppSettings->appsett->setValue("last_ror_import_dir", QFileInfo(fileName).absolutePath());
         AppSettings->appsett->sync();
         CurrentNodeBeam->ImportNBFile(fileName);
-        if(RoRViewSummary) RoRViewSummary->setText(CurrentNodeBeam->RoRVisualSummary());
-        UpdateRoRTree();
     }
 
     MainNodeBeamUpdated();
     JBEAM_AddFromTemp();
+    if(!fileName.isEmpty())
+    {
+        RunRoRChecksUI();
+        //Show the problems right away
+        int problems = 0;
+        for(int i=0; i<CurrentNodeBeam->RoRIssues.size(); i++) if(CurrentNodeBeam->RoRIssues.at(i).Severity >= 1) problems++;
+        if(problems > 0) ShowRoRPage(1);
+    }
 }
 
 /* File menu / Save as BeamNG JBEAM triggered */
@@ -1315,7 +1368,7 @@ void MainWindow::OpenJBEAM_cmdargument(QString fileName)
 {
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->ClearRoRVisuals();
-    UpdateRoRTree();
+    UpdateRoRAll();
     if (!fileName.isEmpty())
     {
         QFile file(fileName);
@@ -1479,7 +1532,7 @@ void MainWindow::on_actionOpen_triggered()
 {
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->ClearRoRVisuals();
-    UpdateRoRTree();
+    UpdateRoRAll();
     QString fileName = QFileDialog::getOpenFileName(this);
     if (!fileName.isEmpty()) CurrentNodeBeam->OpenProject(fileName);
 
@@ -3448,7 +3501,8 @@ void MainWindow::UpdateRoRTree()
     X(Cab) X(CabOpacity) X(Wheels) X(WheelsSolid) X(WheelArms) X(Axles) X(WheelSegments) \
     X(Wings) X(WingControlSurfaces) X(WingDeflection) X(WingOpacity) \
     X(Propellers) X(Turbojets) X(FuseDrag) X(Screwprops) X(ThrustArrows) X(ArrowLength) \
-    X(PropMarkers) X(FlexbodyMarkers) X(MeshLabels) X(MarkerSize) X(Flares) X(FlareSize)
+    X(PropMarkers) X(FlexbodyMarkers) X(MeshLabels) X(MarkerSize) X(Flares) X(FlareSize) \
+    X(Cameras) X(Cinecam) X(CenterOfGravity) X(HighlightIssues)
 
 //Store floats as double so editor.ini stays readable
 static QVariant RoRIniValue(bool v) { return v; }
@@ -3474,130 +3528,346 @@ void MainWindow::SaveRoRViewOptions()
     s->sync();
 }
 
-/* Non-modal dialog to switch the imported Rigs of Rods elements on/off
-   and adjust how they are drawn. Changes are applied and saved at once. */
+/* Open the RoR tab on a page: 0 Components, 1 Checks, 2 Info, 3 Display */
+void MainWindow::ShowRoRPage(int page)
+{
+    LeftStackWidget->setCurrentWidget(ui->tabWidget);
+    int index = ui->tabWidget->indexOf(RoRPages);
+    if(index >= 0) ui->tabWidget->setCurrentIndex(index);
+    RoRPages->setCurrentIndex(page);
+}
+
 void MainWindow::ShowRoRViewOptions()
 {
-    if(RoRViewDialog)
+    ShowRoRPage(3);
+}
+
+/* Select the given nodes (by name) in the 3D views */
+void MainWindow::SelectRoRNodes(const QStringList &names)
+{
+    if(names.isEmpty()) return;
+    QHash<QString, int> index;
+    for(int i=0; i<CurrentNodeBeam->Nodes.size(); i++) index.insert(CurrentNodeBeam->Nodes.at(i).NodeName, i);
+    CurrentNodeBeam->SelectedNodes.clear();
+    for(int i=0; i<names.size(); i++)
     {
-        RoRViewDialog->raise();
-        RoRViewDialog->activateWindow();
+        int id = index.value(names.at(i), -1);
+        if(id >= 0 && !CurrentNodeBeam->SelectedNodes.contains(id)) CurrentNodeBeam->SelectedNodes.append(id);
+    }
+    CurrentNodeBeam->SelectedNodes2 = CurrentNodeBeam->SelectedNodes;
+    StatusBar_info->setText(tr("Selected nodes: %1").arg(names.join(", ")));
+    RefreshGLViews();
+}
+
+void MainWindow::UpdateRoRAll()
+{
+    UpdateRoRTree();
+    UpdateRoRIssues();
+    UpdateRoRInfo();
+    for(int i=0; i<RoRDisplayRefresh.size(); i++) RoRDisplayRefresh.at(i)();
+    if(RoRViewSummary) RoRViewSummary->setText(CurrentNodeBeam->RoRVisualSummary());
+}
+
+/* Run the checks on the current vehicle and show the result */
+void MainWindow::RunRoRChecksUI()
+{
+    if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
+    CurrentNodeBeam->RoRIssues = CurrentNodeBeam->RunRoRChecks();
+    CurrentNodeBeam->RoRIssueNodes.clear();
+    for(int i=0; i<CurrentNodeBeam->RoRIssues.size(); i++)
+        if(CurrentNodeBeam->RoRIssues.at(i).Severity >= 1)
+            for(int k=0; k<CurrentNodeBeam->RoRIssues.at(i).Nodes.size(); k++)
+                if(!CurrentNodeBeam->RoRIssueNodes.contains(CurrentNodeBeam->RoRIssues.at(i).Nodes.at(k)))
+                    CurrentNodeBeam->RoRIssueNodes.append(CurrentNodeBeam->RoRIssues.at(i).Nodes.at(k));
+    UpdateRoRAll();
+    RefreshGLViews();
+}
+
+/* Checks page: issues grouped by category, errors first */
+void MainWindow::UpdateRoRIssues()
+{
+    if(!RoRIssueTree) return;
+    QSignalBlocker blocker(RoRIssueTree);
+    RoRIssueTree->clear();
+    const QVector<RoRIssue> &issues = CurrentNodeBeam->RoRIssues;
+    if(issues.isEmpty())
+    {
+        QTreeWidgetItem *it = new QTreeWidgetItem(RoRIssueTree);
+        it->setText(0, tr("No results"));
+        it->setText(1, tr("Import a Rigs of Rods file or press \"Run checks\""));
+        return;
+    }
+    static const char *names[] = {"Info", "Warning", "Error"};
+    static const QColor colors[] = {QColor(110, 110, 110), QColor(200, 120, 0), QColor(210, 30, 30)};
+    QMap<QString, QTreeWidgetItem*> categories;
+    QMap<QString, QVector<int>> counts;
+    for(int severity=2; severity>=0; severity--)
+        for(int i=0; i<issues.size(); i++)
+        {
+            const RoRIssue &is = issues.at(i);
+            if(is.Severity != severity) continue;
+            QTreeWidgetItem *cat = categories.value(is.Category, nullptr);
+            if(!cat)
+            {
+                cat = new QTreeWidgetItem(RoRIssueTree);
+                categories.insert(is.Category, cat);
+                counts.insert(is.Category, QVector<int>(3, 0));
+            }
+            counts[is.Category][is.Severity]++;
+            QTreeWidgetItem *it = new QTreeWidgetItem(cat);
+            it->setText(0, tr(names[is.Severity]));
+            it->setForeground(0, colors[is.Severity]);
+            it->setText(1, is.Text);
+            it->setToolTip(1, is.Text + (is.Nodes.isEmpty() ? QString() : "\n" + tr("Nodes: %1").arg(is.Nodes.join(", "))));
+            it->setData(0, Qt::UserRole, is.Nodes);
+        }
+    int errors = 0, warnings = 0;
+    for(auto c = categories.begin(); c != categories.end(); ++c)
+    {
+        const QVector<int> &n = counts.value(c.key());
+        errors += n.at(2); warnings += n.at(1);
+        QStringList parts;
+        if(n.at(2)) parts << (n.at(2) == 1 ? tr("1 error") : tr("%1 errors").arg(n.at(2)));
+        if(n.at(1)) parts << (n.at(1) == 1 ? tr("1 warning") : tr("%1 warnings").arg(n.at(1)));
+        if(n.at(0)) parts << tr("%1 info").arg(n.at(0));
+        c.value()->setText(0, c.key());
+        c.value()->setText(1, parts.join(", "));
+        c.value()->setForeground(1, n.at(2) ? colors[2] : (n.at(1) ? colors[1] : colors[0]));
+        c.value()->setExpanded(n.at(2) || n.at(1));
+    }
+    if(RoRPages)
+        RoRPages->setTabText(1, (errors || warnings) ? tr("Checks (%1)").arg(errors + warnings) : tr("Checks"));
+}
+
+/* Info page: data of the imported file, masses, engine, torque curve */
+void MainWindow::UpdateRoRInfo()
+{
+    if(!RoRInfoView) return;
+    const RoRInfo &info = CurrentNodeBeam->RoRExtra.Info;
+    const RoRExtras &e = CurrentNodeBeam->RoRExtra;
+    auto esc = [](const QString &t) { return t.toHtmlEscaped(); };
+    auto row = [&esc](const QString &k, const QString &v) { return v.isEmpty() ? QString() : QString("<tr><td><b>%1</b></td><td>%2</td></tr>").arg(esc(k), esc(v)); };
+
+    if(info.NodeOrder.isEmpty() && e.Wheels.isEmpty() && CurrentNodeBeam->RoRCab.isEmpty())
+    {
+        RoRInfoView->setHtml(tr("<p>No Rigs of Rods file imported.</p><p>File &gt; Import Rigs of Rods ...</p>"));
         return;
     }
 
-    RoRViewOptions &o = CurrentNodeBeam->RoRView;
-    QDialog *dlg = new QDialog(this);
-    dlg->setAttribute(Qt::WA_DeleteOnClose);
-    dlg->setWindowTitle(tr("Rigs of Rods display options"));
-    RoRViewDialog = dlg;
+    QString html = "<style>td{padding-right:10px;} h3{margin-top:10px;margin-bottom:2px;}</style>";
+    html += QString("<h2>%1</h2>").arg(esc(CurrentNodeBeam->VehicleName));
 
-    auto changed = [this]() { SaveRoRViewOptions(); RefreshGLViews(); UpdateRoRTree(); };
+    html += "<h3>" + tr("General") + "</h3><table>";
+    html += row(tr("Authors"), info.Authors.join("\n"));
+    html += row(tr("File info"), info.FileInfo);
+    html += row(tr("Nodes / beams"), QString("%1 / %2").arg(CurrentNodeBeam->Nodes.size()).arg(CurrentNodeBeam->Beams.size()));
+    html += row(tr("Other connections"), QString::number(info.Connections.size()));
+    html += "</table>";
+    if(!info.Description.trimmed().isEmpty())
+        html += "<p>" + esc(info.Description.trimmed()).replace("\n", "<br>") + "</p>";
+
+    html += "<h3>" + tr("Mass") + "</h3><table>";
+    html += row(tr("Dry mass"), info.DryMass > 0.0f ? QString("%1 kg").arg(info.DryMass) : tr("not set"));
+    html += row(tr("Cargo mass"), QString("%1 kg").arg(info.CargoMass));
+    html += row(tr("Load nodes"), info.LoadNodes.isEmpty() ? tr("none") : info.LoadNodes.join(", "));
+    if(info.DefaultLoadWeight >= 0.0f) html += row(tr("Default load weight"), QString("%1 kg").arg(info.DefaultLoadWeight));
+    html += row(tr("Material"), info.Material);
+    QVector3D cog; float mass = 0.0f;
+    if(CurrentNodeBeam->RoRCenterOfGravity(cog, mass))
+    {
+        html += row(tr("Center of gravity (approx.)"), QString("%1 / %2 / %3").arg(cog.x(), 0, 'f', 2).arg(cog.y(), 0, 'f', 2).arg(cog.z(), 0, 'f', 2));
+        if(mass > 0.0f) html += row(tr("Total mass"), QString("%1 kg").arg(mass, 0, 'f', 0));
+    }
+    html += "</table>";
+
+    if(!info.Brakes.isEmpty() || !info.Engine.isEmpty() || !info.EngOption.isEmpty() || !info.TorqueCurve.isEmpty() || !info.TorqueCurveName.isEmpty())
+    {
+        html += "<h3>" + tr("Engine and brakes") + "</h3><table>";
+        QStringList b = info.Brakes.split(", ");
+        if(!info.Brakes.isEmpty()) html += row(tr("Brake force"), b.value(0) + (b.size() > 1 ? tr(", parking brake %1").arg(b.at(1)) : QString()));
+        QStringList en = info.Engine.split(", ");
+        if(en.size() >= 6)
+        {
+            html += row(tr("Shift down / up"), QString("%1 / %2 rpm").arg(en.at(0), en.at(1)));
+            html += row(tr("Torque"), QString("%1 Nm").arg(en.at(2)));
+            html += row(tr("Differential ratio"), en.at(3));
+            html += row(tr("Reverse gear"), en.at(4));
+            QStringList gears = en.mid(6);
+            while(!gears.isEmpty() && gears.last().toDouble() <= 0.0) gears.removeLast();
+            html += row(tr("Forward gears"), QString("%1: %2").arg(gears.size()).arg(gears.join(", ")));
+        }
+        else html += row(tr("Engine"), info.Engine);
+        html += row(tr("Engine options"), info.EngOption);
+        html += row(tr("Torque curve"), info.TorqueCurveName);
+        html += "</table>";
+    }
+
+    html += "<h3>" + tr("Components") + "</h3><p>" + esc(CurrentNodeBeam->RoRVisualSummary()) +
+            QString(", cameras: %1, cinecam: %2").arg(e.Cameras.size()).arg(e.Cinecams.size()) + "</p>";
+
+    //Torque curve as picture
+    if(info.TorqueCurve.size() >= 2)
+    {
+        const int w = 280, h = 150, m = 24;
+        QImage img(w, h, QImage::Format_ARGB32);
+        img.fill(Qt::white);
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QColor(160, 160, 160));
+        p.drawRect(m, 4, w - m - 6, h - m - 4);
+        double maxX = 0.0, maxY = 0.0;
+        for(int i=0; i<info.TorqueCurve.size(); i++) { maxX = qMax(maxX, info.TorqueCurve.at(i).x()); maxY = qMax(maxY, info.TorqueCurve.at(i).y()); }
+        if(maxX <= 0.0) maxX = 1.0;
+        if(maxY <= 0.0) maxY = 1.0;
+        QPolygonF line;
+        for(int i=0; i<info.TorqueCurve.size(); i++)
+            line << QPointF(m + info.TorqueCurve.at(i).x()/maxX*(w - m - 6), h - m - info.TorqueCurve.at(i).y()/maxY*(h - m - 8));
+        p.setPen(QPen(QColor(30, 110, 220), 2));
+        p.drawPolyline(line);
+        p.setPen(Qt::black);
+        p.drawText(m, h - 6, tr("rpm (relative)"));
+        p.save(); p.translate(12, h - m); p.rotate(-90); p.drawText(0, 0, tr("torque")); p.restore();
+        p.end();
+        QByteArray png;
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        img.save(&buffer, "PNG");
+        html += "<h3>" + tr("Torque curve") + "</h3><p><img src=\"data:image/png;base64," + QString::fromLatin1(png.toBase64()) + "\"></p>";
+    }
+    RoRInfoView->setHtml(html);
+}
+
+/* Display page (former options dialog): switch the RoR elements on/off and
+   adjust how they are drawn. Changes are applied and saved at once. */
+QWidget *MainWindow::BuildRoRDisplayPage()
+{
+    RoRViewOptions &o = CurrentNodeBeam->RoRView;
+    QWidget *page = new QWidget;
+
+    auto changed = [this]()
+    {
+        SaveRoRViewOptions();
+        RefreshGLViews();
+        UpdateRoRTree();
+        for(int i=0; i<RoRDisplayRefresh.size(); i++) RoRDisplayRefresh.at(i)();
+    };
     auto addCheck = [&](QFormLayout *l, const QString &text, bool *target)
     {
         QCheckBox *cb = new QCheckBox(text);
         cb->setChecked(*target);
-        QObject::connect(cb, &QCheckBox::toggled, dlg, [target, changed](bool v) { *target = v; changed(); });
+        QObject::connect(cb, &QCheckBox::toggled, page, [target, changed](bool v) { *target = v; changed(); });
+        RoRDisplayRefresh.append([cb, target]() { QSignalBlocker b(cb); cb->setChecked(*target); });
         l->addRow(cb);
     };
     auto addPercent = [&](QFormLayout *l, const QString &text, float *target)
     {
         QSlider *sl = new QSlider(Qt::Horizontal);
+        sl->setFocusPolicy(Qt::StrongFocus);
+        sl->setProperty("rorNoWheel", true);
+        sl->installEventFilter(this);
         sl->setRange(5, 100);
         sl->setValue(qRound(*target*100.0f));
-        QObject::connect(sl, &QSlider::valueChanged, dlg, [target, changed](int v) { *target = v/100.0f; changed(); });
+        QObject::connect(sl, &QSlider::valueChanged, page, [target, changed](int v) { *target = v/100.0f; changed(); });
+        RoRDisplayRefresh.append([sl, target]() { QSignalBlocker b(sl); sl->setValue(qRound(*target*100.0f)); });
         l->addRow(text, sl);
     };
     auto addDouble = [&](QFormLayout *l, const QString &text, float *target, double min, double max, double step, const QString &suffix)
     {
         QDoubleSpinBox *sb = new QDoubleSpinBox;
+        sb->setFocusPolicy(Qt::StrongFocus);
+        sb->setProperty("rorNoWheel", true);
+        sb->installEventFilter(this);
         sb->setRange(min, max);
         sb->setSingleStep(step);
         sb->setSuffix(suffix);
         sb->setValue(*target);
-        QObject::connect(sb, QOverload<double>::of(&QDoubleSpinBox::valueChanged), dlg,
+        QObject::connect(sb, QOverload<double>::of(&QDoubleSpinBox::valueChanged), page,
                          [target, changed](double v) { *target = float(v); changed(); });
+        RoRDisplayRefresh.append([sb, target]() { QSignalBlocker b(sb); sb->setValue(*target); });
         l->addRow(text, sb);
     };
-    auto addInt = [&](QFormLayout *l, const QString &text, int *target, int min, int max, const QString &suffix)
+    auto addInt = [&](QFormLayout *l, const QString &text, int *target, int min, int max)
     {
         QSpinBox *sb = new QSpinBox;
+        sb->setFocusPolicy(Qt::StrongFocus);
+        sb->setProperty("rorNoWheel", true);
+        sb->installEventFilter(this);
         sb->setRange(min, max);
-        sb->setSuffix(suffix);
         sb->setValue(*target);
-        QObject::connect(sb, QOverload<int>::of(&QSpinBox::valueChanged), dlg,
+        QObject::connect(sb, QOverload<int>::of(&QSpinBox::valueChanged), page,
                          [target, changed](int v) { *target = v; changed(); });
+        RoRDisplayRefresh.append([sb, target]() { QSignalBlocker b(sb); sb->setValue(*target); });
         l->addRow(text, sb);
     };
-    auto addGroup = [&](QGridLayout *grid, int row, int col, const QString &title) -> QFormLayout*
+    QVBoxLayout *mainLayout = new QVBoxLayout(page);
+    mainLayout->setContentsMargins(4, 4, 4, 4);
+    auto addGroup = [&](const QString &title) -> QFormLayout*
     {
         QGroupBox *box = new QGroupBox(title);
         QFormLayout *form = new QFormLayout(box);
-        grid->addWidget(box, row, col);
+        mainLayout->addWidget(box);
         return form;
     };
 
-    QVBoxLayout *mainLayout = new QVBoxLayout(dlg);
-    QGridLayout *grid = new QGridLayout;
-    mainLayout->addLayout(grid);
-
-    QFormLayout *skin = addGroup(grid, 0, 0, tr("Skin (submesh / cab)"));
+    QFormLayout *skin = addGroup(tr("Skin (submesh / cab)"));
     addCheck(skin, tr("Show skin"), &o.Cab);
     addPercent(skin, tr("Opacity"), &o.CabOpacity);
 
-    QFormLayout *wheels = addGroup(grid, 1, 0, tr("Wheels and axles"));
+    QFormLayout *wheels = addGroup(tr("Wheels and axles"));
     addCheck(wheels, tr("Show wheels"), &o.Wheels);
     addCheck(wheels, tr("Solid tires"), &o.WheelsSolid);
     addCheck(wheels, tr("Show arm nodes"), &o.WheelArms);
     addCheck(wheels, tr("Show axles"), &o.Axles);
-    addInt(wheels, tr("Circle segments"), &o.WheelSegments, 8, 96, "");
-    wheels->addRow(new QLabel(tr("Rim color: red = braked, green = driven,\nyellow = both, grey = none")));
+    addInt(wheels, tr("Circle segments"), &o.WheelSegments, 8, 96);
+    QLabel *rimHelp = new QLabel(tr("Rim: red = braked, green = driven, yellow = both, grey = none"));
+    rimHelp->setWordWrap(true);
+    wheels->addRow(rimHelp);
 
-    QFormLayout *aero = addGroup(grid, 0, 1, tr("Aerodynamics and propulsion"));
+    QFormLayout *aero = addGroup(tr("Aerodynamics and propulsion"));
     addCheck(aero, tr("Show wings"), &o.Wings);
     addCheck(aero, tr("Highlight control surfaces"), &o.WingControlSurfaces);
     addCheck(aero, tr("Show deflection range"), &o.WingDeflection);
     addPercent(aero, tr("Wing opacity"), &o.WingOpacity);
-    addCheck(aero, tr("Show propellers (turboprops, pistonprops)"), &o.Propellers);
+    addCheck(aero, tr("Show propellers"), &o.Propellers);
     addCheck(aero, tr("Show turbojets"), &o.Turbojets);
     addCheck(aero, tr("Show fuselage drag"), &o.FuseDrag);
-    addCheck(aero, tr("Show boat propellers (screwprops)"), &o.Screwprops);
+    addCheck(aero, tr("Show boat propellers"), &o.Screwprops);
     addCheck(aero, tr("Show thrust arrows"), &o.ThrustArrows);
     addDouble(aero, tr("Arrow length"), &o.ArrowLength, 0.5, 50.0, 0.5, " m");
-    aero->addRow(new QLabel(tr("Wings: orange = ailerons, blue = flaps,\nred = elevator, purple = rudder, grey = fixed")));
+    QLabel *wingHelp = new QLabel(tr("Wings: orange = ailerons, blue = flaps, red = elevator, purple = rudder, grey = fixed"));
+    wingHelp->setWordWrap(true);
+    aero->addRow(wingHelp);
 
-    QFormLayout *meshes = addGroup(grid, 1, 1, tr("Meshes and lights"));
+    QFormLayout *meshes = addGroup(tr("Meshes and lights"));
     addCheck(meshes, tr("Show prop positions"), &o.PropMarkers);
     addCheck(meshes, tr("Show flexbody positions"), &o.FlexbodyMarkers);
-    addCheck(meshes, tr("Show labels (mesh names, power)"), &o.MeshLabels);
+    addCheck(meshes, tr("Show labels (names, power)"), &o.MeshLabels);
     addDouble(meshes, tr("Marker size"), &o.MarkerSize, 0.05, 5.0, 0.05, " m");
     addCheck(meshes, tr("Show flares"), &o.Flares);
     addDouble(meshes, tr("Flare size"), &o.FlareSize, 2.0, 40.0, 1.0, " px");
+
+    QFormLayout *cams = addGroup(tr("Cameras, mass and checks"));
+    addCheck(cams, tr("Show cameras"), &o.Cameras);
+    addCheck(cams, tr("Show cinecam (driver view)"), &o.Cinecam);
+    addCheck(cams, tr("Show center of gravity (approx.)"), &o.CenterOfGravity);
+    addCheck(cams, tr("Highlight problem nodes"), &o.HighlightIssues);
 
     QLabel *summary = new QLabel(CurrentNodeBeam->RoRVisualSummary());
     summary->setWordWrap(true);
     RoRViewSummary = summary;
     mainLayout->addWidget(summary);
 
-    QHBoxLayout *buttons = new QHBoxLayout;
     QPushButton *reset = new QPushButton(tr("Reset to defaults"));
-    QPushButton *close = new QPushButton(tr("Close"));
-    buttons->addWidget(reset);
-    buttons->addStretch();
-    buttons->addWidget(close);
-    mainLayout->addLayout(buttons);
-
-    QObject::connect(close, &QPushButton::clicked, dlg, &QDialog::close);
-    QObject::connect(reset, &QPushButton::clicked, this, [this, dlg]()
+    mainLayout->addWidget(reset);
+    mainLayout->addStretch();
+    QObject::connect(reset, &QPushButton::clicked, this, [this]()
     {
         CurrentNodeBeam->RoRView = RoRViewOptions();
         SaveRoRViewOptions();
+        UpdateRoRAll();
         RefreshGLViews();
-        UpdateRoRTree();
-        dlg->close();
-        QTimer::singleShot(0, this, [this]() { ShowRoRViewOptions(); });
     });
-
-    dlg->show();
+    return page;
 }
 
 /* ===== Undo / redo =====
@@ -3688,6 +3958,19 @@ void MainWindow::Redo()
 /* Take a checkpoint after user input in this window (not in dialogs) */
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    //Display page: the mouse wheel only changes a slider/spin box that has
+    //the focus, otherwise it scrolls the page
+    if(event->type() == QEvent::Wheel && watched->property("rorNoWheel").toBool())
+    {
+        QWidget *w = static_cast<QWidget*>(watched);
+        if(!w->hasFocus())
+        {
+            QScrollArea *area = nullptr;
+            for(QWidget *p = w->parentWidget(); p && !area; p = p->parentWidget()) area = qobject_cast<QScrollArea*>(p);
+            if(area) QCoreApplication::sendEvent(area->viewport(), event);
+            return true;
+        }
+    }
     if((event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::KeyRelease) && UndoTimer && !UndoRestoring)
     {
         QWidget *w = qobject_cast<QWidget*>(watched);
