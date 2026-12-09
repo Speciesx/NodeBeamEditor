@@ -1181,10 +1181,14 @@ void GLWidget::DrawRoRVisuals()
             if(axis.lengthSquared() < 1e-8f) continue;
             QVector3D dir = axis.normalized();
             QVector3D center = (a + b)*0.5f;
-            float half = ((w.Width > 0.0f) ? w.Width : axis.length())*0.5f;
-            QVector3D c1 = center - dir*half, c2 = center + dir*half;
+            //RoR puts the two rings of wheel nodes in the planes of the axis
+            //nodes; the width value is only used by the physics
+            QVector3D c1 = a, c2 = b;
 
-            if(o.WheelsSolid)
+            //flexbodywheels with a loaded tire mesh: the mesh shows the tire
+            auto tire = NBPointer->RoRMeshes.constFind(w.TireMesh.toLower());
+            const bool tireMesh = o.Meshes && !w.TireMesh.isEmpty() && tire != NBPointer->RoRMeshes.constEnd() && tire.value().Loaded;
+            if(o.WheelsSolid && !tireMesh)
             {
                 glDepthMask(GL_FALSE);
                 glColor4f(0.10f, 0.10f, 0.10f, 0.60f);
@@ -1432,7 +1436,8 @@ void GLWidget::DrawRoRVisuals()
         }
     }
 
-    /* Props and flexbodies: the loaded meshes (flexbodies undeformed) */
+    /* Props and flexbodies: the loaded meshes (flexbodies undeformed),
+       also the rim and tire meshes of meshwheels and flexbodywheels */
     if(o.Meshes && !NBPointer->RoRMeshes.isEmpty())
     {
         const float opacity = qBound(0.05f, o.MeshOpacity, 1.0f);
@@ -1440,17 +1445,11 @@ void GLWidget::DrawRoRVisuals()
         QVector<float> verts, colors;
         glEnableClientState(GL_VERTEX_ARRAY);
         glEnableClientState(GL_COLOR_ARRAY);
-        for(int i=0; i<e.MeshMarkers.size(); i++)
+        auto drawMesh = [&](const QString &name, const QVector3D &origin, const QVector3D *b, const QVector3D &base, float alpha)
         {
-            const RoRMeshMarker &m = e.MeshMarkers.at(i);
-            auto it = NBPointer->RoRMeshes.constFind(m.Mesh.toLower());
-            if(it == NBPointer->RoRMeshes.constEnd() || !it.value().Loaded) continue;
+            auto it = NBPointer->RoRMeshes.constFind(name.toLower());
+            if(it == NBPointer->RoRMeshes.constEnd() || !it.value().Loaded) return;
             const RoRMesh &mesh = it.value();
-            QVector3D origin, b[3];
-            if(!meshFrame(m, origin, b)) continue;
-            const QVector3D base = m.Flexbody ? QVector3D(0.72f, 0.76f, 0.86f) : QVector3D(0.80f, 0.80f, 0.76f);
-            //spinning propeller disc: a see-through quad in RoR
-            const float alpha = it.key() == "spinprop.mesh" ? 0.2f*opacity : opacity;
             glDepthMask(alpha < 0.999f ? GL_FALSE : GL_TRUE);
             const int n = mesh.Positions.size()/3;
             verts.resize(n*3);
@@ -1468,6 +1467,58 @@ void GLWidget::DrawRoRVisuals()
             glVertexPointer(3, GL_FLOAT, 0, verts.constData());
             glColorPointer(4, GL_FLOAT, 0, colors.constData());
             glDrawElements(GL_TRIANGLES, mesh.Indices.size(), GL_UNSIGNED_INT, mesh.Indices.constData());
+        };
+        for(int i=0; i<e.MeshMarkers.size(); i++)
+        {
+            const RoRMeshMarker &m = e.MeshMarkers.at(i);
+            QVector3D origin, b[3];
+            if(!meshFrame(m, origin, b)) continue;
+            const QVector3D base = m.Flexbody ? QVector3D(0.72f, 0.76f, 0.86f) : QVector3D(0.80f, 0.80f, 0.76f);
+            //spinning propeller disc: a see-through quad in RoR
+            drawMesh(m.Mesh, origin, b, base, m.Mesh.toLower() == "spinprop.mesh" ? 0.2f*opacity : opacity);
+        }
+        if(o.Wheels)
+        {
+            /* Placement like RoR (FlexMeshWheel, FlexBody): the axis nodes are
+               ordered by the z value in the file, the first wheel node lies at
+               Ogre's Vector3::perpendicular() of the axis. Editor axes are a
+               rotation of the file axes, so cross products stay valid. */
+            const bool rorAxes = NBPointer->RoRExtra.Info.SourceEditorMode == 1;
+            auto toFile = [rorAxes](const QVector3D &p) { return rorAxes ? QVector3D(p.y(), p.z(), p.x()) : p; };
+            auto fromFile = [rorAxes](const QVector3D &f) { return rorAxes ? QVector3D(f.z(), f.x(), f.y()) : f; };
+            for(int i=0; i<e.Wheels.size(); i++)
+            {
+                const RoRWheel &w = e.Wheels.at(i);
+                if(w.RimMesh.isEmpty() && w.TireMesh.isEmpty()) continue;
+                QVector3D n0, n1;
+                if(!pos(w.Node1, n0) || !pos(w.Node2, n1)) continue;
+                if(toFile(n0).z() > toFile(n1).z()) qSwap(n0, n1);
+                QVector3D axis = n1 - n0;
+                if(axis.lengthSquared() < 1e-8f) continue;
+                axis.normalize();
+                QVector3D fa = toFile(axis);
+                QVector3D perp = QVector3D::crossProduct(fa, QVector3D(1, 0, 0));
+                if(perp.lengthSquared() < 1e-12f) perp = QVector3D::crossProduct(fa, QVector3D(0, 1, 0));
+                perp = fromFile(perp.normalized());
+
+                //rim: mesh X along the axis (reversed unless right side), centered
+                QVector3D rx = (n0 - n1).normalized();
+                if(w.Side != QChar('r')) rx = -rx;
+                QVector3D ry = QVector3D::crossProduct(rx, perp).normalized();
+                QVector3D rb[3] = { rx, ry, QVector3D::crossProduct(rx, ry) };
+                drawMesh(w.RimMesh, (n0 + n1)*0.5f, rb, QVector3D(0.78f, 0.80f, 0.84f), opacity);
+
+                //tire of flexbodywheels: flexbody on the first rim node and the axis nodes
+                if(!w.TireMesh.isEmpty())
+                {
+                    const QVector3D ref = n0 + perp*w.RimRadius;
+                    const QVector3D dx = n0 - ref, dy = n1 - ref;
+                    const QVector3D normal = QVector3D::crossProduct(dy, dx).normalized();
+                    const QVector3D tx = dx.normalized();
+                    QVector3D tb[3] = { tx, normal, QVector3D::crossProduct(tx, normal) };
+                    drawMesh(w.TireMesh, ref + dx*0.5f + dy*0.5f, tb, QVector3D(0.30f, 0.30f, 0.32f), opacity);
+                }
+            }
         }
         glDisableClientState(GL_COLOR_ARRAY);
         glDisableClientState(GL_VERTEX_ARRAY);
@@ -3465,12 +3516,10 @@ void GLWidget::BuildRoRPickables()
             const RoRWheel &w = e.Wheels.at(i);
             QVector3D a, b;
             if(!pos(w.Node1, a) || !pos(w.Node2, b)) continue;
-            //same circles as drawn: around the middle, width apart
+            //same circles as drawn: in the planes of the two axis nodes (as RoR builds them)
             QVector3D axis = (b - a).normalized(), u, v;
             if(axis.isNull()) continue;
-            const QVector3D center = (a + b)*0.5f;
-            const float half = ((w.Width > 0.0f) ? w.Width : (b - a).length())*0.5f;
-            const QVector3D c1 = center - axis*half, c2 = center + axis*half;
+            const QVector3D c1 = a, c2 = b;
             seg(RoRWheelKind, i, c1, c2);
             RoRBasis(axis, u, v);
             for(const QVector3D &c : {c1, c2})

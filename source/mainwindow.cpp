@@ -108,16 +108,12 @@ MainWindow::MainWindow(QWidget *parent) :
         PointerSelectButton->show();
         QObject::connect(PointerSelectButton, &QToolButton::clicked, this, [this]() { PointerSelectClicked(); });
     }
-    /* RoR mode marker in front of the menus and the file name after Help */
+    /* RoR mode marker in front of the menus (the file name is in the window title) */
     RoRModeChip = new QLabel(tr("RoR mode"));
     RoRModeChip->setStyleSheet("QLabel { color: #1f5f99; background: #dbe9f6; border: 1px solid #9cc3e6; border-radius: 8px; padding: 0px 8px; margin: 3px 6px; font-weight: bold; }");
     RoRModeChip->setToolTip(tr("A Rigs of Rods file is open: parts that only apply to BeamNG are hidden"));
     ui->menuBar->setCornerWidget(RoRModeChip, Qt::TopLeftCorner);
     RoRModeChip->hide();
-    FileNameAction = ui->menuBar->addAction(QString());
-    FileNameAction->setEnabled(false);
-    FileNameAction->setVisible(false);
-    ui->menuBar->setStyleSheet("QMenuBar::item:disabled { color: palette(window-text); font-weight: bold; padding-left: 16px; }");
     BuildRoRWheelPanel();
 
     BeamProperties = new BeamDefaultsDialog;
@@ -823,7 +819,7 @@ void MainWindow::on_actionExport_to_Rigs_of_Rods_triggered()
         return;
     }
     ui->statusBar->showMessage(summary, 10000);
-    if(FileNameAction) FileNameAction->setText(QFileInfo(fileName).fileName());
+    setWindowTitle(EditorTitle + " - " + QFileInfo(fileName).fileName());
 }
 
 //Nodes in tree widget to boxes below.
@@ -4741,11 +4737,6 @@ void MainWindow::SetRoRMode(bool on)
     for(QAction *a : jbeam) a->setVisible(beamng);
     ui->toolButton_18->setVisible(beamng);                 //Test in BeamNG
     if(RoRModeChip) RoRModeChip->setVisible(on);
-    if(FileNameAction)
-    {
-        FileNameAction->setText(on ? QFileInfo(CurrentNodeBeam->RoRExtra.Info.SourceFile).fileName() : QString());
-        FileNameAction->setVisible(on);
-    }
     ui->menuBar->adjustSize();
     ui->menuBar->update();
     if(!on && !RoRAddSection.isEmpty()) StopRoRAdd(QString());

@@ -808,6 +808,12 @@ void NodeBeam::ParseRoRExtra(const QString &line, int ParsingMode)
     {
         //wheels2, meshwheels(2), flexbodywheels:
         //tire radius, rim radius, width, rays, n1, n2, snode, braking, propulsion, arm, ...
+        //RoR also separates by spaces: "l, wheel.mesh tracks/wheel"
+        {
+            QStringList g;
+            for(const QString &t : f) g += t.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts);
+            f = g;
+        }
         if(f.size() < 10) return;
         static const char *kinds[] = {"wheels2", "meshwheels", "meshwheels2", "flexbodywheels"};
         RoRWheel w;
@@ -815,6 +821,18 @@ void NodeBeam::ParseRoRExtra(const QString &line, int ParsingMode)
         w.Radius = num(0); w.RimRadius = num(1); w.Width = num(2);
         w.Node1 = str(4); w.Node2 = str(5);
         w.Braking = int(num(7)); w.Propulsion = int(num(8)); w.Arm = str(9);
+        if(ParsingMode == 32 || ParsingMode == 33)
+        {
+            //..., mass, spring, damping, side, rim mesh, tire material
+            w.Side = str(13).isEmpty() ? QChar('l') : str(13).at(0);
+            w.RimMesh = str(14);
+        }
+        else if(ParsingMode == 34)
+        {
+            //..., mass, tire spring, tire damping, rim spring, rim damping, side, rim mesh, tire mesh
+            w.Side = str(15).isEmpty() ? QChar('l') : str(15).at(0);
+            w.RimMesh = str(16); w.TireMesh = str(17);
+        }
         RoRExtra.Wheels.append(w);
         break;
     }
@@ -1646,6 +1664,13 @@ QString NodeBeam::LoadRoRMeshes(const QStringList &folders)
         QString name = RoRExtra.MeshMarkers.at(i).Mesh.toLower();
         if(name.endsWith(".mesh") && !needed.contains(name)) needed.append(name);
     }
+    //rim and tire meshes of meshwheels and flexbodywheels
+    for(int i=0; i<RoRExtra.Wheels.size(); i++)
+        for(const QString &m : {RoRExtra.Wheels.at(i).RimMesh, RoRExtra.Wheels.at(i).TireMesh})
+        {
+            QString name = m.toLower();
+            if(name.endsWith(".mesh") && !needed.contains(name)) needed.append(name);
+        }
     if(needed.isEmpty()) return QString();
 
     QStringList roots;

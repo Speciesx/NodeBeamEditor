@@ -334,7 +334,6 @@ private:
     /* RoR mode: a RoR file is open, BeamNG-only parts are hidden */
     bool RoRMode = false;
     QLabel *RoRModeChip = nullptr;
-    QAction *FileNameAction = nullptr;
     void SetRoRMode(bool on);
 
     /* Wheels tab: add RoR wheels and axles by picking nodes */

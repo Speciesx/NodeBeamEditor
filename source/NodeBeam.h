@@ -117,6 +117,8 @@ struct RoRWheel
     float Radius, RimRadius, Width;
     int Braking;               //0 none, 1 yes, 2/3 directional handbrake
     int Propulsion;            //0 none, 1 forward, 2 backward
+    QChar Side;                //meshwheels, flexbodywheels: 'l' or 'r'
+    QString RimMesh, TireMesh; //meshwheels: rim mesh; flexbodywheels: rim and tire mesh
 };
 
 struct RoRAxle
