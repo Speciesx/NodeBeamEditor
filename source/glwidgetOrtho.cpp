@@ -592,11 +592,12 @@ void GLWidgetOrtho::paintGL()
 
 void GLWidgetOrtho::resizeGL(int width, int height)
 {
-    xWidth = width;
-    yHeight = height;
-    //int side = qMin(width, height);
-    //glViewport((width - side) / 2, (height - side) / 2, side, side);
-    glViewport(0,0,width,height);
+    // QGLWidget passes the size in device pixels (High-DPI); mouse
+    // coordinates and renderText() work in logical pixels
+    const qreal dpr = devicePixelRatioF();
+    xWidth = qRound(width / dpr);
+    yHeight = qRound(height / dpr);
+    glViewport(0, 0, width, height);
 
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
@@ -947,7 +948,7 @@ void GLWidgetOrtho::wheelEvent(QWheelEvent *event)
     this->updateGL();
     float NewZoom = ViewHeight - (event->delta()*0.001f);
     if(NewZoom > 0) ViewHeight = NewZoom;
-    resizeGL(this->width(), this->height());
+    resizeGL(qRound(this->width()*devicePixelRatioF()), qRound(this->height()*devicePixelRatioF()));
     this->updateGL();
 }
 

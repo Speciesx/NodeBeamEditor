@@ -2734,7 +2734,7 @@ void MainWindow::on_doubleSpinBox_valueChanged(double arg1)
     for(int i=0; i<4; i++)
     {
         glWidgetOViews[i]->ViewHeight = arg1;
-        glWidgetOViews[i]->resizeGL(glWidgetOViews[i]->width(), glWidgetOViews[i]->height());
+        glWidgetOViews[i]->resizeGL(qRound(glWidgetOViews[i]->width()*glWidgetOViews[i]->devicePixelRatioF()), qRound(glWidgetOViews[i]->height()*glWidgetOViews[i]->devicePixelRatioF()));
         glWidgetOViews[i]->updateGL();
     }
 

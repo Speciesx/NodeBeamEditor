@@ -467,7 +467,8 @@ void GLWidget::drawpicking()
     glGetIntegerv(GL_VIEWPORT,viewport);
     glEnable(GL_LIGHTING);
     //glReadPixels(cursorX,viewport[3]-cursorY,1,1,GL_RGB,GL_UNSIGNED_BYTE,(void *)pixel);
-    glReadPixels(lastPos.x(), viewport[3]-lastPos.y(), 1, 1, GL_RGB, GL_UNSIGNED_BYTE, (void *) pixel);
+    // Mouse position is logical, the framebuffer is in device pixels (High-DPI)
+    glReadPixels(qRound(lastPos.x()*devicePixelRatioF()), viewport[3]-qRound(lastPos.y()*devicePixelRatioF()), 1, 1, GL_RGB, GL_UNSIGNED_BYTE, (void *) pixel);
     qDebug() << pixel[0] << ", " << pixel[1] << "," << pixel[2];
 
     for(int i = 0; i < NBPointer->Nodes.size(); i++)
@@ -542,7 +543,8 @@ void GLWidget::drawpicking_triangle()
     glGetIntegerv(GL_VIEWPORT,viewport);
 
     //glReadPixels(cursorX,viewport[3]-cursorY,1,1,GL_RGB,GL_UNSIGNED_BYTE,(void *)pixel);
-    glReadPixels(lastPos.x(), viewport[3]-lastPos.y(), 1, 1, GL_RGB, GL_UNSIGNED_BYTE, (void *) pixel);
+    // Mouse position is logical, the framebuffer is in device pixels (High-DPI)
+    glReadPixels(qRound(lastPos.x()*devicePixelRatioF()), viewport[3]-qRound(lastPos.y()*devicePixelRatioF()), 1, 1, GL_RGB, GL_UNSIGNED_BYTE, (void *) pixel);
     //qDebug() << pixel[0] << ", " << pixel[1] << "," << pixel[2];
 
     if(pixel[2]<NBPointer->ListTypes.size())
@@ -907,8 +909,11 @@ void GLWidget::paintGL()
 
 void GLWidget::resizeGL(int width, int height)
 {
-    xWidth = width;
-    yHeight = height;
+    // QGLWidget passes the size in device pixels (High-DPI); mouse
+    // coordinates and renderText() work in logical pixels
+    const qreal dpr = devicePixelRatioF();
+    xWidth = qRound(width / dpr);
+    yHeight = qRound(height / dpr);
     glViewport(0, 0, width, height);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
@@ -1680,7 +1685,7 @@ void GLWidget::wheelEvent(QWheelEvent * event)
     this->updateGL();
     float NewZoom = ZoomFactor - event->delta()*0.001f;
     if(NewZoom > 0) ZoomFactor = NewZoom;
-    resizeGL(this->width(),this->height());
+    resizeGL(qRound(this->width()*devicePixelRatioF()), qRound(this->height()*devicePixelRatioF()));
     updateGL();
 }
 
@@ -2243,7 +2248,8 @@ void GLWidget::Draw3DCursor_Picking(int Mode)
     else if(Mode == 1) Draw3DCursor_Scale();
     else if(Mode == 2) Draw3DCursor_Rotate();
 
-    glReadPixels(lastPos.x(), viewport[3]-lastPos.y(), 1, 1, GL_RGB, GL_UNSIGNED_BYTE, (void *) pixel);
+    // Mouse position is logical, the framebuffer is in device pixels (High-DPI)
+    glReadPixels(qRound(lastPos.x()*devicePixelRatioF()), viewport[3]-qRound(lastPos.y()*devicePixelRatioF()), 1, 1, GL_RGB, GL_UNSIGNED_BYTE, (void *) pixel);
     //qDebug() << "3D cursor picking " << pixel[0] << ", " << pixel[1] << "," << pixel[2];
 
     if(Mode == 0)
