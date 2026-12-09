@@ -414,9 +414,17 @@ void MainWindow::on_actionNew_triggered()
 void MainWindow::on_actionImport_Rigs_of_Rods_triggered()
 {
     CurrentNodeBeam->JBEAM_temp.clear();
-    QString fileName = QFileDialog::getOpenFileName(this);
+
+    //Start in the folder of the last RoR import (stored in editor.ini)
+    QString lastDir = AppSettings->appsett->value("last_ror_import_dir").toString();
+    QString fileName = QFileDialog::getOpenFileName(this, tr("Import Rigs of Rods file"), lastDir,
+        tr("Rigs of Rods files (*.truck *.car *.airplane *.boat *.load *.trailer *.train *.fixed);;All files (*.*)"));
     if (!fileName.isEmpty())
+    {
+        AppSettings->appsett->setValue("last_ror_import_dir", QFileInfo(fileName).absolutePath());
+        AppSettings->appsett->sync();
         CurrentNodeBeam->ImportNBFile(fileName);
+    }
 
     MainNodeBeamUpdated();
     JBEAM_AddFromTemp();
