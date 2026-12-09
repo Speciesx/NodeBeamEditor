@@ -2987,19 +2987,18 @@ QVector4D GLWidget::RayTraceVector(int MouseX, int MouseY)
     posX = (posX/xWidth)*2.0f -1.0f;
     posY = -((posY/yHeight)*2.0f - 1.0f);
 
-    QVector4D MousePos;
-    MousePos.setW(1);
-    MousePos.setX(posX);
-    MousePos.setY(posY);
-    MousePos.setZ(0.0f);
-
-    /* Calculate mouse position in actual scene 3D coordinates
-        with the inverse matrixes */
+    /* Point on the near plane under the mouse, back to eye coordinates
+       (with perspective division) and then to scene coordinates. This works
+       for any camera distance/zoom (the old code used a fixed factor that
+       only matched a camera distance of 10). */
+    QVector4D MousePos(posX, posY, -1.0f, 1.0f);
     MousePos = inverse_projection*MousePos;
-    MousePos = inverse_modelview*MousePos*7.965;
+    if(qAbs(MousePos.w()) > 1e-12f) MousePos /= MousePos.w();
+    MousePos = inverse_modelview*MousePos;
 
     /* Calculate the ray trace vector */
     QVector4D RayTraceVector = MousePos - CameraPos;
+    RayTraceVector.setW(0.0f);
     RayTraceVector.normalize();
 
     return RayTraceVector;
@@ -3011,7 +3010,7 @@ void GLWidget::DrawRectSelect()
 {
     QVector4D test,RectSel_1V,RectSel_2V,RectSel_3V,RectSel_4V;
 
-
+    /* Debug: points along the selection rays
     glBegin(GL_POINTS);
     glColor3f(0.0, 1.0, 0.0);
     for(int i=0; i<20 ; i++)
@@ -3042,7 +3041,7 @@ void GLWidget::DrawRectSelect()
         glVertex3d(test.x(), test.y(), test.z());
     }
 
-    glEnd();
+    glEnd();*/
 
     glLineStipple(1, 0x3F07);
     glEnable(GL_LINE_STIPPLE);
@@ -3079,7 +3078,7 @@ void GLWidget::DrawRectSelect()
     QVector3D normal_4 = QVector3D::crossProduct(vec2,vec4);
     //qDebug() << normal_1 << normal_2 << normal_3 << normal_4;
 
-    /* Draw selection plane normals*/
+    /* Debug: selection plane normals
     glBegin(GL_LINES);
     QVector3D campos2 = campos.toVector3D();
     QVector3D normal = campos2 + normal_1;
@@ -3099,7 +3098,7 @@ void GLWidget::DrawRectSelect()
     glVertex3d(campos.x(), campos.y(), campos.z());
 
 
-    glEnd();
+    glEnd();*/
 
 }
 
