@@ -275,15 +275,18 @@ private:
 
     /* Rigs of Rods display options (View menu) */
     void ShowRoRViewOptions();   //opens the RoR tab, page "Display"
-    void ShowRoRPage(int page);   //0 Components, 1 Checks, 2 Info, 3 Display
+    void ShowRoRPage(int page);   //0 Components, 1 Checks, 2 Info, 3 Display (top row)
     void LoadRoRViewOptions();
     void SaveRoRViewOptions();
     QPointer<QLabel> RoRViewSummary;
     /* "RoR" tab: tree of the imported Rigs of Rods components */
     QTreeWidget *RoRTree = nullptr;
     void UpdateRoRTree();
-    /* RoR tab pages: Components, Checks, Info, Display */
-    QTabWidget *RoRPages = nullptr;
+    /* RoR tabs (only visible after a RoR import): Components, Checks and
+       Info in the left tab row, display settings as "RoR" in the top row */
+    QWidget *RoRChecksPage = nullptr;
+    QWidget *RoRDisplayTab = nullptr;
+    void UpdateRoRTabsVisible();
     QTreeWidget *RoRIssueTree = nullptr;
     QTextBrowser *RoRInfoView = nullptr;
     QVector<std::function<void()>> RoRDisplayRefresh; //update the Display page from the options
