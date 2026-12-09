@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QColorDialog>
+#include "colorwheeldialog.h"
 #include <QListWidget>
 #include <QListWidgetItem>
 
@@ -120,9 +121,10 @@ void settings::on_pushButton_clicked()
 void settings::on_pushButton_2_clicked()
 {
     QString stylesheet;
-    bg_color = QColorDialog::getColor(bg_color,0,"Choose background color",0);
-    if(bg_color.isValid())
+    const QColor chosen = ColorWheelDialog::getColor(bg_color, this, "Choose background color", true);
+    if(chosen.isValid()) //cancel keeps the old color
     {
+        bg_color = chosen;
         stylesheet = QString("background-color: %1").arg(bg_color.name());
         ui->pushButton_2->setStyleSheet(stylesheet);
 
@@ -144,9 +146,10 @@ void settings::showEvent(QShowEvent *)
 void settings::on_pushButton_3_clicked()
 {
     QString stylesheet;
-    grid_color = QColorDialog::getColor(grid_color,0,"Choose grid color",0);
-    if(grid_color.isValid())
+    const QColor chosen = ColorWheelDialog::getColor(grid_color, this, "Choose grid color", true);
+    if(chosen.isValid()) //cancel keeps the old color
     {
+        grid_color = chosen;
         stylesheet = QString("background-color: %1").arg(grid_color.name());
         ui->pushButton_3->setStyleSheet(stylesheet);
 

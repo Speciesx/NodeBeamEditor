@@ -99,27 +99,45 @@ void NodeBeam::ImportNBFile(const QString &fileName)
 
     //Keep the original text for Save As (Latin-1 keeps every byte as it is)
     const QString SourceText = QString::fromLatin1(file.readAll());
-    file.seek(0);
-    QTextStream in(&file);
+    file.close();
 
     #ifndef QT_NO_CURSOR
         QApplication::setOverrideCursor(Qt::WaitCursor);
     #endif
 
+    ClearRoRVisuals();
+    RoRSelectedKind = RoRNone;
+    RoRSelectedIndex = -1;
+    RoRExtra.Info.SourceFile = fileName;
+    RoRExtra.Info.SourceText = SourceText;
+    RoRExtra.Info.WorkText = SourceText;
+    RoRExtra.Info.SourceEditorMode = EditorMode;
+    ParseRoRText(SourceText, true);
+
+    #ifndef QT_NO_CURSOR
+        QApplication::restoreOverrideCursor();
+    #endif
+}
+
+/* Parse a RoR text line by line. CurrentRoRLine is the line number (0 =
+   title), so every element knows where it came from. */
+void NodeBeam::ParseRoRText(const QString &text, bool structure)
+{
+    QString source = text;
+    QTextStream in(&source, QIODevice::ReadOnly);
+    ParsingStructure = structure;
+    CurrentRoRLine = 0;
+
     int ParsingMode = 0;
 
     QString CurrentLine = in.readLine();
-    VehicleName = CurrentLine;
+    if(structure) VehicleName = CurrentLine;
 
     // A line with a single bare word is a RoR section keyword (wings, wheels,
     // shocks2, hydros, commands2, props, ...); unknown sections are skipped
     // so that their lines are not parsed as beams
     QRegularExpression SectionKeyword("^[A-Za-z_][A-Za-z0-9_]*$");
 
-    ClearRoRVisuals();
-    RoRExtra.Info.SourceFile = fileName;
-    RoRExtra.Info.SourceText = SourceText;
-    RoRExtra.Info.SourceEditorMode = EditorMode;
     int SubmeshStart = 0; //First cab triangle of the current submesh
 
     //Further RoR sections that are imported for display (ParseRoRExtra)
@@ -137,6 +155,7 @@ void NodeBeam::ImportNBFile(const QString &fileName)
     while(!in.atEnd())
     {
         CurrentLine = in.readLine().trimmed();
+        CurrentRoRLine++;
 
         //Free text of the description section (may contain single words)
         if(ParsingMode == 5 && CurrentLine != "end_description")
@@ -274,16 +293,253 @@ void NodeBeam::ImportNBFile(const QString &fileName)
                     break;
                 }
             }
-            if(IsComment==0) ParseLine(CurrentLine, ParsingMode);
+            //nodes and beams only when the structure is parsed
+            if(IsComment==0 && (structure || ParsingMode < 1 || ParsingMode > 3)) ParseLine(CurrentLine, ParsingMode);
         }
 
     }
-    #ifndef QT_NO_CURSOR
-        QApplication::restoreOverrideCursor();
-    #endif
+    ParsingStructure = true;
+}
 
-    file.close();
+/* ===== Editing the RoR text (WorkText) ===== */
 
+QStringList NodeBeam::RoRWorkLines() const
+{
+    QStringList lines = RoRExtra.Info.WorkText.split('\n');
+    for(int i=0; i<lines.size(); i++) if(lines[i].endsWith('\r')) lines[i].chop(1);
+    return lines;
+}
+
+void NodeBeam::SetRoRWorkLines(const QStringList &lines)
+{
+    const QString eol = RoRExtra.Info.WorkText.contains("\r\n") ? "\r\n" : "\n";
+    RoRExtra.Info.WorkText = lines.join(eol);
+}
+
+/* Parse the RoR elements again from WorkText; nodes, beams and the
+   information from the nodes section stay as they are */
+void NodeBeam::ReparseRoRElements()
+{
+    const RoRInfo keep = RoRExtra.Info;
+    const int mode = EditorMode;
+    EditorMode = keep.SourceEditorMode;
+    RoRCab.clear();
+    RoRExtra.clear();
+    ParseRoRText(keep.WorkText, false);
+    RoRInfo &i = RoRExtra.Info;
+    i.SourceFile = keep.SourceFile;
+    i.SourceText = keep.SourceText;
+    i.SourceEditorMode = keep.SourceEditorMode;
+    i.WorkText = keep.WorkText;
+    i.LoadNodes = keep.LoadNodes;
+    i.NodeLoadWeight = keep.NodeLoadWeight;
+    i.DefaultLoadWeight = keep.DefaultLoadWeight;
+    i.NodeOrder = keep.NodeOrder;
+    i.SkippedBeams = keep.SkippedBeams;
+    EditorMode = mode;
+    if(RoRSelectedIndex >= RoRElementCount(RoRSelectedKind)) { RoRSelectedKind = RoRNone; RoRSelectedIndex = -1; }
+}
+
+QString NodeBeam::RoRLine(int line) const
+{
+    const QStringList lines = RoRWorkLines();
+    return (line >= 0 && line < lines.size()) ? lines.at(line) : QString();
+}
+
+bool NodeBeam::RoRReplaceLine(int line, const QString &text, bool reparse)
+{
+    QStringList lines = RoRWorkLines();
+    if(line < 0 || line >= lines.size()) return false;
+    lines[line] = text;
+    SetRoRWorkLines(lines);
+    if(reparse) ReparseRoRElements();
+    return true;
+}
+
+bool NodeBeam::RoRRemoveLine(int line, bool reparse)
+{
+    QStringList lines = RoRWorkLines();
+    if(line < 0 || line >= lines.size()) return false;
+    lines.removeAt(line);
+    SetRoRWorkLines(lines);
+    if(reparse) ReparseRoRElements();
+    return true;
+}
+
+/* Section of every line, as the parser sees it ("" before the first one) */
+static QStringList RoRSectionMap(const QStringList &lines)
+{
+    QStringList map;
+    const QRegularExpression keyword("^[A-Za-z_][A-Za-z0-9_]*$");
+    QString section;
+    bool description = false;
+    for(int i=0; i<lines.size(); i++)
+    {
+        const QString t = lines.at(i).trimmed();
+        if(i == 0) { map << QString(); continue; } //title
+        if(description) { if(t == "end_description") description = false; map << "description"; continue; }
+        if(t == "description") { description = true; section = t; map << t; continue; }
+        if(keyword.match(t).hasMatch()) section = t;
+        map << section;
+    }
+    return map;
+}
+
+static bool RoRIsDataLine(const QString &line)
+{
+    const QString t = line.trimmed();
+    if(t.isEmpty() || t.startsWith(';') || t.startsWith("//")) return false;
+    if(QRegularExpression("^[A-Za-z_][A-Za-z0-9_]*$").match(t).hasMatch()) return false; //keyword
+    return true;
+}
+
+QString NodeBeam::RoRSectionOfLine(int line) const
+{
+    const QStringList map = RoRSectionMap(RoRWorkLines());
+    return (line >= 0 && line < map.size()) ? map.at(line) : QString();
+}
+
+QVector<int> NodeBeam::RoRSectionLineNumbers(const QString &section) const
+{
+    QVector<int> result;
+    const QStringList lines = RoRWorkLines();
+    const QStringList map = RoRSectionMap(lines);
+    for(int i=0; i<lines.size(); i++)
+        if(map.at(i) == section && RoRIsDataLine(lines.at(i))
+           && !lines.at(i).section(';', 0, 0).trimmed().section(',', 0, 0).trimmed().contains(' '))
+            result << i;
+    return result;
+}
+
+QStringList NodeBeam::RoRSectionLines(const QString &section) const
+{
+    QStringList result;
+    const QVector<int> numbers = RoRSectionLineNumbers(section);
+    for(int i=0; i<numbers.size(); i++) result << RoRLine(numbers.at(i));
+    return result;
+}
+
+/* Insert a line at the end of a section (the last one of that name); the
+   section is added in front of "end" if the file has none */
+int NodeBeam::RoRInsertLine(const QString &section, const QString &text, bool reparse)
+{
+    QStringList lines = RoRWorkLines();
+    const QStringList map = RoRSectionMap(lines);
+    int after = -1, header = -1;
+    for(int i=0; i<lines.size(); i++)
+    {
+        if(map.at(i) != section) continue;
+        if(lines.at(i).trimmed() == section) header = i;
+        else if(RoRIsDataLine(lines.at(i))) after = i;
+    }
+    int at;
+    if(after >= 0) at = after + 1;
+    else if(header >= 0) at = header + 1;
+    else
+    {
+        int end = -1;
+        for(int i=lines.size()-1; i>0; i--) if(lines.at(i).trimmed() == "end") { end = i; break; }
+        if(end < 0) end = lines.size();
+        lines.insert(end, QString());
+        lines.insert(end, section);
+        at = end + 1;
+        lines.insert(at, QString()); //blank line after the new section
+    }
+    lines.insert(at, text);
+    SetRoRWorkLines(lines);
+    if(reparse) ReparseRoRElements();
+    return at;
+}
+
+int NodeBeam::RoRElementCount(int kind) const
+{
+    const RoRExtras &e = RoRExtra;
+    switch(kind)
+    {
+    case RoRWheelKind: return e.Wheels.size();
+    case RoRAxleKind: return e.Axles.size();
+    case RoRWingKind: return e.Wings.size();
+    case RoRPropellerKind: return e.Propellers.size();
+    case RoRTurbojetKind: return e.Turbojets.size();
+    case RoRFuseDragKind: return e.FuseDrags.size();
+    case RoRScrewpropKind: return e.Screwprops.size();
+    case RoRMeshKind: return e.MeshMarkers.size();
+    case RoRFlareKind: return e.Flares.size();
+    case RoRCameraKind: return e.Cameras.size();
+    case RoRCinecamKind: return e.Cinecams.size();
+    case RoRConnectionKind: return e.Info.Connections.size();
+    }
+    return 0;
+}
+
+int NodeBeam::RoRElementLine(int kind, int index) const
+{
+    if(index < 0 || index >= RoRElementCount(kind)) return -1;
+    const RoRExtras &e = RoRExtra;
+    switch(kind)
+    {
+    case RoRWheelKind: return e.Wheels.at(index).Line;
+    case RoRAxleKind: return e.Axles.at(index).Line;
+    case RoRWingKind: return e.Wings.at(index).Line;
+    case RoRPropellerKind: return e.Propellers.at(index).Line;
+    case RoRTurbojetKind: return e.Turbojets.at(index).Line;
+    case RoRFuseDragKind: return e.FuseDrags.at(index).Line;
+    case RoRScrewpropKind: return e.Screwprops.at(index).Line;
+    case RoRMeshKind: return e.MeshMarkers.at(index).Line;
+    case RoRFlareKind: return e.Flares.at(index).Line;
+    case RoRCameraKind: return e.Cameras.at(index).Line;
+    case RoRCinecamKind: return e.Cinecams.at(index).Line;
+    case RoRConnectionKind: return e.Info.ConnectionLines.value(index, -1);
+    }
+    return -1;
+}
+
+QString NodeBeam::RoRElementName(int kind, int index) const
+{
+    if(index < 0 || index >= RoRElementCount(kind)) return QString();
+    const RoRExtras &e = RoRExtra;
+    const QString n = QString::number(index + 1);
+    switch(kind)
+    {
+    case RoRWheelKind: return QString("%1 %2").arg(e.Wheels.at(index).Kind, n);
+    case RoRAxleKind: return "Axle " + n;
+    case RoRWingKind: return "Wing " + n;
+    case RoRPropellerKind: return QString("%1 %2").arg(e.Propellers.at(index).Kind, n);
+    case RoRTurbojetKind: return "Turbojet " + n;
+    case RoRFuseDragKind: return "Fusedrag " + n;
+    case RoRScrewpropKind: return "Screwprop " + n;
+    case RoRMeshKind: return QString("%1 %2 (%3)").arg(e.MeshMarkers.at(index).Flexbody ? "Flexbody" : "Prop", n, e.MeshMarkers.at(index).Mesh);
+    case RoRFlareKind: return QString("Flare %1 (%2)").arg(n, QString(e.Flares.at(index).Type));
+    case RoRCameraKind: return "Camera " + n;
+    case RoRCinecamKind: return "Cinecam " + n;
+    case RoRConnectionKind: return QString("%1 %2").arg(e.Info.ConnectionKinds.value(index), n);
+    }
+    return QString();
+}
+
+QStringList NodeBeam::RoRElementNodes(int kind, int index) const
+{
+    QStringList n;
+    if(index < 0 || index >= RoRElementCount(kind)) return n;
+    const RoRExtras &e = RoRExtra;
+    switch(kind)
+    {
+    case RoRWheelKind: n << e.Wheels.at(index).Node1 << e.Wheels.at(index).Node2; break;
+    case RoRAxleKind: n << e.Axles.at(index).Wheel1[0] << e.Axles.at(index).Wheel1[1] << e.Axles.at(index).Wheel2[0] << e.Axles.at(index).Wheel2[1]; break;
+    case RoRWingKind: for(int i=0; i<8; i++) n << e.Wings.at(index).Node[i]; break;
+    case RoRPropellerKind: n << e.Propellers.at(index).Ref << e.Propellers.at(index).Back; for(int i=0; i<4; i++) n << e.Propellers.at(index).Blade[i]; break;
+    case RoRTurbojetKind: n << e.Turbojets.at(index).Front << e.Turbojets.at(index).Back << e.Turbojets.at(index).Side; break;
+    case RoRFuseDragKind: n << e.FuseDrags.at(index).Front << e.FuseDrags.at(index).Back; break;
+    case RoRScrewpropKind: n << e.Screwprops.at(index).Ref << e.Screwprops.at(index).Back << e.Screwprops.at(index).Top; break;
+    case RoRMeshKind: n << e.MeshMarkers.at(index).Ref << e.MeshMarkers.at(index).X << e.MeshMarkers.at(index).Y; break;
+    case RoRFlareKind: n << e.Flares.at(index).Ref << e.Flares.at(index).X << e.Flares.at(index).Y; break;
+    case RoRCameraKind: n << e.Cameras.at(index).Center << e.Cameras.at(index).Back << e.Cameras.at(index).Left; break;
+    case RoRCinecamKind: for(int i=0; i<8; i++) n << e.Cinecams.at(index).Node[i]; break;
+    case RoRConnectionKind: n << e.Info.Connections.at(index).first << e.Info.Connections.at(index).second; break;
+    }
+    n.removeAll(QString());
+    n.removeAll("9999");
+    return n;
 }
 
 /* Rigs of Rods import, parse line
@@ -445,12 +701,31 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
     }
     else if(ParsingMode >= 30)
     {
+        RoRExtras &e = RoRExtra;
+        const int sizes[] = { e.Wheels.size(), e.Axles.size(), e.Wings.size(), e.Propellers.size(), e.Turbojets.size(),
+                              e.FuseDrags.size(), e.Screwprops.size(), e.MeshMarkers.size(), e.Flares.size(),
+                              e.Info.Connections.size() };
         ParseRoRExtra(line, ParsingMode);
+        //remember the line of each new element
+        const int l = CurrentRoRLine;
+        for(int i=sizes[0]; i<e.Wheels.size(); i++) e.Wheels[i].Line = l;
+        for(int i=sizes[1]; i<e.Axles.size(); i++) e.Axles[i].Line = l;
+        for(int i=sizes[2]; i<e.Wings.size(); i++) e.Wings[i].Line = l;
+        for(int i=sizes[3]; i<e.Propellers.size(); i++) e.Propellers[i].Line = l;
+        for(int i=sizes[4]; i<e.Turbojets.size(); i++) e.Turbojets[i].Line = l;
+        for(int i=sizes[5]; i<e.FuseDrags.size(); i++) e.FuseDrags[i].Line = l;
+        for(int i=sizes[6]; i<e.Screwprops.size(); i++) e.Screwprops[i].Line = l;
+        for(int i=sizes[7]; i<e.MeshMarkers.size(); i++) e.MeshMarkers[i].Line = l;
+        for(int i=sizes[8]; i<e.Flares.size(); i++) e.Flares[i].Line = l;
+        for(int i=sizes[9]; i<e.Info.Connections.size(); i++) e.Info.ConnectionLines.append(l);
     }
     else if(ParsingMode == 4 || ParsingMode == 7 || ParsingMode == 8 || ParsingMode == 9
             || ParsingMode == 11 || ParsingMode == 14 || ParsingMode == 15)
     {
+        const int cams = RoRExtra.Cameras.size(), cines = RoRExtra.Cinecams.size();
         ParseRoRInfo(line, ParsingMode);
+        for(int i=cams; i<RoRExtra.Cameras.size(); i++) RoRExtra.Cameras[i].Line = CurrentRoRLine;
+        for(int i=cines; i<RoRExtra.Cinecams.size(); i++) RoRExtra.Cinecams[i].Line = CurrentRoRLine;
     }
     else if(ParsingMode == 21)
     {
@@ -936,6 +1211,7 @@ struct RoRInflater
 {
     const uchar *in; int inLen; int inPos = 0;
     quint32 bitBuf = 0; int bitCnt = 0; bool error = false; bool lastBlock = false;
+    int maxOut = 256*1024*1024; //more output than the zip says means broken data
     QByteArray out;
 
     int bits(int need)
@@ -984,6 +1260,7 @@ struct RoRInflater
         {
             int symbol = decode(lencode);
             if(symbol < 0 || error) return false;
+            if(out.size() > maxOut) return false;
             if(symbol < 256) out.append(char(symbol));
             else if(symbol == 256) return true;
             else
@@ -1074,7 +1351,8 @@ static QByteArray RoRInflate(const QByteArray &raw, int expectedSize)
     RoRInflater inf;
     inf.in = reinterpret_cast<const uchar*>(raw.constData());
     inf.inLen = raw.size();
-    inf.out.reserve(expectedSize);
+    inf.out.reserve(qBound(0, expectedSize, 64*1024*1024));
+    inf.maxOut = qMax(expectedSize, 1024);
     do
     {
         if(!inf.block()) return QByteArray();
@@ -1098,7 +1376,7 @@ static QVector<RoRZipEntry> RoRZipList(const QByteArray &zip)
     int p = int(u32(eocd + 16));
     for(int i=0; i<count; i++)
     {
-        if(p < 0 || p + 46 > zip.size() || u32(p) != 0x02014b50) break;
+        if(p < 0 || qint64(p) + 46 > zip.size() || u32(p) != 0x02014b50) break;
         RoRZipEntry e;
         e.Method = int(u16(p + 10));
         e.CompSize = u32(p + 20);
@@ -1116,10 +1394,10 @@ static QVector<RoRZipEntry> RoRZipList(const QByteArray &zip)
 static QByteArray RoRZipRead(const QByteArray &zip, const RoRZipEntry &e)
 {
     int p = int(e.LocalOffset);
-    if(p < 0 || p + 30 > zip.size()) return QByteArray();
+    if(p < 0 || qint64(p) + 30 > zip.size()) return QByteArray();
     auto u16 = [&zip](int q) { return int(uchar(zip.at(q))) | (int(uchar(zip.at(q+1))) << 8); };
     int start = p + 30 + u16(p + 26) + u16(p + 28);
-    if(start + int(e.CompSize) > zip.size()) return QByteArray();
+    if(qint64(start) + e.CompSize > zip.size() || e.Size > 256u*1024u*1024u) return QByteArray();
     QByteArray data = zip.mid(start, int(e.CompSize));
     if(e.Method == 0) return data;
     if(e.Method == 8) return RoRInflate(data, int(e.Size));
@@ -1174,15 +1452,15 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
         {
             int start = p;
             quint32 id = u16(), len = u32();
+            if(len < 6 || qint64(start) + len > end) { ok = false; break; }
             int cend = start + int(len);
-            if(len < 6 || cend > end) { ok = false; break; }
             if(id == 0x5100)
             {
                 while(ok && p + 6 <= cend)
                 {
                     int es = p;
                     quint32 eid = u16(), elen = u32();
-                    if(elen < 6 || es + int(elen) > cend) { ok = false; break; }
+                    if(elen < 6 || qint64(es) + elen > cend) { ok = false; break; }
                     if(eid == 0x5110)
                     {
                         Element el;
@@ -1200,7 +1478,7 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
                 {
                     int bs = p;
                     quint32 bid = u16(), blen = u32();
-                    if(blen < 6 || bs + int(blen) > cend) { ok = false; break; }
+                    if(blen < 6 || qint64(bs) + blen > cend) { ok = false; break; }
                     if(bid == 0x5210) g.buffers.insert(bind, qMakePair(vsize, data.mid(p, int(blen) - 6)));
                     p = bs + int(blen);
                 }
@@ -1224,10 +1502,13 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
         {
             if(!el || (el->type != 2 && el->type != 3) || !g.buffers.contains(el->source)) return false;
             const QPair<int, QByteArray> &buf = g.buffers[el->source];
+            //stride and vertex count must fit into the buffer
+            if(buf.first < 12 || qint64(g.count)*buf.first > buf.second.size()) return false;
+            target.reserve(target.size() + int(g.count)*3);
             for(quint32 v=0; v<g.count; v++)
             {
-                int q = int(v)*buf.first + el->offset;
-                if(q + 12 > buf.second.size()) return false;
+                const qint64 q = qint64(v)*buf.first + el->offset;
+                if(q < 0 || q + 12 > buf.second.size()) return false;
                 const uchar *b = reinterpret_cast<const uchar*>(buf.second.constData()) + q;
                 for(int k=0; k<3; k++)
                 {
@@ -1255,8 +1536,8 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
     {
         int start = p;
         quint32 id = u16(), len = u32();
+        if(len < 6 || qint64(start) + len > size) { ok = false; break; }
         int end = start + int(len);
-        if(len < 6 || end > size) { ok = false; break; }
         if(id == 0x3000)
         {
             boolean(); //skeletally animated
@@ -1264,8 +1545,8 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
             {
                 int cs = p;
                 quint32 cid = u16(), clen = u32();
+                if(clen < 6 || qint64(cs) + clen > end) { ok = false; break; }
                 int cend = cs + int(clen);
-                if(clen < 6 || cend > end) { ok = false; break; }
                 if(cid == 0x5000) readGeometry(cend, shared);
                 else if(cid == 0x4000)
                 {
@@ -1274,6 +1555,7 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
                     quint32 count = u32();
                     bool idx32 = boolean();
                     QVector<quint32> idx;
+                    if(qint64(count)*(idx32 ? 4 : 2) > qint64(cend - p)) { ok = false; break; }
                     idx.reserve(int(count));
                     for(quint32 i=0; ok && i<count; i++) idx.append(idx32 ? u32() : u16());
                     Geometry local;
@@ -1282,8 +1564,8 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
                     {
                         int ss = p;
                         quint32 sid = u16(), slen = u32();
+                        if(slen < 6 || qint64(ss) + slen > cend) { ok = false; break; }
                         int send = ss + int(slen);
-                        if(slen < 6 || send > cend) { ok = false; break; }
                         if(sid == 0x5000) readGeometry(send, local);
                         else if(sid == 0x4010) operation = int(u16());
                         p = send;
@@ -1313,6 +1595,16 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
         mesh.Positions.clear(); mesh.Normals.clear(); mesh.Indices.clear();
         return false;
     }
+    //Indices outside the vertex data: the mesh can't be used
+    const quint32 vcount = quint32(mesh.Positions.size()/3);
+    for(int i=0; i<mesh.Indices.size(); i++)
+        if(mesh.Indices.at(i) >= vcount)
+        {
+            mesh.Positions.clear(); mesh.Normals.clear(); mesh.Indices.clear();
+            mesh.Error = "invalid indices";
+            return false;
+        }
+    if(mesh.Normals.size() != mesh.Positions.size()) mesh.Normals.resize(mesh.Positions.size());
     //Normals missing: compute them from the triangles
     bool haveNormals = false;
     for(int i=0; i<mesh.Normals.size() && !haveNormals; i++) if(mesh.Normals.at(i) != 0.0f) haveNormals = true;
@@ -1330,9 +1622,6 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
             for(quint32 v : {a, b, c}) { mesh.Normals[v*3] += n.x(); mesh.Normals[v*3+1] += n.y(); mesh.Normals[v*3+2] += n.z(); }
         }
     }
-    //Drop indices outside the vertex data
-    const quint32 vcount = quint32(mesh.Positions.size()/3);
-    for(int i=0; i<mesh.Indices.size(); i++) if(mesh.Indices.at(i) >= vcount) { mesh.Indices.clear(); mesh.Error = "invalid indices"; return false; }
     mesh.Loaded = true;
     return true;
 }
@@ -1378,7 +1667,11 @@ QString NodeBeam::LoadRoRMeshes(const QStringList &folders)
         {
             QFile file(zips.at(z));
             if(!file.open(QIODevice::ReadOnly)) continue;
-            QByteArray zip = file.readAll();
+            //mapped, not read: mod archives can be large
+            if(file.size() < 22 || file.size() > qint64(1500)*1024*1024) continue;
+            uchar *mapped = file.map(0, file.size());
+            if(!mapped) continue;
+            const QByteArray zip = QByteArray::fromRawData(reinterpret_cast<const char*>(mapped), int(file.size()));
             QVector<RoRZipEntry> entries = RoRZipList(zip);
             for(int i=0; i<entries.size() && !remaining.isEmpty(); i++)
             {
@@ -2139,7 +2432,9 @@ void NodeBeam::ExportBeamNG(const QString &fileName)
 /* Export function to Rigs of Rods format */
 bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary)
 {
-    const QString &source = RoRExtra.Info.SourceText;
+    //WorkText: the opened file with the edits of the RoR elements
+    const QString source = RoRExtra.Info.WorkText.isEmpty() ? RoRExtra.Info.SourceText : RoRExtra.Info.WorkText;
+    const bool elementsEdited = !RoRExtra.Info.WorkText.isEmpty() && RoRExtra.Info.WorkText != RoRExtra.Info.SourceText;
     if(source.isEmpty())
     {
         summary = "No Rigs of Rods file is open.";
@@ -2317,8 +2612,11 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary)
     //The saved file is the new base for the next Save As
     RoRExtra.Info.SourceFile = fileName;
     RoRExtra.Info.SourceText = text;
+    RoRExtra.Info.WorkText = text;
+    ReparseRoRElements(); //added nodes/beams moved the lines
 
     QStringList parts;
+    if(elementsEdited) parts << "RoR elements edited";
     if(moved) parts << QString("%1 nodes moved").arg(moved);
     if(newNodes.size()) parts << QString("%1 nodes added").arg(newNodes.size());
     if(removedNodes) parts << QString("%1 nodes removed").arg(removedNodes);

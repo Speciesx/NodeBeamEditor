@@ -13,6 +13,11 @@
 #include <QSpinBox>
 #include <QDoubleSpinBox>
 #include <QPushButton>
+#include <QComboBox>
+#include <QLineEdit>
+#include <QFrame>
+#include <memory>
+#include "colorwheeldialog.h"
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QRegularExpression>
@@ -103,6 +108,18 @@ MainWindow::MainWindow(QWidget *parent) :
         PointerSelectButton->show();
         QObject::connect(PointerSelectButton, &QToolButton::clicked, this, [this]() { PointerSelectClicked(); });
     }
+    /* RoR mode marker in front of the menus and the file name after Help */
+    RoRModeChip = new QLabel(tr("RoR mode"));
+    RoRModeChip->setStyleSheet("QLabel { color: #1f5f99; background: #dbe9f6; border: 1px solid #9cc3e6; border-radius: 8px; padding: 0px 8px; margin: 3px 6px; font-weight: bold; }");
+    RoRModeChip->setToolTip(tr("A Rigs of Rods file is open: parts that only apply to BeamNG are hidden"));
+    ui->menuBar->setCornerWidget(RoRModeChip, Qt::TopLeftCorner);
+    RoRModeChip->hide();
+    FileNameAction = ui->menuBar->addAction(QString());
+    FileNameAction->setEnabled(false);
+    FileNameAction->setVisible(false);
+    ui->menuBar->setStyleSheet("QMenuBar::item:disabled { color: palette(window-text); font-weight: bold; padding-left: 16px; }");
+    BuildRoRWheelPanel();
+
     BeamProperties = new BeamDefaultsDialog;
     HubWheelProperties = new BeamDefaultsDialog;
 
@@ -231,7 +248,9 @@ MainWindow::MainWindow(QWidget *parent) :
         QObject::connect(glWidgetViews[i], SIGNAL(JBEAM_AddBeamO()), this, SLOT(JBEAM_AddBeam()));
         QObject::connect(glWidgetViews[i], SIGNAL(JBEAM_AddArrayItem(int)), this, SLOT(JBEAM_AddArrayItem(int)));
         QObject::connect(glWidgetViews[i], SIGNAL(PrintNodePicked(int)), this, SLOT(PrintNodePicked(int)));
-        QObject::connect(glWidgetViews[i], SIGNAL(Picked3D(int,int,int)), this, SLOT(Picked3D(int,int,int)));
+        QObject::connect(glWidgetViews[i], SIGNAL(Picked3D(int,int,int,int,int)), this, SLOT(Picked3D(int,int,int,int,int)));
+        QObject::connect(glWidgetViews[i], SIGNAL(ElementActivated(int,int)), this, SLOT(RoRElementActivated(int,int)));
+        QObject::connect(glWidgetViews[i], SIGNAL(ElementMoved(int,int)), this, SLOT(RoRElementMoved(int,int)));
     }
     for(int i=0; i<4; i++)
     {
@@ -389,7 +408,18 @@ MainWindow::MainWindow(QWidget *parent) :
     });
     QObject::connect(RoRTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item, int)
     {
-        SelectRoRNodes(item->data(0, Qt::UserRole).toStringList());
+        const int kind = item->data(0, Qt::UserRole + 3).toInt();
+        if(kind) SelectRoRElement(kind, item->data(0, Qt::UserRole + 4).toInt(), true);
+        else
+        {
+            CurrentNodeBeam->RoRSelectedKind = RoRNone;
+            SelectRoRNodes(item->data(0, Qt::UserRole).toStringList());
+        }
+    });
+    QObject::connect(RoRTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item, int)
+    {
+        const int kind = item->data(0, Qt::UserRole + 3).toInt();
+        if(kind) OpenRoRElementDialog(kind, item->data(0, Qt::UserRole + 4).toInt());
     });
 
     //Checks
@@ -595,6 +625,7 @@ void MainWindow::ShowContextMenu_Beams(const QPoint& position)
 /* New empty file */
 void MainWindow::on_actionNew_triggered()
 {
+    SetRoRMode(false); //BeamNG/JBEAM or empty project
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->clear();
     CurrentNodeBeam->ClearRoRVisuals();
@@ -612,6 +643,13 @@ void MainWindow::on_actionNew_triggered()
     ui->actionReload->setEnabled(false);
 
     JBEAMtextbox->ResetContents();
+    *TexboxOutdated = 0;
+    CurrentNodeBeam->RoRSelectedKind = RoRNone;
+    CurrentNodeBeam->RoRSelectedIndex = -1;
+    nodeCountChanged(0);
+    beamCountChanged(0);
+    for(int i=0; i<2; i++) glWidgetViews[i]->TextOverlay.clear();
+    RefreshGLViews();
     setWindowTitle(EditorTitle);
 }
 
@@ -644,7 +682,10 @@ void MainWindow::on_actionImport_Rigs_of_Rods_triggered()
         //Show the problems right away
         int problems = 0;
         for(int i=0; i<CurrentNodeBeam->RoRIssues.size(); i++) if(CurrentNodeBeam->RoRIssues.at(i).Severity >= 1) problems++;
-        if(problems > 0) ShowRoRPage(1);
+        Q_UNUSED(problems); //the count is on the Checks tab
+        SetRoRMode(true);
+        ShowRoRPage(0); //Components
+        if(!CurrentNodeBeam->RoRExtra.Wheels.isEmpty()) FillRoRWheelPanel(0); //new wheels like the file's
         //Widen the left panel so all RoR tabs fit without scroll buttons
         QTimer::singleShot(0, this, [this]()
         {
@@ -782,6 +823,7 @@ void MainWindow::on_actionExport_to_Rigs_of_Rods_triggered()
         return;
     }
     ui->statusBar->showMessage(summary, 10000);
+    if(FileNameAction) FileNameAction->setText(QFileInfo(fileName).fileName());
 }
 
 //Nodes in tree widget to boxes below.
@@ -1400,6 +1442,7 @@ void MainWindow::on_checkBox_3_clicked()
 /* Import BeamNG file triggered / Open Jbeam */
 void MainWindow::on_actionImport_BeamNG_triggered()
 {
+    SetRoRMode(false); //BeamNG/JBEAM or empty project
     QFileDialog filedialog(this);
     QStringList fileNames = filedialog.getOpenFileNames();
     OpenJbeams(fileNames);
@@ -1511,6 +1554,7 @@ void MainWindow::on_actionReload_triggered()
 /* Open file that was passed as command line argument */
 void MainWindow::OpenJBEAM_cmdargument(QString fileName)
 {
+    SetRoRMode(false); //BeamNG/JBEAM or empty project
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->ClearRoRVisuals();
     UpdateRoRAll();
@@ -1675,6 +1719,7 @@ void MainWindow::on_pushButton_21_clicked()
 /* Open saved vehicle project from XML file */
 void MainWindow::on_actionOpen_triggered()
 {
+    SetRoRMode(false); //BeamNG/JBEAM or empty project
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->ClearRoRVisuals();
     UpdateRoRAll();
@@ -2554,9 +2599,47 @@ void MainWindow::PointerSelectClicked()
 /* A node or beam was clicked in the 3D view (Select tool or Move tool).
    mode 0 = replace the selection, 1 = add, 2 = toggle. A beam also selects
    its two nodes, so it can be moved with the move arrows right away. */
-void MainWindow::Picked3D(int node, int beam, int mode)
+void MainWindow::Picked3D(int node, int beam, int kind, int index, int mode)
 {
     NodeBeam *nb = CurrentNodeBeam;
+    //A dialog waits for a node: fill it in
+    if(RoRPendingNodeField)
+    {
+        if(node >= 0 && node < nb->Nodes.size()) RoRPendingNodeField->setText(nb->Nodes.at(node).NodeName);
+        RoRPendingNodeField = nullptr;
+        for(int v=0; v<2; v++) glWidgetViews[v]->PointerSelect = RoRPendingPointerWas;
+        SetViewsOverlay(QString());
+        return;
+    }
+    //Adding a RoR wheel/axle: collect the picks
+    if(!RoRAddSection.isEmpty())
+    {
+        if(RoRAddSection == "axles")
+        {
+            //a click on an axle node counts as a click on its wheel
+            if(kind != RoRWheelKind && node >= 0 && node < nb->Nodes.size())
+                for(int w=0; w<nb->RoRExtra.Wheels.size(); w++)
+                    if(nb->RoRExtra.Wheels.at(w).Node1 == nb->Nodes.at(node).NodeName || nb->RoRExtra.Wheels.at(w).Node2 == nb->Nodes.at(node).NodeName)
+                    { kind = RoRWheelKind; index = w; break; }
+            if(kind == RoRWheelKind && !RoRAddPicks.contains(QString::number(index))) RoRAddPicks << QString::number(index);
+            if(RoRAddPicks.size() >= 2) FinishRoRAdd(); else RoRAddPrompt();
+        }
+        else
+        {
+            if(node >= 0 && node < nb->Nodes.size() && !RoRAddPicks.contains(nb->Nodes.at(node).NodeName))
+                RoRAddPicks << nb->Nodes.at(node).NodeName;
+            if(RoRAddPicks.size() >= 3) FinishRoRAdd(); else RoRAddPrompt();
+        }
+        return;
+    }
+    //A RoR element
+    if(kind && node < 0)
+    {
+        SelectRoRElement(kind, index, false);
+        return;
+    }
+    nb->RoRSelectedKind = RoRNone;
+    nb->RoRSelectedIndex = -1;
     auto showPage = [this](QWidget *w)
     {
         for(int i=0; i<ui->tabWidget->count(); i++)
@@ -3642,13 +3725,15 @@ void MainWindow::UpdateRoRTree()
         cat->setExpanded(expanded.contains(key));
         return cat;
     };
-    auto child = [](QTreeWidgetItem *cat, const QString &name, const QString &details, const QStringList &nodes)
+    auto child = [](QTreeWidgetItem *cat, const QString &name, const QString &details, const QStringList &nodes, int kind, int index)
     {
         QTreeWidgetItem *it = new QTreeWidgetItem(cat);
         it->setText(0, name);
         it->setText(1, details);
         it->setToolTip(1, details);
         it->setData(0, Qt::UserRole, nodes);
+        it->setData(0, Qt::UserRole + 3, kind);   //RoR element: click selects, double click edits
+        it->setData(0, Qt::UserRole + 4, index);
     };
     auto n = [](float v) { return QString::number(v, 'g', 4); };
 
@@ -3661,8 +3746,8 @@ void MainWindow::UpdateRoRTree()
             if(CurrentNodeBeam->RoRCab.at(i).BackMesh) back++;
             if(CurrentNodeBeam->RoRCab.at(i).Options.contains('c')) contact++;
         }
-        child(cat, tr("backmesh"), QString::number(back), QStringList());
-        child(cat, tr("contact (c)"), QString::number(contact), QStringList());
+        child(cat, tr("backmesh"), QString::number(back), QStringList(), 0, -1);
+        child(cat, tr("contact (c)"), QString::number(contact), QStringList(), 0, -1);
     }
 
     //Wheels
@@ -3677,7 +3762,7 @@ void MainWindow::UpdateRoRTree()
             QString details = QString("%1, nodes %2-%3, r=%4 m, w=%5 m").arg(w.Kind, w.Node1, w.Node2, n(w.Radius), n(w.Width));
             if(w.RimRadius > 0.0f) details += QString(", rim %1 m").arg(n(w.RimRadius));
             if(!flags.isEmpty()) details += ", " + flags.join(", ");
-            child(cat, tr("Wheel %1").arg(i+1), details, QStringList() << w.Node1 << w.Node2 << w.Arm);
+            child(cat, tr("Wheel %1").arg(i+1), details, QStringList() << w.Node1 << w.Node2 << w.Arm, RoRWheelKind, i);
         }
     }
     if(QTreeWidgetItem *cat = category("axles", tr("Axles"), e.Axles.size(), &o.Axles))
@@ -3685,7 +3770,7 @@ void MainWindow::UpdateRoRTree()
         {
             const RoRAxle &a = e.Axles.at(i);
             child(cat, tr("Axle %1").arg(i+1), QString("w1(%1 %2) - w2(%3 %4)").arg(a.Wheel1[0], a.Wheel1[1], a.Wheel2[0], a.Wheel2[1]),
-                  QStringList() << a.Wheel1[0] << a.Wheel1[1] << a.Wheel2[0] << a.Wheel2[1]);
+                  QStringList() << a.Wheel1[0] << a.Wheel1[1] << a.Wheel2[0] << a.Wheel2[1], RoRAxleKind, i);
         }
 
     //Aerodynamics and propulsion
@@ -3698,35 +3783,35 @@ void MainWindow::UpdateRoRTree()
             QStringList nodes;
             for(int k=0; k<8; k++) nodes << w.Node[k];
             child(cat, tr("Wing %1: %2").arg(i+1).arg(types.value(w.Type, QString(w.Type))),
-                  QString("%1, %2..%3 deg, %4").arg(nodes.join(","), n(w.MinDeflection), n(w.MaxDeflection), w.Airfoil), nodes);
+                  QString("%1, %2..%3 deg, %4").arg(nodes.join(","), n(w.MinDeflection), n(w.MaxDeflection), w.Airfoil), nodes, RoRWingKind, i);
         }
     if(QTreeWidgetItem *cat = category("props", tr("Propellers"), e.Propellers.size(), &o.Propellers))
         for(int i=0; i<e.Propellers.size(); i++)
         {
             const RoRPropeller &p = e.Propellers.at(i);
             child(cat, tr("Propeller %1").arg(i+1), QString("%1, ref %2, back %3, %4 kW").arg(p.Kind, p.Ref, p.Back, n(p.Power)),
-                  QStringList() << p.Ref << p.Back << p.Blade[0] << p.Blade[1] << p.Blade[2] << p.Blade[3]);
+                  QStringList() << p.Ref << p.Back << p.Blade[0] << p.Blade[1] << p.Blade[2] << p.Blade[3], RoRPropellerKind, i);
         }
     if(QTreeWidgetItem *cat = category("jets", tr("Turbojets"), e.Turbojets.size(), &o.Turbojets))
         for(int i=0; i<e.Turbojets.size(); i++)
         {
             const RoRTurbojet &j = e.Turbojets.at(i);
             child(cat, tr("Turbojet %1").arg(i+1), QString("front %1, back %2, %3 kN, d %4/%5 m").arg(j.Front, j.Back, n(j.DryThrust), n(j.FrontDiameter), n(j.BackDiameter)),
-                  QStringList() << j.Front << j.Back << j.Side);
+                  QStringList() << j.Front << j.Back << j.Side, RoRTurbojetKind, i);
         }
     if(QTreeWidgetItem *cat = category("fusedrag", tr("Fuselage drag"), e.FuseDrags.size(), &o.FuseDrag))
         for(int i=0; i<e.FuseDrags.size(); i++)
         {
             const RoRFuseDrag &d = e.FuseDrags.at(i);
             child(cat, tr("Fusedrag %1").arg(i+1), QString("%1-%2, width %3").arg(d.Front, d.Back, d.Width > 0.0f ? n(d.Width) + " m" : QString("autocalc")),
-                  QStringList() << d.Front << d.Back);
+                  QStringList() << d.Front << d.Back, RoRFuseDragKind, i);
         }
     if(QTreeWidgetItem *cat = category("screwprops", tr("Boat propellers"), e.Screwprops.size(), &o.Screwprops))
         for(int i=0; i<e.Screwprops.size(); i++)
         {
             const RoRScrewprop &p = e.Screwprops.at(i);
             child(cat, tr("Screwprop %1").arg(i+1), QString("ref %1, back %2, %3 kW").arg(p.Ref, p.Back, n(p.Power)),
-                  QStringList() << p.Ref << p.Back << p.Top);
+                  QStringList() << p.Ref << p.Back << p.Top, RoRScrewpropKind, i);
         }
 
     //Meshes and lights
@@ -3743,7 +3828,7 @@ void MainWindow::UpdateRoRTree()
             state = mesh.value().Loaded ? tr(", mesh loaded") : QString(", %1").arg(mesh.value().Error);
         child(m.Flexbody ? flexCat : propCat, m.Mesh, QString("ref %1, x %2, y %3, offset %4/%5/%6, rot %7/%8/%9%10")
               .arg(m.Ref, m.X, m.Y, n(m.OffsetX), n(m.OffsetY), n(m.OffsetZ)).arg(n(m.RotX), n(m.RotY), n(m.RotZ), state),
-              QStringList() << m.Ref << m.X << m.Y);
+              QStringList() << m.Ref << m.X << m.Y, RoRMeshKind, i);
     }
     if(QTreeWidgetItem *cat = category("flares", tr("Flares"), e.Flares.size(), &o.Flares))
         for(int i=0; i<e.Flares.size(); i++)
@@ -3752,7 +3837,32 @@ void MainWindow::UpdateRoRTree()
             static const QHash<QChar, QString> types = {{'f', "headlight"}, {'b', "brake light"}, {'l', "blinker left"},
                                                         {'r', "blinker right"}, {'R', "reverse light"}, {'u', "user"}};
             child(cat, tr("Flare %1: %2").arg(i+1).arg(types.value(f.Type, QString(f.Type))),
-                  QString("ref %1, x %2, y %3").arg(f.Ref, f.X, f.Y), QStringList() << f.Ref << f.X << f.Y);
+                  QString("ref %1, x %2, y %3").arg(f.Ref, f.X, f.Y), QStringList() << f.Ref << f.X << f.Y, RoRFlareKind, i);
+        }
+
+    //Cameras, cinecam and the other connections between two nodes
+    if(QTreeWidgetItem *cat = category("cameras", tr("Cameras"), e.Cameras.size(), &o.Cameras))
+        for(int i=0; i<e.Cameras.size(); i++)
+        {
+            const RoRCamera &c = e.Cameras.at(i);
+            child(cat, tr("Camera %1").arg(i+1), QString("center %1, back %2, left %3").arg(c.Center, c.Back, c.Left),
+                  QStringList() << c.Center << c.Back << c.Left, RoRCameraKind, i);
+        }
+    if(QTreeWidgetItem *cat = category("cinecam", tr("Cinecam"), e.Cinecams.size(), &o.Cinecam))
+        for(int i=0; i<e.Cinecams.size(); i++)
+        {
+            const RoRCinecam &c = e.Cinecams.at(i);
+            QStringList nodes;
+            for(int k=0; k<8; k++) nodes << c.Node[k];
+            child(cat, tr("Cinecam %1").arg(i+1), QString("bound to %1 - move it with the move arrows").arg(nodes.join(",")),
+                  QStringList(), RoRCinecamKind, i);
+        }
+    if(QTreeWidgetItem *cat = category("connections", tr("Shocks, hydros, commands"), e.Info.Connections.size(), &o.Connections))
+        for(int i=0; i<e.Info.Connections.size(); i++)
+        {
+            const QPair<QString, QString> &c = e.Info.Connections.at(i);
+            child(cat, QString("%1 %2").arg(e.Info.ConnectionKinds.value(i)).arg(i+1), QString("%1 - %2").arg(c.first, c.second),
+                  QStringList() << c.first << c.second, RoRConnectionKind, i);
         }
 
     if(RoRTree->topLevelItemCount() == 0)
@@ -3769,7 +3879,7 @@ void MainWindow::UpdateRoRTree()
     X(Wings) X(WingControlSurfaces) X(WingDeflection) X(WingOpacity) \
     X(Propellers) X(Turbojets) X(FuseDrag) X(Screwprops) X(ThrustArrows) X(ArrowLength) \
     X(PropMarkers) X(FlexbodyMarkers) X(MeshLabels) X(MarkerSize) X(Flares) X(FlareSize) \
-    X(Cameras) X(Cinecam) X(CenterOfGravity) X(HighlightIssues) X(Meshes) X(MeshOpacity)
+    X(Cameras) X(Cinecam) X(CenterOfGravity) X(HighlightIssues) X(Meshes) X(MeshOpacity) X(Connections)
 
 //Store floats as double so editor.ini stays readable
 static QVariant RoRIniValue(bool v) { return v; }
@@ -4290,6 +4400,7 @@ QWidget *MainWindow::BuildRoRDisplayPage()
     addCheck(cams, tr("Cinecam"), &o.Cinecam);
     addCheck(cams, tr("Center of gravity"), &o.CenterOfGravity);
     addCheck(cams, tr("Problem nodes"), &o.HighlightIssues);
+    addCheck(cams, tr("Shocks, hydros, commands"), &o.Connections);
 
     Group misc = addGroup(tr("Settings"), QString());
     QPushButton *reset = new QPushButton(tr("Reset to defaults"));
@@ -4361,6 +4472,840 @@ void MainWindow::EditRoRMeshFolders()
     RunRoRChecksUI();
 }
 
+/* ===== Editing Rigs of Rods elements =====
+   Each element knows its line in the RoR text (RoRInfo::WorkText). A line
+   is split into tokens (separated by commas and/or spaces, as RoR reads
+   it); the separators are kept, so only the changed values differ. */
+
+struct RoRTokenLine
+{
+    QString lead;          //white space before the first value
+    QStringList tok, sep;  //values and the separators after them
+    QString comment;       //";..." at the end
+};
+
+static RoRTokenLine RoRTokenize(const QString &line)
+{
+    RoRTokenLine t;
+    const int c = line.indexOf(';');
+    const QString data = c >= 0 ? line.left(c) : line;
+    t.comment = c >= 0 ? line.mid(c) : QString();
+    int i = 0;
+    while(i < data.size() && data.at(i).isSpace()) i++;
+    t.lead = data.left(i);
+    QRegularExpressionMatchIterator it = QRegularExpression("([^,\\s]+)([,\\s]*)").globalMatch(data, i);
+    while(it.hasNext())
+    {
+        QRegularExpressionMatch m = it.next();
+        t.tok << m.captured(1);
+        t.sep << m.captured(2);
+    }
+    return t;
+}
+
+static QString RoRJoin(RoRTokenLine t)
+{
+    //no empty values at the end (the rest of the line stays as it was)
+    bool trimmed = false;
+    while(!t.tok.isEmpty() && t.tok.last().isEmpty()) { t.tok.removeLast(); t.sep.removeLast(); trimmed = true; }
+    if(trimmed && !t.sep.isEmpty()) t.sep.last() = t.comment.isEmpty() ? QString() : QString(" ");
+    QString s = t.lead;
+    for(int i=0; i<t.tok.size(); i++) s += t.tok.at(i) + t.sep.at(i);
+    return s + t.comment;
+}
+
+static void RoRSetToken(RoRTokenLine &t, int i, const QString &value)
+{
+    while(t.tok.size() <= i)
+    {
+        if(!t.sep.isEmpty() && !t.sep.last().contains(',')) t.sep.last() = ", ";
+        t.tok << QString();
+        t.sep << QString();
+    }
+    t.tok[i] = value;
+}
+
+/* Number with at least as many decimals as the old value (min. 3) */
+static QString RoRNumber(double v, const QString &old)
+{
+    const int dot = old.indexOf('.');
+    const int decimals = qMax(3, dot >= 0 ? old.size() - dot - 1 : 0);
+    return QString::number(v, 'f', qMin(decimals, 6));
+}
+
+/* Fields of the RoR sections: label, type (n number, i integer, N node,
+   s text, e choice), group, choices */
+struct RoRFieldDef { QString label; char type; QString group; QStringList options; };
+
+static QVector<RoRFieldDef> RoRSchema(const QString &section)
+{
+    QVector<RoRFieldDef> f;
+    auto F = [&f](const QString &label, char type, const QString &group, const QStringList &options = QStringList())
+    { f.append({label, type, group, options}); };
+    const QStringList braking = {"0 - none", "1 - braked", "2 - braked, left steering brake", "3 - braked, right steering brake", "4 - parking brake only"};
+    const QStringList propulsion = {"0 - none", "1 - forward", "2 - backward"};
+    const QStringList side = {"l - left", "r - right"};
+    const QString G = "Geometry", N = "Nodes", D = "Drive and physics", L = "Look";
+    auto wheelStart = [&](bool rim)
+    {
+        F(rim ? "Tire radius" : "Radius", 'n', G);
+        if(rim) F("Rim radius", 'n', G);
+        F("Width", 'n', G); F("Rays", 'i', G);
+        F("Node 1", 'N', N); F("Node 2", 'N', N); F("Rigidity node", 'N', N);
+        F("Braking", 'e', D, braking); F("Propulsion", 'e', D, propulsion);
+        F("Arm node", 'N', N); F("Mass", 'n', D);
+    };
+    if(section == "wheels")
+    {
+        wheelStart(false);
+        F("Spring", 'n', D); F("Damping", 'n', D); F("Face material", 's', L); F("Band material", 's', L);
+    }
+    else if(section == "wheels2")
+    {
+        wheelStart(true);
+        F("Rim spring", 'n', D); F("Rim damping", 'n', D); F("Tire spring", 'n', D); F("Tire damping", 'n', D);
+        F("Face material", 's', L); F("Band material", 's', L);
+    }
+    else if(section == "meshwheels" || section == "meshwheels2")
+    {
+        wheelStart(true);
+        F("Spring", 'n', D); F("Damping", 'n', D); F("Side", 'e', L, side); F("Mesh", 's', L); F("Material", 's', L);
+    }
+    else if(section == "flexbodywheels")
+    {
+        wheelStart(true);
+        F("Tire spring", 'n', D); F("Tire damping", 'n', D); F("Rim spring", 'n', D); F("Rim damping", 'n', D);
+        F("Side", 'e', L, side); F("Rim mesh", 's', L); F("Tire mesh", 's', L);
+    }
+    else if(section == "cinecam")
+    {
+        F("X", 'n', "Position"); F("Y", 'n', "Position"); F("Z", 'n', "Position");
+        for(int i=1; i<=8; i++) F(QString("Binding %1").arg(i), 'N', "Binding nodes");
+        F("Spring", 'n', "Physics"); F("Damping", 'n', "Physics");
+    }
+    else if(section == "cameras")
+    {
+        F("Center node", 'N', N); F("Back node", 'N', N); F("Left node", 'N', N);
+    }
+    else if(section == "flares" || section == "flares2")
+    {
+        F("Ref node", 'N', N); F("X node", 'N', N); F("Y node", 'N', N);
+        F("Offset X", 'n', "Position"); F("Offset Y", 'n', "Position");
+        if(section == "flares2") F("Offset Z", 'n', "Position");
+        F("Type", 'e', "Light", {"f - headlight", "b - brake light", "l - blinker left", "r - blinker right", "R - reverse light", "u - user"});
+        F("Control number", 'i', "Light"); F("Blink delay (ms)", 'i', "Light"); F("Size", 'n', "Light"); F("Material", 's', "Light");
+    }
+    else if(section == "props" || section == "flexbodies")
+    {
+        F("Ref node", 'N', N); F("X node", 'N', N); F("Y node", 'N', N);
+        F("Offset X", 'n', "Position"); F("Offset Y", 'n', "Position"); F("Offset Z", 'n', "Position");
+        F("Rotation X", 'n', "Position"); F("Rotation Y", 'n', "Position"); F("Rotation Z", 'n', "Position");
+        F("Mesh", 's', "Mesh");
+    }
+    else if(section == "shocks")
+    {
+        F("Node 1", 'N', N); F("Node 2", 'N', N);
+        F("Spring", 'n', "Physics"); F("Damping", 'n', "Physics"); F("Short bound", 'n', "Physics");
+        F("Long bound", 'n', "Physics"); F("Precompression", 'n', "Physics"); F("Options", 's', "Physics");
+    }
+    else if(section == "shocks2")
+    {
+        F("Node 1", 'N', N); F("Node 2", 'N', N);
+        F("Spring in", 'n', "Compression"); F("Damping in", 'n', "Compression");
+        F("Progressive spring in", 'n', "Compression"); F("Progressive damping in", 'n', "Compression");
+        F("Spring out", 'n', "Rebound"); F("Damping out", 'n', "Rebound");
+        F("Progressive spring out", 'n', "Rebound"); F("Progressive damping out", 'n', "Rebound");
+        F("Short bound", 'n', "Limits"); F("Long bound", 'n', "Limits"); F("Precompression", 'n', "Limits"); F("Options", 's', "Limits");
+    }
+    else if(section == "shocks3")
+    {
+        F("Node 1", 'N', N); F("Node 2", 'N', N);
+        F("Spring in", 'n', "Compression"); F("Damping in", 'n', "Compression"); F("Damping in slow", 'n', "Compression");
+        F("Split velocity in", 'n', "Compression"); F("Damping in fast", 'n', "Compression");
+        F("Spring out", 'n', "Rebound"); F("Damping out", 'n', "Rebound"); F("Damping out slow", 'n', "Rebound");
+        F("Split velocity out", 'n', "Rebound"); F("Damping out fast", 'n', "Rebound");
+        F("Short bound", 'n', "Limits"); F("Long bound", 'n', "Limits"); F("Precompression", 'n', "Limits"); F("Options", 's', "Limits");
+    }
+    else if(section == "hydros")
+    {
+        F("Node 1", 'N', N); F("Node 2", 'N', N); F("Lengthening factor", 'n', "Hydro"); F("Options", 's', "Hydro");
+        F("Start delay", 'n', "Inertia"); F("Stop delay", 'n', "Inertia"); F("Start function", 's', "Inertia"); F("Stop function", 's', "Inertia");
+    }
+    else if(section == "commands")
+    {
+        F("Node 1", 'N', N); F("Node 2", 'N', N); F("Rate", 'n', "Command"); F("Short bound", 'n', "Command");
+        F("Long bound", 'n', "Command"); F("Key short", 'i', "Keys"); F("Key long", 'i', "Keys"); F("Options", 's', "Keys"); F("Description", 's', "Keys");
+    }
+    else if(section == "commands2")
+    {
+        F("Node 1", 'N', N); F("Node 2", 'N', N); F("Shorten rate", 'n', "Command"); F("Lengthen rate", 'n', "Command");
+        F("Short bound", 'n', "Command"); F("Long bound", 'n', "Command"); F("Key short", 'i', "Keys"); F("Key long", 'i', "Keys");
+        F("Options", 's', "Keys"); F("Description", 's', "Keys");
+        F("Start delay", 'n', "Inertia"); F("Stop delay", 'n', "Inertia"); F("Start function", 's', "Inertia"); F("Stop function", 's', "Inertia");
+        F("Affect engine", 'n', "Engine"); F("Needs engine", 'i', "Engine");
+    }
+    else if(section == "animators")
+    {
+        F("Node 1", 'N', N); F("Node 2", 'N', N); F("Factor", 'n', "Animator"); F("Options", 's', "Animator");
+    }
+    else if(section == "triggers")
+    {
+        F("Node 1", 'N', N); F("Node 2", 'N', N); F("Contraction limit", 'n', "Trigger"); F("Expansion limit", 'n', "Trigger");
+        F("Key 1", 'i', "Trigger"); F("Key 2", 'i', "Trigger"); F("Options", 's', "Trigger"); F("Boundary timer", 'n', "Trigger");
+    }
+    else if(section == "ropes")
+    {
+        F("Root node", 'N', N); F("End node", 'N', N); F("Group", 'i', N);
+    }
+    else if(section == "wings")
+    {
+        for(int i=1; i<=8; i++) F(QString("Node %1").arg(i), 'N', N);
+        for(int i=1; i<=8; i++) F(QString("Texcoord %1").arg(i), 'n', "Texture");
+        F("Type", 'e', "Control surface", {"n - fixed", "a - aileron right", "b - aileron left", "f - flap", "e - elevator", "r - rudder"});
+        F("Chord point", 'n', "Control surface"); F("Min deflection", 'n', "Control surface"); F("Max deflection", 'n', "Control surface");
+        F("Airfoil", 's', "Airfoil"); F("Efficacy", 'n', "Airfoil");
+    }
+    else if(section == "turboprops" || section == "turboprops2" || section == "pistonprops")
+    {
+        F("Ref node", 'N', N); F("Back node", 'N', N);
+        for(int i=1; i<=4; i++) F(QString("Blade %1").arg(i), 'N', N);
+        if(section != "turboprops") F("Couple node", 'N', N);
+        F("Power (kW)", 'n', "Engine");
+        if(section == "pistonprops") F("Pitch", 'n', "Engine");
+        F("Airfoil", 's', "Engine");
+    }
+    else if(section == "turbojets")
+    {
+        F("Front node", 'N', N); F("Back node", 'N', N); F("Side node", 'N', N);
+        F("Reversable", 'i', "Engine"); F("Dry thrust (kN)", 'n', "Engine"); F("Wet thrust (kN)", 'n', "Engine");
+        F("Front diameter", 'n', "Size"); F("Back diameter", 'n', "Size"); F("Nozzle length", 'n', "Size");
+    }
+    else if(section == "fusedrag")
+    {
+        F("Front node", 'N', N); F("Back node", 'N', N); F("Width (or autocalc)", 's', "Drag"); F("Airfoil", 's', "Drag");
+    }
+    else if(section == "screwprops")
+    {
+        F("Ref node", 'N', N); F("Back node", 'N', N); F("Top node", 'N', N); F("Power (kW)", 'n', "Engine");
+    }
+    return f;
+}
+
+static RoRElementKind RoRKindOfSection(const QString &s)
+{
+    if(s == "wheels" || s == "wheels2" || s == "meshwheels" || s == "meshwheels2" || s == "flexbodywheels") return RoRWheelKind;
+    if(s == "axles") return RoRAxleKind;
+    return RoRNone;
+}
+
+/* Wheel field positions: radius, rim, width, rays, node1, node2, braking, propulsion, arm, mass, side */
+struct RoRWheelFields { int radius, rim, width, rays, n1, n2, braking, propulsion, arm, mass, side; };
+static RoRWheelFields RoRWheelLayout(const QString &section)
+{
+    if(section == "wheels") return {0, -1, 1, 2, 3, 4, 6, 7, 8, 9, -1};
+    const int side = (section == "meshwheels" || section == "meshwheels2") ? 13 : (section == "flexbodywheels" ? 15 : -1);
+    return {0, 1, 2, 3, 4, 5, 7, 8, 9, 10, side};
+}
+
+/* Starting line for a new wheel when the file has none of that type */
+static QString RoRWheelTemplate(const QString &section)
+{
+    if(section == "wheels") return "0.5, 0.25, 12, 0, 0, 9999, 1, 1, 0, 50.0, 800000.0, 4000.0, tracks/wheelface tracks/wheelband1";
+    if(section == "wheels2") return "0.5, 0.3, 0.25, 12, 0, 0, 9999, 1, 1, 0, 50.0, 400000.0, 4000.0, 100000.0, 500.0, tracks/wheelface tracks/wheelband1";
+    if(section == "flexbodywheels") return "0.5, 0.3, 0.25, 12, 0, 0, 9999, 1, 1, 0, 50.0, 400000.0, 4000.0, 100000.0, 500.0, l, RIM.mesh TIRE.mesh";
+    return "0.5, 0.3, 0.25, 12, 0, 0, 9999, 1, 1, 0, 50.0, 800000.0, 4000.0, l, WHEEL.mesh MATERIAL"; //meshwheels(2)
+}
+
+void MainWindow::SetViewsOverlay(const QString &text)
+{
+    for(int i=0; i<2; i++)
+    {
+        glWidgetViews[i]->TextOverlay = text;
+        glWidgetViews[i]->updateGL();
+    }
+}
+
+/* RoR mode: a RoR file is open. Hides what only applies to BeamNG/JBEAM. */
+void MainWindow::SetRoRMode(bool on)
+{
+    RoRMode = on;
+    const bool beamng = !on;
+    ui->toolButton_19->setVisible(beamng);                 //hubwheels
+    if(RoRWheelPanel) RoRWheelPanel->setVisible(on);
+    int t = ui->EditorTab->indexOf(ui->tab_5);             //Triangles
+    if(t >= 0) ui->EditorTab->setTabVisible(t, beamng);
+    t = ui->tabWidget->indexOf(ui->tab_5_lua);             //Script (Lua)
+    if(t >= 0) ui->tabWidget->setTabVisible(t, beamng);
+    ui->menuGenerate->menuAction()->setVisible(beamng);   //Scripts menu
+    QAction *jbeam[] = { ui->actionNew_JBEAM, ui->actionImport_BeamNG, ui->actionReload, ui->actionSave, ui->actionExport_to_BeamNG };
+    for(QAction *a : jbeam) a->setVisible(beamng);
+    ui->toolButton_18->setVisible(beamng);                 //Test in BeamNG
+    if(RoRModeChip) RoRModeChip->setVisible(on);
+    if(FileNameAction)
+    {
+        FileNameAction->setText(on ? QFileInfo(CurrentNodeBeam->RoRExtra.Info.SourceFile).fileName() : QString());
+        FileNameAction->setVisible(on);
+    }
+    ui->menuBar->adjustSize();
+    ui->menuBar->update();
+    if(!on && !RoRAddSection.isEmpty()) StopRoRAdd(QString());
+}
+
+/* Wheels tab: buttons to add RoR wheels/axles and the values for new wheels */
+void MainWindow::BuildRoRWheelPanel()
+{
+    RoRWheelPanel = new QWidget(ui->tab_4);
+    QHBoxLayout *row = new QHBoxLayout(RoRWheelPanel);
+    row->setContentsMargins(4, 0, 4, 0);
+    row->setSpacing(8);
+
+    auto icon = [](int style) -> QIcon
+    {
+        QPixmap pm(64, 64);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(QColor(40, 40, 40), 4));
+        if(style == 5) //axle
+        {
+            p.drawEllipse(QPointF(12, 32), 9, 9);
+            p.drawEllipse(QPointF(52, 32), 9, 9);
+            p.drawLine(QPointF(21, 32), QPointF(43, 32));
+            return QIcon(pm);
+        }
+        if(style == 4) p.setPen(QPen(QColor(40, 40, 40), 4, Qt::DashLine));
+        p.drawEllipse(QPointF(32, 32), 26, 26);
+        p.setPen(QPen(QColor(40, 40, 40), 4));
+        if(style == 0) //spokes
+            for(int k=0; k<4; k++) { double a = k*M_PI/4; p.drawLine(QPointF(32 - 26*qCos(a), 32 - 26*qSin(a)), QPointF(32 + 26*qCos(a), 32 + 26*qSin(a))); }
+        else
+        {
+            if(style == 2 || style == 3) p.setBrush(style == 2 ? QColor(156, 195, 230) : QColor(200, 200, 200));
+            p.drawEllipse(QPointF(32, 32), 15, 15);
+        }
+        return QIcon(pm);
+    };
+
+    QVBoxLayout *buttonsCol = new QVBoxLayout;
+    buttonsCol->setSpacing(2);
+    QLabel *title = new QLabel(tr("Rigs of Rods - add wheel (then click the nodes in the 3D view)"));
+    title->setStyleSheet("color: #555;");
+    buttonsCol->addWidget(title);
+    QHBoxLayout *buttons = new QHBoxLayout;
+    buttons->setSpacing(4);
+    const QStringList sections = {"wheels", "wheels2", "meshwheels", "meshwheels2", "flexbodywheels", "axles"};
+    for(int i=0; i<sections.size(); i++)
+    {
+        QToolButton *b = new QToolButton;
+        b->setText(sections.at(i));
+        b->setIcon(icon(i));
+        b->setIconSize(QSize(40, 40));
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        b->setCheckable(true);
+        b->setMinimumWidth(84);
+        b->setToolTip(sections.at(i) == "axles" ? tr("Add an axle: click two wheels") : tr("Add %1: click node 1, node 2 and the arm node").arg(sections.at(i)));
+        const QString section = sections.at(i);
+        QObject::connect(b, &QToolButton::clicked, this, [this, section]() { StartRoRAdd(section); });
+        RoRWheelButtons.append(b);
+        buttons->addWidget(b);
+    }
+    buttonsCol->addLayout(buttons);
+    row->addLayout(buttonsCol);
+    QFrame *line = new QFrame;
+    line->setFrameShape(QFrame::VLine);
+    line->setFrameShadow(QFrame::Sunken);
+    row->addWidget(line);
+
+    QGridLayout *grid = new QGridLayout;
+    grid->setHorizontalSpacing(8);
+    grid->setVerticalSpacing(0);
+    QLabel *vt = new QLabel(tr("Values for new wheels (taken from the selected wheel)"));
+    vt->setStyleSheet("color: #555;");
+    grid->addWidget(vt, 0, 0, 1, 4);
+    auto cell = [grid](int r, int c, const QString &label, QWidget *w)
+    {
+        QWidget *box = new QWidget;
+        QVBoxLayout *l = new QVBoxLayout(box);
+        l->setContentsMargins(0, 0, 0, 0);
+        l->setSpacing(0);
+        QLabel *lab = new QLabel(label);
+        lab->setStyleSheet("color: #555;");
+        l->addWidget(lab);
+        l->addWidget(w);
+        grid->addWidget(box, r, c);
+    };
+    auto edit = [](const QString &v) { QLineEdit *e = new QLineEdit(v); e->setMaximumWidth(90); return e; };
+    RoRWheelRadius = edit("0.5"); RoRWheelRim = edit("0.3"); RoRWheelWidth = edit("0.25"); RoRWheelRays = edit("12");
+    RoRWheelMass = edit("50");
+    RoRWheelBraking = new QComboBox; RoRWheelBraking->addItems({"0 - none", "1 - braked", "2 - left steering brake", "3 - right steering brake", "4 - parking brake only"});
+    RoRWheelBraking->setCurrentIndex(1);
+    RoRWheelPropulsion = new QComboBox; RoRWheelPropulsion->addItems({"0 - none", "1 - forward", "2 - backward"});
+    RoRWheelPropulsion->setCurrentIndex(1);
+    RoRWheelSide = new QComboBox; RoRWheelSide->addItems({"l - left", "r - right"});
+    cell(1, 0, tr("Radius"), RoRWheelRadius); cell(1, 1, tr("Rim radius"), RoRWheelRim);
+    cell(1, 2, tr("Width"), RoRWheelWidth); cell(1, 3, tr("Rays"), RoRWheelRays);
+    cell(2, 0, tr("Braking"), RoRWheelBraking); cell(2, 1, tr("Propulsion"), RoRWheelPropulsion);
+    cell(2, 2, tr("Mass"), RoRWheelMass); cell(2, 3, tr("Side"), RoRWheelSide);
+    row->addLayout(grid);
+    row->addStretch();
+    RoRWheelPanel->setGeometry(0, 0, 1250, qMax(100, ui->toolButton_19->height()));
+    RoRWheelPanel->hide();
+}
+
+/* Values of the selected wheel into the panel, so the next wheel is alike */
+void MainWindow::FillRoRWheelPanel(int index)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    const int line = nb->RoRElementLine(RoRWheelKind, index);
+    if(line < 0 || !RoRWheelRadius) return;
+    const QString section = nb->RoRSectionOfLine(line);
+    const RoRTokenLine t = RoRTokenize(nb->RoRLine(line));
+    const RoRWheelFields w = RoRWheelLayout(section);
+    auto tok = [&t](int i) { return (i >= 0 && i < t.tok.size()) ? t.tok.at(i) : QString(); };
+    RoRWheelRadius->setText(tok(w.radius));
+    if(w.rim >= 0) RoRWheelRim->setText(tok(w.rim));
+    RoRWheelWidth->setText(tok(w.width));
+    RoRWheelRays->setText(tok(w.rays));
+    RoRWheelMass->setText(tok(w.mass));
+    RoRWheelBraking->setCurrentIndex(qBound(0, tok(w.braking).toInt(), RoRWheelBraking->count()-1));
+    RoRWheelPropulsion->setCurrentIndex(qBound(0, tok(w.propulsion).toInt(), RoRWheelPropulsion->count()-1));
+    if(w.side >= 0) RoRWheelSide->setCurrentIndex(tok(w.side).toLower() == "r" ? 1 : 0);
+}
+
+void MainWindow::StartRoRAdd(const QString &section)
+{
+    if(RoRAddSection == section) { StopRoRAdd(tr("Cancelled")); return; }
+    if(!RoRMode) return;
+    if(!RoRAddSection.isEmpty()) StopRoRAdd(QString());
+    ButtsUp(99); //other tools off
+    RoRAddPointerWas = false;
+    RoRAddSection = section;
+    RoRAddPicks.clear();
+    for(int i=0; i<RoRWheelButtons.size(); i++) RoRWheelButtons.at(i)->setChecked(RoRWheelButtons.at(i)->text() == section);
+    for(int i=0; i<2; i++)
+    {
+        glWidgetViews[i]->PointerSelect = true; //clicks report nodes and wheels
+        glWidgetViews[i]->PreferRoRElements = (section == "axles");
+    }
+    RoRAddPrompt();
+}
+
+void MainWindow::RoRAddPrompt()
+{
+    QString text;
+    if(RoRAddSection == "axles")
+        text = tr("axles: click wheel %1 of 2 (button again = cancel)").arg(RoRAddPicks.size() + 1);
+    else
+    {
+        const QStringList steps = {tr("node 1 (inner axle node)"), tr("node 2 (outer axle node)"), tr("the arm node")};
+        text = tr("%1: click %2 - step %3 of 3 (button again = cancel)").arg(RoRAddSection, steps.value(RoRAddPicks.size()))
+               .arg(RoRAddPicks.size() + 1);
+        if(!RoRAddPicks.isEmpty()) text += "   " + tr("picked: %1").arg(RoRAddPicks.join(", "));
+    }
+    SetViewsOverlay(text);
+    ui->statusBar->showMessage(text);
+}
+
+void MainWindow::StopRoRAdd(const QString &message)
+{
+    RoRAddSection.clear();
+    RoRAddPicks.clear();
+    for(int i=0; i<RoRWheelButtons.size(); i++) RoRWheelButtons.at(i)->setChecked(false);
+    const bool pointer = PointerSelectButton && PointerSelectButton->isChecked();
+    for(int i=0; i<2; i++)
+    {
+        glWidgetViews[i]->PointerSelect = pointer;
+        glWidgetViews[i]->PreferRoRElements = false;
+    }
+    SetViewsOverlay(message);
+    if(message.isEmpty()) ui->statusBar->clearMessage();
+    else ui->statusBar->showMessage(message, 8000);
+}
+
+void MainWindow::FinishRoRAdd()
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    const QString section = RoRAddSection;
+    QString line;
+    bool needsDialog = false;
+    if(section == "axles")
+    {
+        const int w1 = RoRAddPicks.value(0).toInt(), w2 = RoRAddPicks.value(1).toInt();
+        if(w1 < 0 || w2 < 0 || w1 >= nb->RoRExtra.Wheels.size() || w2 >= nb->RoRExtra.Wheels.size()) { StopRoRAdd(tr("No such wheel")); return; }
+        const RoRWheel &a = nb->RoRExtra.Wheels.at(w1), &b = nb->RoRExtra.Wheels.at(w2);
+        line = QString("w1(%1 %2), w2(%3 %4), d(o)").arg(a.Node1, a.Node2, b.Node1, b.Node2);
+    }
+    else
+    {
+        //Copy of the last wheel of this type, or a starting line
+        const QStringList existing = nb->RoRSectionLines(section);
+        QString base = existing.isEmpty() ? RoRWheelTemplate(section) : existing.last();
+        needsDialog = existing.isEmpty();
+        RoRTokenLine t = RoRTokenize(base);
+        t.comment.clear();
+        t.lead.clear();
+        const RoRWheelFields w = RoRWheelLayout(section);
+        RoRSetToken(t, w.n1, RoRAddPicks.value(0));
+        RoRSetToken(t, w.n2, RoRAddPicks.value(1));
+        RoRSetToken(t, w.arm, RoRAddPicks.value(2));
+        auto put = [&t](int i, const QString &v) { if(i >= 0 && !v.trimmed().isEmpty()) RoRSetToken(t, i, v.trimmed()); };
+        put(w.radius, RoRWheelRadius->text());
+        put(w.rim, RoRWheelRim->text());
+        put(w.width, RoRWheelWidth->text());
+        put(w.rays, RoRWheelRays->text());
+        put(w.mass, RoRWheelMass->text());
+        put(w.braking, RoRWheelBraking->currentText().section(' ', 0, 0));
+        put(w.propulsion, RoRWheelPropulsion->currentText().section(' ', 0, 0));
+        if(w.side >= 0)
+        {
+            //keep the letter case the file uses (e.g. "L")
+            const QString old = (w.side < t.tok.size()) ? t.tok.at(w.side) : QString("l");
+            QString v = RoRWheelSide->currentText().section(' ', 0, 0);
+            if(old.size() == 1 && old.at(0).isUpper()) v = v.toUpper();
+            put(w.side, v);
+        }
+        line = RoRJoin(t);
+    }
+    const int at = nb->RoRInsertLine(section, line);
+    UpdateRoRAll();
+    const int kind = section == "axles" ? RoRAxleKind : RoRWheelKind;
+    int index = -1;
+    for(int i=0; i<nb->RoRElementCount(kind); i++) if(nb->RoRElementLine(kind, i) == at) index = i;
+    StopRoRAdd(tr("Added %1 (line %2)").arg(nb->RoRElementName(kind, index)).arg(at + 1));
+    UndoCheckpoint();
+    if(index >= 0)
+    {
+        SelectRoRElement(kind, index, false);
+        if(needsDialog) OpenRoRElementDialog(kind, index); //mesh/material still to fill in
+    }
+    RefreshGLViews();
+}
+
+/* Select a RoR element: its nodes (for moving), the entry in Components,
+   the highlight in 3D. The cinecam has no nodes of its own: the move
+   arrows move the cinecam itself. */
+void MainWindow::SelectRoRElement(int kind, int index, bool fromTree)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    if(index < 0 || index >= nb->RoRElementCount(kind)) return;
+    nb->RoRSelectedKind = kind;
+    nb->RoRSelectedIndex = index;
+    nb->SelectedNodes.clear();
+    if(kind != RoRCinecamKind)
+    {
+        const QStringList names = nb->RoRElementNodes(kind, index);
+        for(int i=0; i<nb->Nodes.size(); i++)
+            if(names.contains(nb->Nodes.at(i).NodeName)) nb->SelectedNodes.append(i);
+    }
+    nb->SelectedNodes2 = nb->SelectedNodes;
+    nb->Editing3D_CalculateSelectionCenter();
+    if(!fromTree && RoRTree)
+    {
+        for(QTreeWidgetItemIterator it(RoRTree); *it; ++it)
+            if((*it)->data(0, Qt::UserRole + 3).toInt() == kind && (*it)->data(0, Qt::UserRole + 4).toInt() == index)
+            {
+                QSignalBlocker b(RoRTree);
+                if((*it)->parent()) (*it)->parent()->setExpanded(true);
+                RoRTree->setCurrentItem(*it);
+                RoRTree->scrollToItem(*it);
+                break;
+            }
+        ShowRoRPage(0);
+    }
+    if(kind == RoRWheelKind) FillRoRWheelPanel(index);
+    const int line = nb->RoRElementLine(kind, index);
+    ui->statusBar->showMessage(tr("%1 - line %2: %3").arg(nb->RoRElementName(kind, index)).arg(line + 1)
+                               .arg(nb->RoRLine(line).trimmed()), 8000);
+    RefreshGLViews();
+}
+
+void MainWindow::RoRElementActivated(int kind, int index)
+{
+    OpenRoRElementDialog(kind, index);
+}
+
+/* The cinecam was moved with the move arrows: write its new position */
+void MainWindow::RoRElementMoved(int kind, int index)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    if(kind != RoRCinecamKind || index < 0 || index >= nb->RoRExtra.Cinecams.size()) return;
+    const int line = nb->RoRElementLine(kind, index);
+    if(line < 0) return;
+    const QVector3D p = nb->RoRExtra.Cinecams.at(index).Position;
+    //back to file axes (see ParseRoRInfo)
+    const QVector3D f = nb->RoRExtra.Info.SourceEditorMode == 1 ? QVector3D(p.y(), p.z(), p.x()) : p;
+    RoRTokenLine t = RoRTokenize(nb->RoRLine(line));
+    for(int k=0; k<3; k++) RoRSetToken(t, k, RoRNumber(f[k], k < t.tok.size() ? t.tok.at(k) : QString()));
+    nb->RoRReplaceLine(line, RoRJoin(t));
+    UpdateRoRAll();
+    SelectRoRElement(kind, index, false);
+    UndoCheckpoint();
+}
+
+/* Settings of one RoR element: the fields of its line, grouped. Changes
+   show live in 3D; Cancel restores the line. */
+void MainWindow::OpenRoRElementDialog(int kind, int index)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    const int line = nb->RoRElementLine(kind, index);
+    if(line < 0) return;
+    SelectRoRElement(kind, index, false);
+    const QString section = nb->RoRSectionOfLine(line);
+
+    struct State
+    {
+        int line = -1;
+        QString original, written;
+        RoRTokenLine tokens;
+        QVector<QWidget*> editors;
+        QVector<int> field;
+        QVector<char> types;
+        QLineEdit *raw = nullptr;
+        QLabel *preview = nullptr;
+        QCheckBox *live = nullptr, *all = nullptr;
+        bool done = false;
+    };
+    auto st = std::make_shared<State>();
+    st->line = line;
+    st->original = st->written = nb->RoRLine(line);
+    st->tokens = RoRTokenize(st->original);
+
+    QDialog *d = new QDialog(this);
+    d->setAttribute(Qt::WA_DeleteOnClose);
+    d->setWindowTitle(tr("Edit %1").arg(nb->RoRElementName(kind, index)));
+    QVBoxLayout *main = new QVBoxLayout(d);
+    QLabel *head = new QLabel(tr("<b>%1</b> &nbsp; section <i>%2</i>, line %3").arg(nb->RoRElementName(kind, index).toHtmlEscaped(), section).arg(line + 1));
+    main->addWidget(head);
+
+    QVector<RoRFieldDef> schema = RoRSchema(section);
+    //special prop "beacon": flare material and color after the mesh
+    const bool beacon = (section == "props" && st->tokens.tok.value(9).toLower().endsWith("beacon.mesh"));
+    if(beacon)
+    {
+        schema.append({"Flare material", 's', "Beacon light", {}});
+        schema.append({"Red (0-1)", 'n', "Beacon light", {}});
+        schema.append({"Green (0-1)", 'n', "Beacon light", {}});
+        schema.append({"Blue (0-1)", 'n', "Beacon light", {}});
+    }
+
+    QHash<int, QLineEdit*> fieldEdits;
+    std::function<void()> changed; //set below
+    if(schema.isEmpty())
+    {
+        //no field list for this section: the line as text
+        main->addWidget(new QLabel(tr("Line")));
+        st->raw = new QLineEdit(st->original);
+        st->raw->setMinimumWidth(520);
+        main->addWidget(st->raw);
+    }
+    else
+    {
+        QStringList groups;
+        const int count = qMax(schema.size(), st->tokens.tok.size());
+        for(int i=0; i<count; i++)
+        {
+            const QString g = i < schema.size() ? schema.at(i).group : QString("More");
+            if(!groups.contains(g)) groups << g;
+        }
+        QHash<QString, QGridLayout*> grids;
+        QHash<QString, int> used;
+        for(int gi=0; gi<groups.size(); gi++)
+        {
+            QGroupBox *box = new QGroupBox(groups.at(gi));
+            QGridLayout *grid = new QGridLayout(box);
+            grid->setHorizontalSpacing(10);
+            grid->setVerticalSpacing(4);
+            grids.insert(groups.at(gi), grid);
+            main->addWidget(box);
+        }
+        for(int i=0; i<count; i++)
+        {
+            const RoRFieldDef def = i < schema.size() ? schema.at(i) : RoRFieldDef{QString("Field %1").arg(i + 1), 's', "More", {}};
+            const QString value = st->tokens.tok.value(i);
+            QWidget *cellWidget = new QWidget;
+            QVBoxLayout *cl = new QVBoxLayout(cellWidget);
+            cl->setContentsMargins(0, 0, 0, 0);
+            cl->setSpacing(1);
+            QLabel *lab = new QLabel(def.label);
+            lab->setStyleSheet("color: #555;");
+            cl->addWidget(lab);
+            QWidget *editor = nullptr;
+            if(def.type == 'e')
+            {
+                QComboBox *cb = new QComboBox;
+                cb->setEditable(true);
+                cb->addItems(def.options);
+                int found = -1;
+                for(int k=0; k<def.options.size(); k++) if(def.options.at(k).section(' ', 0, 0) == value) found = k;
+                if(found >= 0) cb->setCurrentIndex(found);
+                else cb->setEditText(value);
+                editor = cb;
+                cl->addWidget(cb);
+            }
+            else
+            {
+                QLineEdit *le = new QLineEdit(value);
+                le->setMinimumWidth(def.type == 's' ? 150 : 80);
+                editor = le;
+                fieldEdits.insert(i, le);
+                if(def.type == 'N')
+                {
+                    QHBoxLayout *h = new QHBoxLayout;
+                    h->setSpacing(2);
+                    h->addWidget(le);
+                    QToolButton *pick = new QToolButton;
+                    pick->setText(QString::fromUtf8("◎"));
+                    pick->setToolTip(tr("Pick the node in the 3D view"));
+                    QPointer<QLineEdit> target = le;
+                    const QString label = def.label;
+                    QObject::connect(pick, &QToolButton::clicked, d, [this, target, label]()
+                    {
+                        RoRPendingNodeField = target;
+                        RoRPendingPointerWas = glWidgetViews[0]->PointerSelect;
+                        for(int v=0; v<2; v++) glWidgetViews[v]->PointerSelect = true;
+                        SetViewsOverlay(tr("Click the node for \"%1\"").arg(label));
+                    });
+                    h->addWidget(pick);
+                    cl->addLayout(h);
+                }
+                else cl->addWidget(le);
+            }
+            QGridLayout *grid = grids.value(def.group);
+            const int n = used.value(def.group, 0);
+            grid->addWidget(cellWidget, n/4, n%4);
+            used.insert(def.group, n + 1);
+            st->editors.append(editor);
+            st->field.append(i);
+            st->types.append(def.type);
+        }
+        if(beacon)
+        {
+            QPushButton *colorButton = new QPushButton(tr("Light color..."));
+            grids.value("Beacon light")->addWidget(colorButton, (used.value("Beacon light") + 3)/4, 0);
+            QObject::connect(colorButton, &QPushButton::clicked, d, [d, fieldEdits]()
+            {
+                QLineEdit *r = fieldEdits.value(11), *g = fieldEdits.value(12), *b = fieldEdits.value(13);
+                if(!r || !g || !b) return;
+                QColor c = QColor::fromRgbF(qBound(0.0, r->text().toDouble(), 1.0), qBound(0.0, g->text().toDouble(), 1.0), qBound(0.0, b->text().toDouble(), 1.0));
+                c = ColorWheelDialog::getColor(c, d, tr("Beacon light color"), false); //RoR stores no alpha
+                if(!c.isValid()) return;
+                r->setText(QString::number(c.redF(), 'f', 2));
+                g->setText(QString::number(c.greenF(), 'f', 2));
+                b->setText(QString::number(c.blueF(), 'f', 2));
+            });
+        }
+    }
+
+    st->preview = new QLabel;
+    st->preview->setWordWrap(true);
+    st->preview->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    st->preview->setStyleSheet("background: #263033; color: #cfe3ee; padding: 6px; font-family: Consolas, 'DejaVu Sans Mono', monospace;");
+    main->addWidget(st->preview);
+    st->live = new QCheckBox(tr("Live preview in 3D"));
+    st->live->setChecked(true);
+    main->addWidget(st->live);
+    const int sameSection = nb->RoRSectionLineNumbers(section).size();
+    if(!schema.isEmpty() && sameSection > 1)
+    {
+        st->all = new QCheckBox(tr("Apply changed fields to all %1 lines of \"%2\" (node fields excepted)").arg(sameSection).arg(section));
+        main->addWidget(st->all);
+    }
+    QDialogButtonBox *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Apply | QDialogButtonBox::Cancel);
+    main->addWidget(box);
+
+    //the line from the fields
+    auto compose = [st]() -> QString
+    {
+        if(st->raw) return st->raw->text();
+        RoRTokenLine t = st->tokens;
+        for(int i=0; i<st->editors.size(); i++)
+        {
+            QString v;
+            if(QComboBox *cb = qobject_cast<QComboBox*>(st->editors.at(i))) v = cb->currentText().section(' ', 0, 0).trimmed();
+            else if(QLineEdit *le = qobject_cast<QLineEdit*>(st->editors.at(i))) v = le->text().trimmed();
+            RoRSetToken(t, st->field.at(i), v);
+        }
+        return RoRJoin(t);
+    };
+    auto stillOurs = [this, st]() { return CurrentNodeBeam->RoRLine(st->line) == st->written; };
+    changed = [this, st, compose, stillOurs]()
+    {
+        const QString l = compose();
+        st->preview->setText(l.toHtmlEscaped());
+        if(st->live->isChecked() && stillOurs() && l != st->written)
+        {
+            CurrentNodeBeam->RoRReplaceLine(st->line, l);
+            st->written = l;
+            RefreshGLViews();
+        }
+    };
+    for(int i=0; i<st->editors.size(); i++)
+    {
+        if(QComboBox *cb = qobject_cast<QComboBox*>(st->editors.at(i)))
+            QObject::connect(cb, &QComboBox::currentTextChanged, d, [changed]() { changed(); });
+        else if(QLineEdit *le = qobject_cast<QLineEdit*>(st->editors.at(i)))
+            QObject::connect(le, &QLineEdit::textChanged, d, [changed]() { changed(); });
+    }
+    if(st->raw) QObject::connect(st->raw, &QLineEdit::textChanged, d, [changed]() { changed(); });
+    QObject::connect(st->live, &QCheckBox::toggled, d, [changed]() { changed(); });
+
+    auto apply = [this, st, compose, stillOurs, section, kind, index, d]() -> bool
+    {
+        NodeBeam *nb = CurrentNodeBeam;
+        if(!stillOurs())
+        {
+            QMessageBox::warning(d, tr("Edit"), tr("The line was changed elsewhere since this window was opened. Please open it again."));
+            return false;
+        }
+        const QString l = compose();
+        nb->RoRReplaceLine(st->line, l, false);
+        if(st->all && st->all->isChecked())
+        {
+            //same values for the other lines of the section, except node fields
+            const RoRTokenLine now = RoRTokenize(l);
+            const RoRTokenLine before = RoRTokenize(st->original);
+            const QVector<int> lines = nb->RoRSectionLineNumbers(section);
+            for(int li=0; li<lines.size(); li++)
+            {
+                if(lines.at(li) == st->line) continue;
+                RoRTokenLine other = RoRTokenize(nb->RoRLine(lines.at(li)));
+                for(int f=0; f<st->field.size(); f++)
+                {
+                    const int idx = st->field.at(f);
+                    if(st->types.at(f) == 'N') continue;
+                    if(now.tok.value(idx) == before.tok.value(idx)) continue;
+                    RoRSetToken(other, idx, now.tok.value(idx));
+                }
+                nb->RoRReplaceLine(lines.at(li), RoRJoin(other), false);
+            }
+        }
+        nb->ReparseRoRElements();
+        st->original = st->written = l;
+        st->tokens = RoRTokenize(l);
+        UpdateRoRAll();
+        RunRoRChecksUI();
+        SelectRoRElement(kind, index, false);
+        UndoCheckpoint();
+        return true;
+    };
+    QObject::connect(box->button(QDialogButtonBox::Apply), &QPushButton::clicked, d, [apply]() { apply(); });
+    QObject::connect(box, &QDialogButtonBox::accepted, d, [apply, st, d]() { if(apply()) { st->done = true; d->accept(); } });
+    QObject::connect(box, &QDialogButtonBox::rejected, d, &QDialog::reject);
+    QObject::connect(d, &QDialog::finished, this, [this, st](int)
+    {
+        //closed without OK: back to the line as it was
+        if(!st->done && st->written != st->original && CurrentNodeBeam->RoRLine(st->line) == st->written)
+        {
+            CurrentNodeBeam->RoRReplaceLine(st->line, st->original);
+            UpdateRoRAll();
+            RefreshGLViews();
+        }
+        if(RoRPendingNodeField) { RoRPendingNodeField = nullptr; for(int v=0; v<2; v++) glWidgetViews[v]->PointerSelect = RoRPendingPointerWas; SetViewsOverlay(QString()); }
+    });
+    st->preview->setText(compose().toHtmlEscaped());
+    d->show();
+}
+
 /* ===== Undo / redo =====
    The JBEAM text is the source of the vehicle data (the node/beam model is
    rebuilt from it), so a snapshot of all JBEAM text widgets is one undo
@@ -4371,6 +5316,8 @@ QStringList MainWindow::UndoTakeSnapshot()
 {
     QStringList snapshot;
     for(int i=0; i<JBEAMwidgets.size(); i++) snapshot.append(JBEAMwidgets.at(i)->toPlainText());
+    //the RoR text (edited RoR elements) as last entry
+    snapshot.append(QString("\x01RoR\x01") + CurrentNodeBeam->RoRExtra.Info.WorkText);
     return snapshot;
 }
 
@@ -4422,6 +5369,16 @@ void MainWindow::UndoRestore(const QStringList &snapshot)
             JBEAMwidgets.at(i)->setPlainText(snapshot.at(i));
     }
     UndoCurrent = snapshot;
+    if(!snapshot.isEmpty() && snapshot.last().startsWith(QString("\x01RoR\x01")))
+    {
+        const QString work = snapshot.last().mid(5);
+        if(work != CurrentNodeBeam->RoRExtra.Info.WorkText)
+        {
+            CurrentNodeBeam->RoRExtra.Info.WorkText = work;
+            CurrentNodeBeam->ReparseRoRElements();
+            UpdateRoRAll();
+        }
+    }
     JBEAM_ParseTextEdit();
     *TexboxOutdated = 0;
     RefreshGLViews();
@@ -4563,6 +5520,7 @@ void MainWindow::NewJbeamTextWidget(QString filename)
 
 void MainWindow::on_actionNew_JBEAM_triggered()
 {
+    SetRoRMode(false); //BeamNG/JBEAM or empty project
     NewJbeamTextWidget(tr(""));
 }
 
@@ -4577,16 +5535,17 @@ void MainWindow::JBEAMtabwidget_tabchanged(int current_tab)
 //Close current jbeam
 void MainWindow::on_actionClose_triggered()
 {
-    if(JBEAMwidgets.size()>1)
+    if(JBEAMwidgets.size() <= 1 || RoRMode)
     {
-        int id = JBEAMtabwidget->currentIndex();
-        JBEAMwidgets.removeAt(id);
-        JBEAMtabwidget->removeTab(id);
+        //Last file: unload everything (nodes, beams, RoR elements), like New
+        on_actionNew_triggered();
+        return;
     }
-    else
-    {
-        JBEAMwidgets.at(0)->ResetContents();
-    }
+    int id = JBEAMtabwidget->currentIndex();
+    JBEAMwidgets.removeAt(id);
+    JBEAMtabwidget->removeTab(id);
+    //The loaded nodes belonged to the closed tab: don't write them into the next one
+    *TexboxOutdated = 0;
     on_pushButton_3_clicked();
 }
 

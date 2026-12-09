@@ -149,7 +149,11 @@ public:
 
     /* Pointer selection: click a node or a beam (Shift = add, Ctrl = toggle) */
     bool PointerSelect;
-    bool PickAt(const QPoint &pos, int &node, int &beam);
+    bool PickAt(const QPoint &pos, int &node, int &beam, int &kind, int &index);
+    //RoR element under the mouse (kind see RoRElementKind)
+    bool PreferRoRElements = false; //picking RoR elements first (e.g. wheels for axles)
+    int HighlightKind = 0;
+    int HighlightIndex = -1;
 
     float MeshOpacity;
     bool LoadRefMesh(QString filename);
@@ -172,7 +176,9 @@ signals:
     void JBEAM_AddBeamO();
     void JBEAM_AddArrayItem(int ListType_id);
     void PrintNodePicked(int node_id);
-    void Picked3D(int node, int beam, int mode); //mode 0 = replace, 1 = add, 2 = toggle
+    void Picked3D(int node, int beam, int kind, int index, int mode); //mode 0 = replace, 1 = add, 2 = toggle
+    void ElementActivated(int kind, int index); //double click on a RoR element
+    void ElementMoved(int kind, int index);     //a RoR element was moved with the move arrows
 
 protected:
     void draw();
@@ -185,6 +191,7 @@ protected:
     void mousePressEvent(QMouseEvent *event);
     void mouseMoveEvent(QMouseEvent *event);
     void mouseReleaseEvent(QMouseEvent *event);
+    void mouseDoubleClickEvent(QMouseEvent *event);
     void wheelEvent(QWheelEvent * event);
     void keyPressEvent(QKeyEvent * event);
     void keyReleaseEvent(QKeyEvent * event);
@@ -237,6 +244,15 @@ private:
     bool CursorPickingPass;
     QPoint PressPos;
     bool AxisParamAt(const QPoint &pos, int axis, float &param);
+    int MoveElementKind = 0;          //RoR element moved instead of nodes (cinecam)
+    int MoveElementIndex = -1;
+    QVector3D GizmoCenter() const;
+
+    /* Pick geometry of the RoR elements: points and segments */
+    struct RoRPickPrim { int kind; int index; QVector3D a, b; bool point; };
+    QVector <RoRPickPrim> RoRPickables;
+    void BuildRoRPickables();
+    void DrawRoRHighlights();
     static QVector3D AxisVector(int axis);
 
     //Mesh loading

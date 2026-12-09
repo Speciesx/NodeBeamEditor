@@ -111,6 +111,7 @@ struct RoRCabTriangle
 /* Further Rigs of Rods elements, view only. All references are node names. */
 struct RoRWheel
 {
+    int Line = -1;             //line in RoRInfo::WorkText
     QString Kind;              //wheels, wheels2, meshwheels, meshwheels2, flexbodywheels
     QString Node1, Node2, Arm; //axis nodes and arm node
     float Radius, RimRadius, Width;
@@ -120,11 +121,13 @@ struct RoRWheel
 
 struct RoRAxle
 {
+    int Line = -1;             //line in RoRInfo::WorkText
     QString Wheel1[2], Wheel2[2];
 };
 
 struct RoRWing
 {
+    int Line = -1;             //line in RoRInfo::WorkText
     QString Node[8];
     QChar Type;                //n a b f e r ...
     float Chord, MinDeflection, MaxDeflection;
@@ -133,6 +136,7 @@ struct RoRWing
 
 struct RoRPropeller
 {
+    int Line = -1;             //line in RoRInfo::WorkText
     QString Kind;              //turboprops, turboprops2, pistonprops
     QString Ref, Back, Blade[4];
     float Power;
@@ -140,24 +144,28 @@ struct RoRPropeller
 
 struct RoRTurbojet
 {
+    int Line = -1;             //line in RoRInfo::WorkText
     QString Front, Back, Side;
     float DryThrust, FrontDiameter, BackDiameter;
 };
 
 struct RoRFuseDrag
 {
+    int Line = -1;             //line in RoRInfo::WorkText
     QString Front, Back;
     float Width;
 };
 
 struct RoRScrewprop
 {
+    int Line = -1;             //line in RoRInfo::WorkText
     QString Ref, Back, Top;
     float Power;
 };
 
 struct RoRMeshMarker
 {
+    int Line = -1;             //line in RoRInfo::WorkText
     bool Flexbody;             //false: props, true: flexbodies
     QString Ref, X, Y;
     float OffsetX, OffsetY, OffsetZ;
@@ -178,6 +186,7 @@ struct RoRMesh
 
 struct RoRFlare
 {
+    int Line = -1;             //line in RoRInfo::WorkText
     QString Ref, X, Y;
     float OffsetX, OffsetY, OffsetZ;
     QChar Type;                //f head, b brake, l/r blinker, R reverse, u user, ...
@@ -185,11 +194,13 @@ struct RoRFlare
 
 struct RoRCamera
 {
+    int Line = -1;             //line in RoRInfo::WorkText
     QString Center, Back, Left;
 };
 
 struct RoRCinecam
 {
+    int Line = -1;             //line in RoRInfo::WorkText
     QVector3D Position;        //in editor axes
     QString Node[8];
 };
@@ -210,10 +221,17 @@ struct RoRInfo
     QString SourceFile;                  //imported file (meshes are searched next to it)
     QString SourceText;                  //its text (Latin-1, byte exact), the base for Save As
     int SourceEditorMode = 0;            //axis setting used for the import
+    QString WorkText;                    //the file as edited (RoR elements), base for Save As
     //Other connections between two nodes: shocks, hydros, commands, ropes, ...
     QVector <QPair<QString, QString>> Connections;
     QStringList ConnectionKinds;
+    QVector <int> ConnectionLines;       //line in WorkText
 };
+
+/* Kinds of Rigs of Rods elements that can be selected and edited */
+enum RoRElementKind { RoRNone = 0, RoRWheelKind, RoRAxleKind, RoRWingKind, RoRPropellerKind,
+                      RoRTurbojetKind, RoRFuseDragKind, RoRScrewpropKind, RoRMeshKind,
+                      RoRFlareKind, RoRCameraKind, RoRCinecamKind, RoRConnectionKind };
 
 /* Result of the Rigs of Rods checks */
 struct RoRIssue
@@ -265,6 +283,7 @@ struct RoRViewOptions
     bool Cameras = true;        bool Cinecam = true;
     bool CenterOfGravity = true; bool HighlightIssues = true;
     bool Meshes = true;         float MeshOpacity = 1.0f;
+    bool Connections = true;     //shocks, hydros, commands, ropes, ...
 };
 
 struct KeyValue
@@ -440,6 +459,31 @@ public:
     void ImportNBFile(const QString &fileName);
     void ParseRoRExtra(const QString &line, int ParsingMode);
     void ParseLine(QString line, int ParsingMode);
+    /* Parse a whole RoR text. structure = false only rebuilds the RoR
+       elements (wheels, flares, cab, ...) and keeps nodes and beams. */
+    void ParseRoRText(const QString &text, bool structure);
+    int CurrentRoRLine = -1;
+    bool ParsingStructure = true;
+
+    /* Editing the RoR text: each element knows its line in WorkText.
+       After a change the RoR elements are parsed again. */
+    QStringList RoRWorkLines() const;
+    void SetRoRWorkLines(const QStringList &lines);
+    void ReparseRoRElements();
+    QString RoRLine(int line) const;
+    bool RoRReplaceLine(int line, const QString &text, bool reparse = true);
+    int RoRInsertLine(const QString &section, const QString &text, bool reparse = true);
+    bool RoRRemoveLine(int line, bool reparse = true);
+    QString RoRSectionOfLine(int line) const;
+    QStringList RoRSectionLines(const QString &section) const; //lines with data of a section
+    QVector <int> RoRSectionLineNumbers(const QString &section) const;
+    int RoRElementLine(int kind, int index) const;
+    int RoRElementCount(int kind) const;
+    QString RoRElementName(int kind, int index) const;
+    QStringList RoRElementNodes(int kind, int index) const;
+    //selected RoR element (shared by all views)
+    int RoRSelectedKind = 0;
+    int RoRSelectedIndex = -1;
 
     /* File export to RoR */
     void ExportRoR(const QString &fileName);

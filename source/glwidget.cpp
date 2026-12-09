@@ -1080,6 +1080,7 @@ void GLWidget::DrawRoRVisuals()
        && e.Propellers.isEmpty() && e.Turbojets.isEmpty() && e.FuseDrags.isEmpty()
        && e.Screwprops.isEmpty() && e.MeshMarkers.isEmpty() && e.Flares.isEmpty()
        && e.Cameras.isEmpty() && e.Cinecams.isEmpty() && NBPointer->RoRIssueNodes.isEmpty()
+       && e.Info.Connections.isEmpty()
        && !(o.CenterOfGravity && (e.Info.DryMass > 0.0f || !e.Info.NodeOrder.isEmpty()))) return;
 
     QHash<QString, int> NodeIndex;
@@ -1581,6 +1582,31 @@ void GLWidget::DrawRoRVisuals()
         }
     }
 
+    /* Shocks, hydros, commands, ropes, ...: dashed lines between their nodes */
+    if(o.Connections && !e.Info.Connections.isEmpty())
+    {
+        glLineWidth(2.0f);
+        glLineStipple(1, 0xF0F0);
+        glEnable(GL_LINE_STIPPLE);
+        glBegin(GL_LINES);
+        for(int i=0; i<e.Info.Connections.size(); i++)
+        {
+            QVector3D a, b;
+            if(!pos(e.Info.Connections.at(i).first, a) || !pos(e.Info.Connections.at(i).second, b)) continue;
+            const QString kind = e.Info.ConnectionKinds.value(i);
+            if(kind.startsWith("shocks")) glColor4f(0.72f, 0.55f, 1.0f, 1.0f);       //violet
+            else if(kind == "hydros") glColor4f(0.3f, 0.9f, 0.9f, 1.0f);             //cyan
+            else if(kind.startsWith("commands")) glColor4f(1.0f, 0.6f, 0.2f, 1.0f);  //orange
+            else glColor4f(0.8f, 0.8f, 0.8f, 1.0f);
+            RoRVertex(a); RoRVertex(b);
+        }
+        glEnd();
+        glDisable(GL_LINE_STIPPLE);
+    }
+
+    /* Selected (orange) and hovered (yellow) RoR element */
+    DrawRoRHighlights();
+
     /* Nodes with warnings/errors of the RoR checks (always on top) */
     if(o.HighlightIssues && !NBPointer->RoRIssueNodes.isEmpty())
     {
@@ -1807,37 +1833,43 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
         if(MovingNodes>0)
         {
             float param = 0.0f;
-            if(Moving3D_Mode >= 1 && Moving3D_Mode <= 3 && !NBPointer->SelectedNodes.isEmpty())
+            const bool cinecam = NBPointer->SelectedNodes.isEmpty() && NBPointer->RoRSelectedKind == RoRCinecamKind
+                                 && NBPointer->RoRSelectedIndex >= 0 && NBPointer->RoRSelectedIndex < NBPointer->RoRExtra.Cinecams.size();
+            if(Moving3D_Mode >= 1 && Moving3D_Mode <= 3 && (!NBPointer->SelectedNodes.isEmpty() || cinecam))
             {
-                MoveStartCenter = NBPointer->SelectionCenterPos;
+                MoveStartCenter = GizmoCenter();
                 if(AxisParamAt(event->pos(), Moving3D_Mode, param))
                 {
                     MoveAxis = Moving3D_Mode;
                     MoveStartParam = param;
                     MoveDelta = 0.0f;
                     MoveStartPos.clear();
-                    for(int i=0; i<NBPointer->SelectedNodes.size(); i++)
-                    {
-                        const Node &n = NBPointer->Nodes.at(NBPointer->SelectedNodes.at(i));
-                        MoveStartPos.append(QVector3D(n.locX, n.locY, n.locZ));
-                    }
+                    MoveElementKind = cinecam ? RoRCinecamKind : 0;
+                    MoveElementIndex = cinecam ? NBPointer->RoRSelectedIndex : -1;
+                    if(cinecam) MoveStartPos.append(MoveStartCenter);
+                    else
+                        for(int i=0; i<NBPointer->SelectedNodes.size(); i++)
+                        {
+                            const Node &n = NBPointer->Nodes.at(NBPointer->SelectedNodes.at(i));
+                            MoveStartPos.append(QVector3D(n.locX, n.locY, n.locZ));
+                        }
                 }
                 else TextOverlay = "This axis points at the camera - rotate the view to move along it";
             }
             else if(Moving3D_Mode == 0)
             {
-                int node, beam;
-                PickAt(event->pos(), node, beam);
+                int node, beam, kind, index;
+                PickAt(event->pos(), node, beam, kind, index);
                 int mode = (event->modifiers() & Qt::ControlModifier) ? 2 : ((event->modifiers() & Qt::ShiftModifier) ? 1 : 0);
-                emit Picked3D(node, beam, mode);
+                emit Picked3D(node, beam, kind, index, mode);
             }
         }
         else if(PointerSelect)
         {
-            int node, beam;
-            PickAt(event->pos(), node, beam);
+            int node, beam, kind, index;
+            PickAt(event->pos(), node, beam, kind, index);
             int mode = (event->modifiers() & Qt::ControlModifier) ? 2 : ((event->modifiers() & Qt::ShiftModifier) ? 1 : 0);
-            emit Picked3D(node, beam, mode);
+            emit Picked3D(node, beam, kind, index, mode);
         }
         else if(ScalingNodes>0)
         {
@@ -2057,10 +2089,12 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
     {
         if(PointerSelect || (MovingNodes > 0 && Moving3D_Mode == 0))
         {
-            int node, beam;
-            PickAt(event->pos(), node, beam);
+            int node, beam, kind, index;
+            PickAt(event->pos(), node, beam, kind, index);
             HighlightNode = node >= 0 ? node : 99999;
-            if(beam != HighlightBeam || node >= 0) HighlightBeam = beam;
+            HighlightBeam = beam;
+            HighlightKind = kind;
+            HighlightIndex = index;
             updateGL();
         }
         else if(MovingNodes > 0)
@@ -2084,6 +2118,9 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
                 delta = qRound(delta/step)*step;
                 MoveDelta = delta;
                 const QVector3D offset = AxisVector(MoveAxis)*delta;
+                if(MoveElementKind == RoRCinecamKind && MoveElementIndex < NBPointer->RoRExtra.Cinecams.size() && !MoveStartPos.isEmpty())
+                    NBPointer->RoRExtra.Cinecams[MoveElementIndex].Position = MoveStartPos.first() + offset;
+                else
                 for(int i=0; i<NBPointer->SelectedNodes.size() && i<MoveStartPos.size(); i++)
                 {
                     Node &n = NBPointer->Nodes[NBPointer->SelectedNodes[i]];
@@ -2438,6 +2475,9 @@ void GLWidget::mouseReleaseEvent(QMouseEvent *event)
                 TextOverlay = QString("Moved %1: %2%3 m").arg(names[MoveAxis]).arg(MoveDelta >= 0.0f ? "+" : "").arg(MoveDelta, 0, 'f', 3);
                 MoveAxis = 0;
                 MoveStartPos.clear();
+                if(MoveElementKind && MoveDelta != 0.0f) emit ElementMoved(MoveElementKind, MoveElementIndex);
+                MoveElementKind = 0;
+                MoveElementIndex = -1;
                 updateGL();
             }
             Moving3D_ModeX = 0;
@@ -2558,8 +2598,7 @@ void GLWidget::Draw3DCursor()
     glDisable(GL_LIGHTING);
     glPushMatrix();
 
-    QVector3D center = NBPointer->SelectionCenterPos;
-    if(MoveAxis > 0) center = MoveStartCenter + AxisVector(MoveAxis)*MoveDelta;
+    const QVector3D center = GizmoCenter();
     glTranslatef(center.x(), center.y(), center.z());
     const float s = 0.6f*ZoomFactor;
     glScalef(s, s, s);
@@ -3252,10 +3291,12 @@ bool GLWidget::ProjectToScreen(const QVector3D &p, QPointF &screen, float &depth
 
 /* Node or beam under the mouse. Nodes win within 8 px, beams within 5 px;
    with several candidates the nearest on screen, then the nearest to the camera */
-bool GLWidget::PickAt(const QPoint &pos, int &node, int &beam)
+bool GLWidget::PickAt(const QPoint &pos, int &node, int &beam, int &kind, int &index)
 {
     node = -1;
     beam = -1;
+    kind = 0;
+    index = -1;
     if(!NBPointer) return false;
     QMatrix4x4 modelview, projection;
     GetViewMatrices(&modelview, &projection);
@@ -3291,7 +3332,59 @@ bool GLWidget::PickAt(const QPoint &pos, int &node, int &beam)
             node = i;
         }
     }
-    if(node >= 0) return true;
+    if(node >= 0 && !PreferRoRElements) return true;
+    const int nodeFound = node;
+
+    //RoR elements: points (cinecam, flares, props) like nodes, lines like beams
+    BuildRoRPickables();
+    auto project = [&](const QVector3D &p, QPointF &s, float &z) -> bool
+    {
+        QVector4D v = m*QVector4D(p, 1.0f);
+        if(v.w() <= 1e-6f) return false;
+        s = QPointF((v.x()/v.w() + 1.0f)*0.5f*xWidth, (1.0f - v.y()/v.w())*0.5f*yHeight);
+        z = v.z()/v.w();
+        return true;
+    };
+    float bestPoint = 8.0f*8.0f, bestPointDepth = 2.0f;
+    for(int i=0; i<RoRPickables.size(); i++)
+    {
+        const RoRPickPrim &pr = RoRPickables.at(i);
+        if(!pr.point) continue;
+        QPointF s; float z;
+        if(!project(pr.a, s, z)) continue;
+        QPointF d = s - mp;
+        float d2 = float(d.x()*d.x() + d.y()*d.y());
+        if(d2 < bestPoint - 4.0f || (d2 <= bestPoint + 4.0f && z < bestPointDepth))
+        {
+            bestPoint = qMin(bestPoint, d2);
+            bestPointDepth = z;
+            kind = pr.kind;
+            index = pr.index;
+        }
+    }
+    if(kind) { node = -1; return true; }
+    float bestElement = 5.0f*5.0f, bestElementDepth = 2.0f;
+    for(int i=0; i<RoRPickables.size(); i++)
+    {
+        const RoRPickPrim &pr = RoRPickables.at(i);
+        if(pr.point) continue;
+        QPointF a, c; float za, zc;
+        if(!project(pr.a, a, za) || !project(pr.b, c, zc)) continue;
+        QPointF ab = c - a;
+        float len2 = float(ab.x()*ab.x() + ab.y()*ab.y());
+        float t = len2 > 1e-6f ? float(((mp.x()-a.x())*ab.x() + (mp.y()-a.y())*ab.y())/len2) : 0.0f;
+        t = qBound(0.0f, t, 1.0f);
+        QPointF d = a + ab*t - mp;
+        float d2 = float(d.x()*d.x() + d.y()*d.y());
+        float z = za + (zc - za)*t;
+        if(d2 < bestElement - 2.0f || (d2 <= bestElement + 2.0f && z < bestElementDepth))
+        {
+            bestElement = qMin(bestElement, d2);
+            bestElementDepth = z;
+            kind = pr.kind;
+            index = pr.index;
+        }
+    }
 
     best = 5.0f*5.0f;
     bestDepth = 2.0f;
@@ -3319,7 +3412,176 @@ bool GLWidget::PickAt(const QPoint &pos, int &node, int &beam)
             }
         }
     }
-    return beam >= 0;
+    if(PreferRoRElements)
+    {
+        if(kind) { node = -1; beam = -1; return true; }
+        node = nodeFound;
+        if(node >= 0) { beam = -1; return true; }
+    }
+    //a beam wins only if it is closer than the RoR element
+    if(beam >= 0 && kind && best <= bestElement) { kind = 0; index = -1; }
+    else if(kind) beam = -1;
+    return beam >= 0 || kind != 0;
+}
+
+/* Points and segments to pick the RoR elements with, from the same
+   geometry as they are drawn (only visible elements) */
+void GLWidget::BuildRoRPickables()
+{
+    RoRPickables.clear();
+    if(!NBPointer) return;
+    const RoRExtras &e = NBPointer->RoRExtra;
+    const RoRViewOptions &o = NBPointer->RoRView;
+    QHash<QString, int> NodeIndex;
+    NodeIndex.reserve(NBPointer->Nodes.size());
+    for(int i=0; i<NBPointer->Nodes.size(); i++) NodeIndex.insert(NBPointer->Nodes.at(i).NodeName, i);
+    auto pos = [&](const QString &name, QVector3D &out) -> bool
+    {
+        int i = NodeIndex.value(name, -1);
+        if(i < 0) return false;
+        out = QVector3D(NBPointer->Nodes.at(i).locX, NBPointer->Nodes.at(i).locY, NBPointer->Nodes.at(i).locZ);
+        return true;
+    };
+    auto relpos = [&](const QString &r, const QString &x, const QString &y, float ox, float oy, float oz, QVector3D &out) -> bool
+    {
+        QVector3D pr, px, py;
+        if(!pos(r, pr) || !pos(x, px) || !pos(y, py)) return false;
+        QVector3D vx = px - pr, vy = py - pr;
+        QVector3D normal = QVector3D::crossProduct(vy, vx).normalized();
+        out = pr + vx*ox + vy*oy + normal*oz;
+        return true;
+    };
+    auto seg = [&](int kind, int index, const QVector3D &a, const QVector3D &b) { RoRPickables.append({kind, index, a, b, false}); };
+    auto pt = [&](int kind, int index, const QVector3D &a) { RoRPickables.append({kind, index, a, a, true}); };
+    auto nodeSeg = [&](int kind, int index, const QString &n1, const QString &n2)
+    {
+        QVector3D a, b;
+        if(pos(n1, a) && pos(n2, b)) seg(kind, index, a, b);
+    };
+
+    if(o.Wheels)
+        for(int i=0; i<e.Wheels.size(); i++)
+        {
+            const RoRWheel &w = e.Wheels.at(i);
+            QVector3D a, b;
+            if(!pos(w.Node1, a) || !pos(w.Node2, b)) continue;
+            //same circles as drawn: around the middle, width apart
+            QVector3D axis = (b - a).normalized(), u, v;
+            if(axis.isNull()) continue;
+            const QVector3D center = (a + b)*0.5f;
+            const float half = ((w.Width > 0.0f) ? w.Width : (b - a).length())*0.5f;
+            const QVector3D c1 = center - axis*half, c2 = center + axis*half;
+            seg(RoRWheelKind, i, c1, c2);
+            RoRBasis(axis, u, v);
+            for(const QVector3D &c : {c1, c2})
+                for(int k=0; k<16; k++)
+                {
+                    float a0 = 2.0f*float(M_PI)*k/16.0f, a1 = 2.0f*float(M_PI)*(k+1)/16.0f;
+                    seg(RoRWheelKind, i, c + (u*qCos(a0) + v*qSin(a0))*w.Radius, c + (u*qCos(a1) + v*qSin(a1))*w.Radius);
+                }
+        }
+    if(o.Axles)
+        for(int i=0; i<e.Axles.size(); i++)
+        {
+            QVector3D a1, a2, b1, b2;
+            if(pos(e.Axles.at(i).Wheel1[0], a1) && pos(e.Axles.at(i).Wheel1[1], a2) && pos(e.Axles.at(i).Wheel2[0], b1) && pos(e.Axles.at(i).Wheel2[1], b2))
+                seg(RoRAxleKind, i, (a1 + a2)/2, (b1 + b2)/2);
+        }
+    if(o.Wings)
+        for(int i=0; i<e.Wings.size(); i++)
+        {
+            const RoRWing &w = e.Wings.at(i);
+            static const int edges[][2] = {{0,1},{2,3},{4,5},{6,7},{0,2},{1,3},{4,6},{5,7},{0,4},{1,5},{2,6},{3,7}};
+            for(const auto &ed : edges) nodeSeg(RoRWingKind, i, w.Node[ed[0]], w.Node[ed[1]]);
+        }
+    if(o.Propellers)
+        for(int i=0; i<e.Propellers.size(); i++)
+        {
+            const RoRPropeller &p = e.Propellers.at(i);
+            nodeSeg(RoRPropellerKind, i, p.Ref, p.Back);
+            for(int k=0; k<4; k++) nodeSeg(RoRPropellerKind, i, p.Ref, p.Blade[k]);
+        }
+    if(o.Turbojets)
+        for(int i=0; i<e.Turbojets.size(); i++) nodeSeg(RoRTurbojetKind, i, e.Turbojets.at(i).Front, e.Turbojets.at(i).Back);
+    if(o.FuseDrag)
+        for(int i=0; i<e.FuseDrags.size(); i++) nodeSeg(RoRFuseDragKind, i, e.FuseDrags.at(i).Front, e.FuseDrags.at(i).Back);
+    if(o.Screwprops)
+        for(int i=0; i<e.Screwprops.size(); i++)
+        {
+            nodeSeg(RoRScrewpropKind, i, e.Screwprops.at(i).Ref, e.Screwprops.at(i).Back);
+            nodeSeg(RoRScrewpropKind, i, e.Screwprops.at(i).Ref, e.Screwprops.at(i).Top);
+        }
+    for(int i=0; i<e.MeshMarkers.size(); i++)
+    {
+        const RoRMeshMarker &m = e.MeshMarkers.at(i);
+        if(!(m.Flexbody ? o.FlexbodyMarkers : o.PropMarkers) && !o.Meshes) continue;
+        QVector3D p;
+        if(relpos(m.Ref, m.X, m.Y, m.OffsetX, m.OffsetY, m.OffsetZ, p)) pt(RoRMeshKind, i, p);
+    }
+    if(o.Flares)
+        for(int i=0; i<e.Flares.size(); i++)
+        {
+            const RoRFlare &f = e.Flares.at(i);
+            QVector3D p;
+            if(relpos(f.Ref, f.X, f.Y, f.OffsetX, f.OffsetY, f.OffsetZ, p)) pt(RoRFlareKind, i, p);
+        }
+    if(o.Cameras)
+        for(int i=0; i<e.Cameras.size(); i++)
+        {
+            nodeSeg(RoRCameraKind, i, e.Cameras.at(i).Center, e.Cameras.at(i).Back);
+            nodeSeg(RoRCameraKind, i, e.Cameras.at(i).Center, e.Cameras.at(i).Left);
+        }
+    if(o.Cinecam)
+        for(int i=0; i<e.Cinecams.size(); i++) pt(RoRCinecamKind, i, e.Cinecams.at(i).Position);
+    if(o.Connections)
+        for(int i=0; i<e.Info.Connections.size(); i++)
+            nodeSeg(RoRConnectionKind, i, e.Info.Connections.at(i).first, e.Info.Connections.at(i).second);
+}
+
+/* Draw the pick geometry of the selected (orange) and hovered (yellow) element */
+void GLWidget::DrawRoRHighlights()
+{
+    const int selKind = NBPointer->RoRSelectedKind, selIndex = NBPointer->RoRSelectedIndex;
+    if(!selKind && !HighlightKind) return;
+    BuildRoRPickables();
+    glDisable(GL_DEPTH_TEST);
+    for(int pass=0; pass<2; pass++)
+    {
+        const int k = pass == 0 ? selKind : HighlightKind;
+        const int idx = pass == 0 ? selIndex : HighlightIndex;
+        if(!k) continue;
+        if(pass == 0) glColor4f(1.0f, 0.55f, 0.0f, 1.0f);
+        else glColor4f(1.0f, 1.0f, 0.2f, 1.0f);
+        glLineWidth(4.0f*devicePixelRatioF());
+        glPointSize(16.0f*devicePixelRatioF());
+        for(int i=0; i<RoRPickables.size(); i++)
+        {
+            const RoRPickPrim &pr = RoRPickables.at(i);
+            if(pr.kind != k || pr.index != idx) continue;
+            if(pr.point) { glBegin(GL_POINTS); RoRVertex(pr.a); glEnd(); }
+            else { glBegin(GL_LINES); RoRVertex(pr.a); RoRVertex(pr.b); glEnd(); }
+        }
+    }
+    glEnable(GL_DEPTH_TEST);
+}
+
+/* Center of the move arrows: the selected nodes, or the selected cinecam */
+QVector3D GLWidget::GizmoCenter() const
+{
+    if(MoveAxis > 0) return MoveStartCenter + AxisVector(MoveAxis)*MoveDelta;
+    if(NBPointer->SelectedNodes.isEmpty() && NBPointer->RoRSelectedKind == RoRCinecamKind
+       && NBPointer->RoRSelectedIndex >= 0 && NBPointer->RoRSelectedIndex < NBPointer->RoRExtra.Cinecams.size())
+        return NBPointer->RoRExtra.Cinecams.at(NBPointer->RoRSelectedIndex).Position;
+    return NBPointer->SelectionCenterPos;
+}
+
+/* Double click on a RoR element opens its settings */
+void GLWidget::mouseDoubleClickEvent(QMouseEvent *event)
+{
+    if(event->button() != Qt::LeftButton) return;
+    int node, beam, kind, index;
+    PickAt(event->pos(), node, beam, kind, index);
+    if(kind) emit ElementActivated(kind, index);
 }
 
 QVector3D GLWidget::AxisVector(int axis)

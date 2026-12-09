@@ -54,7 +54,9 @@ public slots:
     void MainNodeBeamUpdated();
     void SettingsUpdated();
     void UpdateSelection();
-    void Picked3D(int node, int beam, int mode);
+    void Picked3D(int node, int beam, int kind, int index, int mode);
+    void RoRElementActivated(int kind, int index);
+    void RoRElementMoved(int kind, int index);
     void PointerSelectClicked();
     QStringList RoRFileFilters(bool open);
     void ShowContextMenu_Beams(const QPoint &position);
@@ -328,6 +330,35 @@ private:
     //Lift all nodes tab buttons up, except buttoni
     void ButtsUp(int buttoni);
     class QToolButton *PointerSelectButton = nullptr;
+
+    /* RoR mode: a RoR file is open, BeamNG-only parts are hidden */
+    bool RoRMode = false;
+    QLabel *RoRModeChip = nullptr;
+    QAction *FileNameAction = nullptr;
+    void SetRoRMode(bool on);
+
+    /* Wheels tab: add RoR wheels and axles by picking nodes */
+    QWidget *RoRWheelPanel = nullptr;
+    QList<class QToolButton*> RoRWheelButtons;
+    class QLineEdit *RoRWheelRadius = nullptr, *RoRWheelRim = nullptr, *RoRWheelWidth = nullptr,
+                    *RoRWheelRays = nullptr, *RoRWheelMass = nullptr;
+    class QComboBox *RoRWheelBraking = nullptr, *RoRWheelPropulsion = nullptr, *RoRWheelSide = nullptr;
+    QString RoRAddSection;          //section of the element being added, empty = none
+    QStringList RoRAddPicks;        //picked nodes (wheel numbers for axles)
+    bool RoRAddPointerWas = false;
+    void BuildRoRWheelPanel();
+    void StartRoRAdd(const QString &section);
+    void StopRoRAdd(const QString &message);
+    void RoRAddPrompt();
+    void FinishRoRAdd();
+    void FillRoRWheelPanel(int index);
+
+    /* Selecting and editing RoR elements */
+    void SelectRoRElement(int kind, int index, bool fromTree);
+    void OpenRoRElementDialog(int kind, int index);
+    QPointer<class QLineEdit> RoRPendingNodeField; //dialog field waiting for a node pick
+    bool RoRPendingPointerWas = false;
+    void SetViewsOverlay(const QString &text);
 
     QString AboutBox;
 

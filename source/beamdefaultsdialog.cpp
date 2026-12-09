@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QColor>
 #include <QColorDialog>
+#include "colorwheeldialog.h"
 #include <QRegExp>
 
 BeamDefaultsDialog::BeamDefaultsDialog(QWidget *parent) :
@@ -128,7 +129,7 @@ void BeamDefaultsDialog::on_pushButton_4_clicked()
     QColor color;
     color.setRgb(RGB_color[0],RGB_color[1],RGB_color[2]);
     QString stylesheet;
-    color = QColorDialog::getColor(color,0,"Choose beam color",0);
+    color = ColorWheelDialog::getColor(color, this, "Choose beam color", false); //stored as RGB
     if(color.isValid())
     {
         stylesheet = QString("background-color: %1").arg(color.name());
