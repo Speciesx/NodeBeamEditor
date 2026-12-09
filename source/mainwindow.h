@@ -9,6 +9,8 @@
 #include <QPlainTextEdit>
 #include <QStackedWidget>
 #include <QPointer>
+#include <QTimer>
+#include <QAction>
 #include <QDialog>
 
 #include "NodeBeam.h"
@@ -274,6 +276,24 @@ private:
     void SaveRoRViewOptions();
     QPointer<QDialog> RoRViewDialog;
     QPointer<QLabel> RoRViewSummary;
+
+    /* Undo / redo: snapshots of all JBEAM text widgets */
+    void UndoCheckpoint();
+    void UndoReset();
+    void UndoRestore(const QStringList &snapshot);
+    void Undo();
+    void Redo();
+    QStringList UndoTakeSnapshot();
+    QVector<QStringList> UndoStack, RedoStack;
+    QStringList UndoCurrent;
+    bool UndoRestoring = false;
+    QTimer *UndoTimer = nullptr;
+    QAction *UndoAction = nullptr;
+    QAction *RedoAction = nullptr;
+    void UndoUpdateActions();
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
+private:
 
     //Don't refresh GUI
     bool RefreshLock;

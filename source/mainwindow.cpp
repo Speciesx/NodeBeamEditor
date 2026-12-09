@@ -14,6 +14,8 @@
 #include <QDoubleSpinBox>
 #include <QPushButton>
 #include <QTimer>
+#include <QKeyEvent>
+#include <QMenuBar>
 #include <QSettings>
 #include "ui_mainwindow.h"
 #include "glwidget.h"
@@ -272,6 +274,36 @@ MainWindow::MainWindow(QWidget *parent) :
     nodeCountChanged(CurrentNodeBeam->Nodes.size());
     beamCountChanged(CurrentNodeBeam->Beams.size());
 
+    //Undo / redo (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z) for all edits
+    UndoTimer = new QTimer(this);
+    UndoTimer->setSingleShot(true);
+    UndoTimer->setInterval(400);
+    QObject::connect(UndoTimer, &QTimer::timeout, this, [this]() { UndoCheckpoint(); });
+    UndoAction = new QAction(tr("Undo"), this);
+    UndoAction->setShortcut(QKeySequence::Undo);
+    RedoAction = new QAction(tr("Redo"), this);
+    RedoAction->setShortcuts(QList<QKeySequence>() << QKeySequence(Qt::CTRL + Qt::Key_Y) << QKeySequence(Qt::CTRL + Qt::SHIFT + Qt::Key_Z));
+    QObject::connect(UndoAction, &QAction::triggered, this, [this]() { Undo(); });
+    QObject::connect(RedoAction, &QAction::triggered, this, [this]() { Redo(); });
+    if(ui->menuEdit->actions().isEmpty())
+    {
+        ui->menuEdit->addAction(UndoAction);
+        ui->menuEdit->addAction(RedoAction);
+    }
+    else
+    {
+        QAction *first = ui->menuEdit->actions().first();
+        ui->menuEdit->insertAction(first, UndoAction);
+        ui->menuEdit->insertAction(first, RedoAction);
+        ui->menuEdit->insertSeparator(first);
+    }
+    QObject::connect(ui->menuBar, &QMenuBar::triggered, this, [this](QAction *a)
+    {
+        if(a != UndoAction && a != RedoAction) UndoTimer->start();
+    });
+    qApp->installEventFilter(this);
+    QTimer::singleShot(0, this, [this]() { UndoReset(); });
+
     //Rigs of Rods display options (stored in editor.ini)
     LoadRoRViewOptions();
     QAction *rorViewAction = ui->menuView->addAction(tr("Rigs of Rods display options..."));
@@ -406,6 +438,7 @@ void MainWindow::ShowContextMenu_Beams(const QPoint& position)
 /* New empty file */
 void MainWindow::on_actionNew_triggered()
 {
+    QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->clear();
     CurrentNodeBeam->ClearRoRVisuals();
     for(int i=0; i<2; i++)
@@ -1125,6 +1158,7 @@ void MainWindow::on_actionImport_BeamNG_triggered()
 
 void MainWindow::OpenJbeams(QStringList fileNames)
 {
+    QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     QTime timer;
     int time1, time2, time3;
 
@@ -1192,6 +1226,7 @@ void MainWindow::OpenJbeams(QStringList fileNames)
 //Reload JBEAM currently under construction
 void MainWindow::on_actionReload_triggered()
 {
+    QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     if (!JBEAMtextbox->FullFilePath.isEmpty())
     {
         QFile file(JBEAMtextbox->FullFilePath);
@@ -1227,6 +1262,7 @@ void MainWindow::on_actionReload_triggered()
 /* Open file that was passed as command line argument */
 void MainWindow::OpenJBEAM_cmdargument(QString fileName)
 {
+    QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->ClearRoRVisuals();
     if (!fileName.isEmpty())
     {
@@ -1389,6 +1425,7 @@ void MainWindow::on_pushButton_21_clicked()
 /* Open saved vehicle project from XML file */
 void MainWindow::on_actionOpen_triggered()
 {
+    QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->ClearRoRVisuals();
     QString fileName = QFileDialog::getOpenFileName(this);
     if (!fileName.isEmpty()) CurrentNodeBeam->OpenProject(fileName);
@@ -3363,6 +3400,111 @@ void MainWindow::ShowRoRViewOptions()
     dlg->show();
 }
 
+/* ===== Undo / redo =====
+   The JBEAM text is the source of the vehicle data (the node/beam model is
+   rebuilt from it), so a snapshot of all JBEAM text widgets is one undo
+   step. A checkpoint is taken shortly after each mouse/key release or menu
+   command; it only creates a step if the text actually changed. */
+
+QStringList MainWindow::UndoTakeSnapshot()
+{
+    QStringList snapshot;
+    for(int i=0; i<JBEAMwidgets.size(); i++) snapshot.append(JBEAMwidgets.at(i)->toPlainText());
+    return snapshot;
+}
+
+void MainWindow::UndoUpdateActions()
+{
+    if(UndoAction) UndoAction->setEnabled(!UndoStack.isEmpty());
+    if(RedoAction) RedoAction->setEnabled(!RedoStack.isEmpty());
+}
+
+/* Start a new history, e.g. after New/Open */
+void MainWindow::UndoReset()
+{
+    if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
+    UndoStack.clear();
+    RedoStack.clear();
+    UndoCurrent = UndoTakeSnapshot();
+    UndoUpdateActions();
+}
+
+void MainWindow::UndoCheckpoint()
+{
+    if(UndoRestoring) return;
+    //Write node positions changed in the 3D views into the text first
+    if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
+
+    QStringList snapshot = UndoTakeSnapshot();
+    if(snapshot.size() != UndoCurrent.size())
+    {
+        //JBEAM tabs were added/removed: start a new history
+        UndoReset();
+        return;
+    }
+    if(snapshot == UndoCurrent) return;
+
+    UndoStack.append(UndoCurrent);
+    if(UndoStack.size() > 100) UndoStack.removeFirst();
+    RedoStack.clear();
+    UndoCurrent = snapshot;
+    UndoUpdateActions();
+}
+
+void MainWindow::UndoRestore(const QStringList &snapshot)
+{
+    UndoRestoring = true;
+    UndoTimer->stop();
+    for(int i=0; i<JBEAMwidgets.size() && i<snapshot.size(); i++)
+    {
+        if(JBEAMwidgets.at(i)->toPlainText() != snapshot.at(i))
+            JBEAMwidgets.at(i)->setPlainText(snapshot.at(i));
+    }
+    UndoCurrent = snapshot;
+    JBEAM_ParseTextEdit();
+    *TexboxOutdated = 0;
+    RefreshGLViews();
+    UndoRestoring = false;
+    UndoUpdateActions();
+}
+
+void MainWindow::Undo()
+{
+    UndoCheckpoint(); //keep the latest change
+    if(UndoStack.isEmpty()) return;
+    RedoStack.append(UndoCurrent);
+    UndoRestore(UndoStack.takeLast());
+    StatusBar_info->setText(tr("Undo (%1 more)").arg(UndoStack.size()));
+}
+
+void MainWindow::Redo()
+{
+    if(RedoStack.isEmpty()) return;
+    UndoStack.append(UndoCurrent);
+    UndoRestore(RedoStack.takeLast());
+    StatusBar_info->setText(tr("Redo (%1 more)").arg(RedoStack.size()));
+}
+
+/* Take a checkpoint after user input in this window (not in dialogs) */
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if((event->type() == QEvent::MouseButtonRelease || event->type() == QEvent::KeyRelease) && UndoTimer && !UndoRestoring)
+    {
+        QWidget *w = qobject_cast<QWidget*>(watched);
+        if(w && w->window() == this)
+        {
+            if(event->type() == QEvent::KeyRelease)
+            {
+                QKeyEvent *k = static_cast<QKeyEvent*>(event);
+                if(k->isAutoRepeat() || k->key() == Qt::Key_Control || k->key() == Qt::Key_Shift || k->key() == Qt::Key_Alt)
+                    return QMainWindow::eventFilter(watched, event);
+            }
+            UndoTimer->start();
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
 void MainWindow::RefreshGLViews()
 {
     for(int i=0; i<2; i++)
@@ -3437,6 +3579,7 @@ void MainWindow::on_actionNode_triggered()
 
 void MainWindow::NewJbeamTextWidget(QString filename)
 {
+    QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     JBEAM_TextBox *temp = new JBEAM_TextBox(this, CurrentNodeBeam);
     JBEAMwidgets.append(temp);
     if(filename.length()>0) temp->SetFilePath(filename);
