@@ -61,6 +61,7 @@ public slots:
     void SettingsUpdated();
     void UpdateSelection();
     void Picked3D(int node, int beam, int kind, int index, int mode);
+    void CinecamRectSelected(int index);
     void RoRElementActivated(int kind, int index);
     void RoRElementMoved(int kind, int index);
     void PointerSelectClicked();

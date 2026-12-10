@@ -113,6 +113,7 @@ public slots:
 signals:
     void NodeBeamUpdated();
     void SelectionUpdated();
+    void CinecamRectSelected(int index); //rect select caught a cinecam
     void JBEAM_AddNodeO();
     void JBEAM_UpdateO();
     void AdjustBlueprint(int WidgetID);

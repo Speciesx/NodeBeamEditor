@@ -414,7 +414,10 @@ MainWindow::MainWindow(QWidget *parent) :
             RefreshGLViews();
         });
         QObject::connect(glWidgetOViews[i], &GLWidgetOrtho::Activated, this, [this](int id) { LastOrthoView = id; });
+        QObject::connect(glWidgetOViews[i], &GLWidgetOrtho::CinecamRectSelected, this, [this](int index) { CinecamRectSelected(index); });
     }
+    for(int i=0; i<2; i++)
+        QObject::connect(glWidgetViews[i], &GLWidget::CinecamRectSelected, this, [this](int index) { CinecamRectSelected(index); });
     for(int i=0; i<4; i++)
     {
         QObject::connect(glWidgetOViews[i], SIGNAL(NodeBeamUpdated()), this, SLOT(MainNodeBeamUpdated()));
@@ -6873,6 +6876,19 @@ void MainWindow::RoRElementActivated(int kind, int index)
 }
 
 /* The cinecam was moved with the move arrows: write its new position */
+/* Rect select caught a cinecam: show it in the tree and status bar, the
+   nodes in the rectangle stay selected */
+void MainWindow::CinecamRectSelected(int index)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    const QVector<int> nodes = nb->SelectedNodes;
+    SelectRoRElement(RoRCinecamKind, index, false);
+    nb->SelectedNodes = nodes;
+    nb->SelectedNodes2 = nodes;
+    nb->Editing3D_CalculateSelectionCenter();
+    RefreshGLViews();
+}
+
 void MainWindow::RoRElementMoved(int kind, int index)
 {
     NodeBeam *nb = CurrentNodeBeam;

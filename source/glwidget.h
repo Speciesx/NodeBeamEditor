@@ -186,6 +186,7 @@ signals:
     void zRotationChanged(int angle);
     void NodeBeamUpdated();
     void JBEAM_AddBeamO();
+    void CinecamRectSelected(int index); //rect select caught a cinecam
     void JBEAM_AddArrayItem(int ListType_id);
     void PrintNodePicked(int node_id);
     void Picked3D(int node, int beam, int kind, int index, int mode); //mode 0 = replace, 1 = add, 2 = toggle

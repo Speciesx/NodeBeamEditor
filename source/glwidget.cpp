@@ -2683,7 +2683,7 @@ void GLWidget::mouseReleaseEvent(QMouseEvent *event)
                     QPointF sp; float z;
                     if(ProjectToScreen(NBPointer->RoRExtra.Cinecams.at(i).Position, sp, z) && z < 1.0f && r.contains(sp)) cam = i;
                 }
-                if(cam >= 0) { NBPointer->RoRSelectedKind = RoRCinecamKind; NBPointer->RoRSelectedIndex = cam; }
+                if(cam >= 0) { NBPointer->RoRSelectedKind = RoRCinecamKind; NBPointer->RoRSelectedIndex = cam; emit CinecamRectSelected(cam); }
                 else if(!addSel && NBPointer->RoRSelectedKind == RoRCinecamKind) { NBPointer->RoRSelectedKind = RoRNone; NBPointer->RoRSelectedIndex = -1; }
             }
             NBPointer->Editing3D_CalculateSelectionCenter();

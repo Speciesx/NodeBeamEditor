@@ -943,6 +943,19 @@ void GLWidgetOrtho::mouseReleaseEvent(QMouseEvent *event)
         float correctedZ1 = **ZPointer2;
 
         NBPointer->SelectNodesLoc(correctedX0,correctedY0,correctedZ0,correctedX1,correctedY1,correctedZ1);
+        //cinecams inside the rectangle are selected too (they are no nodes)
+        {
+            const QVector3D lo(qMin(correctedX0, correctedX1), qMin(correctedY0, correctedY1), qMin(correctedZ0, correctedZ1));
+            const QVector3D hi(qMax(correctedX0, correctedX1), qMax(correctedY0, correctedY1), qMax(correctedZ0, correctedZ1));
+            int cam = -1;
+            for(int i=0; i<NBPointer->RoRExtra.Cinecams.size() && cam < 0; i++)
+            {
+                const QVector3D p = NBPointer->RoRExtra.Cinecams.at(i).Position;
+                if(p.x() >= lo.x() && p.x() <= hi.x() && p.y() >= lo.y() && p.y() <= hi.y() && p.z() >= lo.z() && p.z() <= hi.z()) cam = i;
+            }
+            if(cam >= 0) { NBPointer->RoRSelectedKind = RoRCinecamKind; NBPointer->RoRSelectedIndex = cam; emit CinecamRectSelected(cam); }
+            else if(NBPointer->RoRSelectedKind == RoRCinecamKind) { NBPointer->RoRSelectedKind = RoRNone; NBPointer->RoRSelectedIndex = -1; }
+        }
         NBPointer->Editing3D_CalculateSelectionCenter();
         //emit SelectionUpdated();
 
