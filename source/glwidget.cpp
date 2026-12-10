@@ -100,6 +100,9 @@ GLWidget::GLWidget(QGLContext *context, QWidget *parent,
     Moving3D_ModeY = 0;
     Moving3D_ModeZ = 0;
     Rotating3D_ModeX = 0;
+    Scaling3D_ModeX = 0;
+    Scaling3D_ModeY = 0;
+    Scaling3D_ModeZ = 0;
     Rotating3D_ModeY = 0;
     Rotating3D_ModeZ = 0;
     DegreeToRadiansRatio = (2*pii)/360; //One degree is this many radians
@@ -1950,7 +1953,7 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
         if(MovingNodes>0)
         {
             float param = 0.0f;
-            const bool cinecam = NBPointer->SelectedNodes.isEmpty() && NBPointer->RoRSelectedKind == RoRCinecamKind
+            const bool cinecam = NBPointer->RoRSelectedKind == RoRCinecamKind
                                  && NBPointer->RoRSelectedIndex >= 0 && NBPointer->RoRSelectedIndex < NBPointer->RoRExtra.Cinecams.size();
             if(Moving3D_Mode >= 1 && Moving3D_Mode <= 3 && (!NBPointer->SelectedNodes.isEmpty() || cinecam))
             {
@@ -1963,8 +1966,7 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
                     MoveStartPos.clear();
                     MoveElementKind = cinecam ? RoRCinecamKind : 0;
                     MoveElementIndex = cinecam ? NBPointer->RoRSelectedIndex : -1;
-                    if(cinecam) MoveStartPos.append(MoveStartCenter);
-                    else
+                    if(cinecam) MoveCinecamStart = NBPointer->RoRExtra.Cinecams.at(MoveElementIndex).Position;
                         for(int i=0; i<NBPointer->SelectedNodes.size(); i++)
                         {
                             const Node &n = NBPointer->Nodes.at(NBPointer->SelectedNodes.at(i));
@@ -2237,11 +2239,11 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
             HighlightIndex = index;
             updateGL();
         }
-        else if(MovingNodes > 0)
+        else if(MovingNodes > 0 || ScalingNodes > 0 || RotatingNodes > 0)
         {
             HighlightBeam = -1;
             lastPos = event->pos();
-            updateGL(); //picking pass finds the arrow under the mouse
+            updateGL(); //picking pass finds the axis under the mouse (lit up)
         }
     }
 
@@ -2258,9 +2260,8 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
                 delta = qRound(delta/step)*step;
                 MoveDelta = delta;
                 const QVector3D offset = AxisVector(MoveAxis)*delta;
-                if(MoveElementKind == RoRCinecamKind && MoveElementIndex < NBPointer->RoRExtra.Cinecams.size() && !MoveStartPos.isEmpty())
-                    NBPointer->RoRExtra.Cinecams[MoveElementIndex].Position = MoveStartPos.first() + offset;
-                else
+                if(MoveElementKind == RoRCinecamKind && MoveElementIndex < NBPointer->RoRExtra.Cinecams.size())
+                    NBPointer->RoRExtra.Cinecams[MoveElementIndex].Position = MoveCinecamStart + offset;
                 for(int i=0; i<NBPointer->SelectedNodes.size() && i<MoveStartPos.size(); i++)
                 {
                     Node &n = NBPointer->Nodes[NBPointer->SelectedNodes[i]];
@@ -2671,8 +2672,20 @@ void GLWidget::mouseReleaseEvent(QMouseEvent *event)
             RectSel_3 = RayTraceVector(y1.x(), y1.y());
             RectSel_4 = RayTraceVector(RectSelect_end.x(), RectSelect_end.y());
 
-            NBPointer->SelectNodes3D(RectSel_1, RectSel_2, RectSel_3, RectSel_4, campos,
-                                     Select_AddToSelection || (event->modifiers() & Qt::ShiftModifier));
+            const bool addSel = Select_AddToSelection || (event->modifiers() & Qt::ShiftModifier);
+            NBPointer->SelectNodes3D(RectSel_1, RectSel_2, RectSel_3, RectSel_4, campos, addSel);
+            //cinecams inside the rectangle are selected too (they are no nodes)
+            {
+                const QRectF r = QRectF(QPointF(RectSelect_start), QPointF(RectSelect_end)).normalized();
+                int cam = -1;
+                for(int i=0; i<NBPointer->RoRExtra.Cinecams.size() && cam < 0; i++)
+                {
+                    QPointF sp; float z;
+                    if(ProjectToScreen(NBPointer->RoRExtra.Cinecams.at(i).Position, sp, z) && z < 1.0f && r.contains(sp)) cam = i;
+                }
+                if(cam >= 0) { NBPointer->RoRSelectedKind = RoRCinecamKind; NBPointer->RoRSelectedIndex = cam; }
+                else if(!addSel && NBPointer->RoRSelectedKind == RoRCinecamKind) { NBPointer->RoRSelectedKind = RoRNone; NBPointer->RoRSelectedIndex = -1; }
+            }
             NBPointer->Editing3D_CalculateSelectionCenter();
             RectSelect = 1;
             updateGL();
@@ -2755,6 +2768,27 @@ void GLWidget::DrawWheel(float radius, float width, int rays)
     glPopMatrix();
 }
 
+/* Axis look like Creo: normal, under the mouse (lit up lightly) or being
+   dragged (lit up strongly). state 0/1/2 */
+static void CursorAxisColor(int axis, int state, float alpha = 1.0f)
+{
+    float r = axis == 1 ? 0.95f : (axis == 2 ? 0.25f : 0.3f);
+    float g = axis == 1 ? 0.25f : (axis == 2 ? 0.85f : 0.5f);
+    float b = axis == 1 ? 0.25f : (axis == 2 ? 0.3f : 1.0f);
+    if(state == 1) { r += (1.0f - r)*0.5f; g += (1.0f - g)*0.5f; b += (1.0f - b)*0.5f; }
+    else if(state == 2) { r = 1.0f; g = 0.9f; b = 0.1f; }
+    glColor4f(r, g, b, alpha);
+}
+static float CursorAxisWidth(int state) { return state == 2 ? 3.5f : (state == 1 ? 3.0f : 2.0f); }
+//soft wide glow behind a lit axis; draw the same lines again afterwards
+static void CursorAxisGlow(int axis, int state, float dpr)
+{
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    CursorAxisColor(axis, state, state == 2 ? 0.45f : 0.25f);
+    glLineWidth((state == 2 ? 12.0f : 8.0f)*dpr);
+}
+
 /* Draw 3D Edit cursor */
 /* Draw arrows for X, Y and Z axis */
 void GLWidget::Draw3DCursor()
@@ -2772,7 +2806,6 @@ void GLWidget::Draw3DCursor()
     const float s = 0.6f*ZoomFactor;
     glScalef(s, s, s);
 
-    const int hot = MoveAxis > 0 ? MoveAxis : Moving3D_Mode;
     const int seg = 12;
     for(int axis=1; axis<=3; axis++)
     {
@@ -2795,17 +2828,23 @@ void GLWidget::Draw3DCursor()
             glEnd();
             continue;
         }
-        if(axis == hot) glColor3f(1.0f, 0.9f, 0.1f);
-        else if(axis == 1) glColor3f(0.95f, 0.25f, 0.25f);
-        else if(axis == 2) glColor3f(0.25f, 0.85f, 0.3f);
-        else glColor3f(0.3f, 0.5f, 1.0f);
-        glLineWidth((axis == hot ? 3.0f : 2.0f)*devicePixelRatioF());
+        const int state = MoveAxis > 0 ? (axis == MoveAxis ? 2 : 0) : (axis == Moving3D_Mode ? 1 : 0);
+        if(state)
+        {
+            CursorAxisGlow(axis, state, devicePixelRatioF());
+            glBegin(GL_LINES);
+            glVertex3f(d.x()*0.03f, d.y()*0.03f, d.z()*0.03f);
+            glVertex3f(d.x()*1.02f, d.y()*1.02f, d.z()*1.02f);
+            glEnd();
+        }
+        CursorAxisColor(axis, state);
+        glLineWidth(CursorAxisWidth(state)*devicePixelRatioF());
         glBegin(GL_LINES);
         glVertex3f(d.x()*0.06f, d.y()*0.06f, d.z()*0.06f);
         glVertex3f(d.x()*0.86f, d.y()*0.86f, d.z()*0.86f);
         glEnd();
         //cone tip
-        const float r = 0.035f;
+        const float r = state == 2 ? 0.05f : (state == 1 ? 0.044f : 0.035f);
         const QVector3D base = d*0.86f, tip = d*1.0f;
         glBegin(GL_TRIANGLE_FAN);
         glVertex3f(tip.x(), tip.y(), tip.z());
@@ -2868,37 +2907,50 @@ void GLWidget::DrawSlimCursor(bool rotate)
     const QVector3D center = NBPointer->SelectionCenterPos;
     glTranslatef(center.x(), center.y(), center.z());
     glScalef(ZoomFactor, ZoomFactor, ZoomFactor);
-    const int hot = rotate ? Rotating3D_Mode : Scaling3D_Mode;
+    //dragged axis (lit strongly), otherwise the one under the mouse (lightly)
+    const int drag = rotate ? (Rotating3D_ModeX ? 1 : Rotating3D_ModeY ? 2 : Rotating3D_ModeZ ? 3 : 0)
+                            : (Scaling3D_ModeX ? 1 : Scaling3D_ModeY ? 2 : Scaling3D_ModeZ ? 3 : 0);
+    const int hover = rotate ? Rotating3D_Mode : Scaling3D_Mode;
     for(int axis=1; axis<=3; axis++)
     {
         const QVector3D d(axis == 1 ? 1 : 0, axis == 2 ? 1 : 0, axis == 3 ? 1 : 0);
         QVector3D u, v;
         RoRBasis(d, u, v);
-        if(axis == hot) glColor3f(1.0f, 0.9f, 0.1f);
-        else if(axis == 1) glColor3f(0.95f, 0.25f, 0.25f);
-        else if(axis == 2) glColor3f(0.25f, 0.85f, 0.3f);
-        else glColor3f(0.3f, 0.5f, 1.0f);
-        glLineWidth((axis == hot ? 3.0f : 2.0f)*devicePixelRatioF());
-        if(rotate)
+        const int state = drag ? (axis == drag ? 2 : 0) : (axis == hover ? 1 : 0);
+        auto shape = [&]()
         {
-            //circle around the axis
-            glBegin(GL_LINE_LOOP);
-            for(int k=0; k<48; k++)
+            if(rotate)
             {
-                const float a = 2.0f*float(M_PI)*k/48.0f;
-                const QVector3D p = u*qCos(a) + v*qSin(a);
-                glVertex3f(p.x(), p.y(), p.z());
+                //circle around the axis
+                glBegin(GL_LINE_LOOP);
+                for(int k=0; k<48; k++)
+                {
+                    const float a = 2.0f*float(M_PI)*k/48.0f;
+                    const QVector3D p = u*qCos(a) + v*qSin(a);
+                    glVertex3f(p.x(), p.y(), p.z());
+                }
+                glEnd();
             }
-            glEnd();
-        }
-        else
+            else
+            {
+                glBegin(GL_LINES);
+                glVertex3f(d.x()*0.06f, d.y()*0.06f, d.z()*0.06f);
+                glVertex3f(d.x()*0.94f, d.y()*0.94f, d.z()*0.94f);
+                glEnd();
+            }
+        };
+        if(state)
         {
-            //shaft with a small cube at the end
-            glBegin(GL_LINES);
-            glVertex3f(d.x()*0.06f, d.y()*0.06f, d.z()*0.06f);
-            glVertex3f(d.x()*0.94f, d.y()*0.94f, d.z()*0.94f);
-            glEnd();
-            const float h = 0.04f;
+            CursorAxisGlow(axis, state, devicePixelRatioF());
+            shape();
+        }
+        CursorAxisColor(axis, state);
+        glLineWidth(CursorAxisWidth(state)*devicePixelRatioF());
+        shape();
+        if(!rotate)
+        {
+            //small cube at the end of the shaft
+            const float h = state == 2 ? 0.055f : (state == 1 ? 0.048f : 0.04f);
             const QVector3D c = d*0.97f;
             const QVector3D corner[8] = { c-u*h-v*h-d*h, c+u*h-v*h-d*h, c+u*h+v*h-d*h, c-u*h+v*h-d*h,
                                           c-u*h-v*h+d*h, c+u*h-v*h+d*h, c+u*h+v*h+d*h, c-u*h+v*h+d*h };

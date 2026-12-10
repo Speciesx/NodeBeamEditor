@@ -6886,7 +6886,10 @@ void MainWindow::RoRElementMoved(int kind, int index)
     for(int k=0; k<3; k++) RoRSetToken(t, k, RoRNumber(f[k], k < t.tok.size() ? t.tok.at(k) : QString()));
     nb->RoRReplaceLine(line, RoRJoin(t));
     UpdateRoRAll();
+    //nodes moved together with the cinecam stay selected
+    const QVector<int> nodes = nb->SelectedNodes;
     SelectRoRElement(kind, index, false);
+    if(!nodes.isEmpty()) { nb->SelectedNodes = nodes; nb->SelectedNodes2 = nodes; nb->Editing3D_CalculateSelectionCenter(); }
     UndoCheckpoint();
 }
 
