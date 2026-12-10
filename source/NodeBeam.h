@@ -484,6 +484,11 @@ public:
     QString RoRLine(int line) const;
     bool RoRReplaceLine(int line, const QString &text, bool reparse = true);
     int RoRInsertLine(const QString &section, const QString &text, bool reparse = true);
+    /* Lines like "guid ...", "AntiLockBrakes ...", "rescuer": first line with
+       this first word (any letter case), -1 if none */
+    int RoRFindDirective(const QString &keyword) const;
+    /* Insert a directive line after the title (top) or in front of "end" */
+    int RoRInsertDirective(const QString &text, bool top, bool reparse = true);
     bool RoRRemoveLine(int line, bool reparse = true);
     QString RoRSectionOfLine(int line) const;
     QStringList RoRSectionLines(const QString &section) const; //lines with data of a section

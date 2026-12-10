@@ -12,6 +12,7 @@
 #include <QTabWidget>
 #include <QTextBrowser>
 #include <QScrollArea>
+#include <QHash>
 #include <QVBoxLayout>
 #include <QDialog>
 #include <QLineEdit>
@@ -357,6 +358,17 @@ private:
     void RoRAddPrompt();
     void FinishRoRAdd();
     void FillRoRWheelPanel(int index);
+    /* Top tabs to create further RoR elements (Drivetrain, Hydraulics, ...) */
+    int RoRAddSpec = -1;                   //element type being added (RoRCreateSpecs), -1 = wheels/axles
+    QList<QWidget*> RoRCreatePages;
+    QList<class QToolButton*> RoRCreateButtons;
+    QHash<QString, class QLineEdit*> RoRCreateValues;
+    void BuildRoRCreateTabs();
+    void StartRoRCreate(int spec);
+    void FinishRoRCreate();
+    /* Left tab "Vehicle": globals, title, fileinfo, author, ... */
+    QScrollArea *RoRVehicleView = nullptr;
+    void UpdateRoRVehicle();
 
     /* Selecting and editing RoR elements */
     void SelectRoRElement(int kind, int index, bool fromTree);

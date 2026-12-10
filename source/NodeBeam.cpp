@@ -469,6 +469,35 @@ int NodeBeam::RoRInsertLine(const QString &section, const QString &text, bool re
     return at;
 }
 
+int NodeBeam::RoRFindDirective(const QString &keyword) const
+{
+    const QStringList lines = RoRWorkLines();
+    for(int i=1; i<lines.size(); i++)
+    {
+        const QString t = lines.at(i).trimmed();
+        if(t.startsWith(';') || t.startsWith("//")) continue;
+        const QString first = t.section(QRegularExpression("[\\s,]"), 0, 0);
+        if(first.compare(keyword, Qt::CaseInsensitive) == 0) return i;
+    }
+    return -1;
+}
+
+int NodeBeam::RoRInsertDirective(const QString &text, bool top, bool reparse)
+{
+    QStringList lines = RoRWorkLines();
+    int at = 1;
+    if(!top)
+    {
+        at = lines.size();
+        for(int i=lines.size()-1; i>0; i--) if(lines.at(i).trimmed() == "end") { at = i; break; }
+    }
+    at = qBound(1, at, lines.size());
+    lines.insert(at, text);
+    SetRoRWorkLines(lines);
+    if(reparse) ReparseRoRElements();
+    return at;
+}
+
 int NodeBeam::RoRElementCount(int kind) const
 {
     const RoRExtras &e = RoRExtra;
