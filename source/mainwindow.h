@@ -96,7 +96,6 @@ private slots:
     void on_pushButton_6_clicked();
     void on_lineEdit_zcoordinate_textChanged(const QString &arg1);
     void on_checkBox_gridsnap_stateChanged(int arg1);
-    void on_spinBox_grids_valueChanged(const QString &arg1);
     void on_treeWidget_itemSelectionChanged();
     void on_pushButton_5_clicked();
     void on_pushButton_13_clicked();
@@ -393,6 +392,7 @@ private:
     int LastOrthoView = 0;                 //2D view clicked last (Align tools)
     class QGroupBox *AlignBox = nullptr;         //Nodes tab: align tools for the 2D views
     void BuildAlignPanel();
+    void GridSizeChanged();
     void AlignNodes(const QString &op);
     bool PreferRoR() const;                //Settings > General: Rigs of Rods
     void OpenRoRFile(const QString &fileName, const QString *text = nullptr);

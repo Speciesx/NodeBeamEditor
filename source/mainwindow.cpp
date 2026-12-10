@@ -661,6 +661,10 @@ MainWindow::MainWindow(QWidget *parent) :
     BuildRoRCreateTabs();
     BuildSectionTabs();
     BuildAlignPanel();
+    ui->spinBox_grids->setSuffix(" cm");
+    ui->spinBox_grids->setToolTip(tr("Grid size: fine grid of the views and step of Snap to grid"));
+    QObject::connect(ui->spinBox_grids, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() { GridSizeChanged(); });
+    GridSizeChanged();
 
     UpdateRoRAll();
 
@@ -1549,8 +1553,10 @@ void MainWindow::on_checkBox_gridsnap_stateChanged(int arg1)
         }
     }
 }
-//Grid size
-void MainWindow::on_spinBox_grids_valueChanged(const QString &arg1)
+/* Grid size (cm): fine grid of the 3D and 2D views, step of "Snap to grid".
+   Connected in the constructor with the int signal of the spin box (the
+   QString signal is deprecated and may be missing in a Qt build). */
+void MainWindow::GridSizeChanged()
 {
     for(int i=0; i<4; i++)
     {
@@ -5908,10 +5914,23 @@ void MainWindow::FinishRoRCreate()
 void MainWindow::BuildAlignPanel()
 {
     AlignBox = new QGroupBox(tr("Align (2D view)"), ui->tab);
-    //between "Organize nodes" and the snap options: 3 rows of 4 small buttons
-    const QRect snap = ui->frame_2->geometry();
+    /* After all tools of the tab (Grid size, Organize nodes, ...), the snap
+       options move right if needed: nothing is covered, whatever the font size */
     const int w = 4*30 + 10;
-    AlignBox->setGeometry(qMax(ui->toolButton_36->geometry().right() + 6, snap.left() - w - 4), 0, w, qMax(100, snap.height()));
+    int right = 0;
+    for(QWidget *c : ui->tab->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly))
+        if(c != ui->frame_2 && c != AlignBox && !c->isHidden() && c->geometry().left() < ui->frame_2->geometry().left())
+        {
+            if(c == ui->stackedWidget) //wider than its tools (Grid size, Node picker, Organize nodes)
+            {
+                for(QWidget *t : ui->page_3->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly))
+                    right = qMax(right, c->x() + t->geometry().right());
+            }
+            else right = qMax(right, c->geometry().right());
+        }
+    AlignBox->setGeometry(right + 8, 0, w, qMax(100, ui->frame_2->height()));
+    if(ui->frame_2->geometry().left() < AlignBox->geometry().right() + 8)
+        ui->frame_2->move(AlignBox->geometry().right() + 8, ui->frame_2->y());
     QGridLayout *g = new QGridLayout(AlignBox);
     g->setContentsMargins(4, 16, 4, 2);
     g->setSpacing(2);
