@@ -7,6 +7,8 @@
 #include <QXmlStreamReader>
 #include <QJsonDocument>
 #include <QVector3D>
+#include <QVector4D>
+#include <QColor>
 #include <QPointF>
 #include <QHash>
 #include <functional>
@@ -711,3 +713,66 @@ private:
 
 };
 
+
+/* Section views (tab "Section"): planes that cut the 3D view, like the
+   section tool of Creo View. Shared by the 3D views (owned by MainWindow). */
+struct SectionPlane
+{
+    QString Name;
+    bool On = true;
+    int Type = 0;                  //0 plane, 1 slab (two planes), 2 box
+    QVector3D Normal = QVector3D(0, 0, 1);
+    float Offset = 0.0f;           //plane: Normal . p = Offset
+    float Thickness = 0.2f;        //slab
+    bool Flip = false;             //plane: show the other side
+    QVector3D BoxMin, BoxMax;      //box
+    /* Boundary planes as (n, d): the visible side is n.p + d >= 0 */
+    QVector<QVector4D> Bounds() const
+    {
+        QVector<QVector4D> b;
+        if(Type == 2)
+        {
+            b << QVector4D(1, 0, 0, -BoxMin.x()) << QVector4D(-1, 0, 0, BoxMax.x())
+              << QVector4D(0, 1, 0, -BoxMin.y()) << QVector4D(0, -1, 0, BoxMax.y())
+              << QVector4D(0, 0, 1, -BoxMin.z()) << QVector4D(0, 0, -1, BoxMax.z());
+        }
+        else if(Type == 1)
+        {
+            const QVector3D n = Normal.normalized();
+            b << QVector4D(n, -(Offset - Thickness*0.5f)) << QVector4D(-n, Offset + Thickness*0.5f);
+        }
+        else
+        {
+            const QVector3D n = Normal.normalized()*(Flip ? 1.0f : -1.0f);
+            b << QVector4D(n, Flip ? -Offset : Offset);
+        }
+        return b;
+    }
+};
+
+struct SectionState
+{
+    QVector<SectionPlane> Planes;
+    int Active = -1;               //section edited with the handle
+    bool ToolActive = false;       //tab "Section" open: handle and labels
+    bool ShowHandle = true, Cap = true, Hatch = false, Points = true, Ghost = false, ShowPlane = true, View2D = false;
+    bool CutMeshes = true, KeepWheels = false;
+    QColor CapColor = QColor(232, 133, 26);
+    float Step = 0.05f;
+    QString MeasureText;           //result of "Measure", shown in the 3D view
+    int CutMeshCount = 0;          //meshes cut (counted while drawing)
+    /* All boundary planes of the sections that are on (OpenGL has 6 clip planes) */
+    QVector<QVector4D> Bounds() const
+    {
+        QVector<QVector4D> b;
+        for(int i=0; i<Planes.size(); i++) if(Planes.at(i).On) b += Planes.at(i).Bounds();
+        if(b.size() > 6) b.resize(6);
+        return b;
+    }
+    bool Visible(const QVector3D &p, float eps = 0.0f) const
+    {
+        const QVector<QVector4D> b = Bounds();
+        for(int i=0; i<b.size(); i++) if(QVector3D::dotProduct(b.at(i).toVector3D(), p) + b.at(i).w() < -eps) return false;
+        return true;
+    }
+};

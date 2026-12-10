@@ -368,6 +368,22 @@ private:
     void FinishRoRCreate();
     /* Left tab "Vehicle": globals, title, fileinfo, author, ... */
     QScrollArea *RoRVehicleView = nullptr;
+    /* Tab "Section": cut the 3D views (planes, slab, box) */
+    SectionState Section;
+    QWidget *SectionTopPage = nullptr, *SectionLeftPage = nullptr;
+    class QTreeWidget *SectionList = nullptr;
+    QLabel *SectionStats = nullptr;
+    QLineEdit *SectionOffsetEdit = nullptr, *SectionStepEdit = nullptr, *SectionAngleEdit = nullptr, *SectionThickEdit = nullptr;
+    class QSlider *SectionSlider = nullptr;
+    float SectionSliderMin = 0.0f, SectionSliderMax = 1.0f;
+    bool SectionSliderBusy = false;
+    QHash<QString, QToolButton*> SectionButtons;
+    int SectionPickMode = 0;               //1 = plane through 3 nodes, 2 = measure
+    QVector<int> SectionPicks;
+    std::function<QVector<int>()> SectionCutBeams;
+    void BuildSectionTabs();
+    void UpdateSectionUI();
+    bool SectionPicked(int node);
     void UpdateRoRVehicle();
 
     /* Selecting and editing RoR elements */

@@ -881,11 +881,13 @@ void GLWidget::paintGL()
         glRotatef(zRot / 16.0, 0.0, 0.0, 1.0);
         //glRotatef(yRot / 16.0, 0.0, 1.0, 0.0);
         glTranslatef(ViewOffsetX, ViewOffsetY, ViewOffsetZ); //Move 3D view around
+        SectionClip(NodePicking || TrianglePicking);
         if(NodePicking) drawpicking(); //Draw nodes in buffer, each with individual color
         else if(TrianglePicking) drawpicking_triangle();
         else if(MovingNodes >0) Draw3DCursor_Picking(0); //Draw move 3D cursor in buffer and check
         else if(ScalingNodes >0) Draw3DCursor_Picking(1); //Draw scale 3D cursor in buffer and check
         else if(RotatingNodes > 0) Draw3DCursor_Picking(2); //Draw rotate 3D cursor in buffer and check
+        SectionClip(false);
         //QGLWidget::swapBuffers(); // Swap buffes to render on screen, only for testing
     }
 
@@ -899,7 +901,10 @@ void GLWidget::paintGL()
     //glRotatef(yRot / 16.0, 0.0, 1.0, 0.0);
     glTranslatef(ViewOffsetX, ViewOffsetY, ViewOffsetZ); //Move 3D view around
     glEnable(GL_MULTISAMPLE);
+    SectionClip(true);
     draw(); //draw nodes, beams, wheels, lines
+    SectionClip(false);
+    DrawSections();
 
     //Adjust the world matrix for 3D reference mesh
     m_worldmatrix.setToIdentity();
@@ -951,6 +956,7 @@ void GLWidget::paintGL()
     if(ShowNodeNumbers) RenderTextInScene(1);
     else if(ShowNodeNumbers1) RenderTextInScene(0);
     if(RectSelect > 1) DrawRectSelect();
+    DrawSection2D();
 
     QGLWidget::swapBuffers();
 
@@ -1175,8 +1181,11 @@ void GLWidget::DrawRoRVisuals()
     }
 
     /* Wheels: tire, rim circles colored by brake/drive, arm node */
+    const bool clipWas = SectionClipOn;
+    auto keepUncut = [&](bool keep) { if(clipWas) { SectionClip(!keep); SectionClipOn = clipWas; } };
     if(o.Wheels)
     {
+        keepUncut(Sections && Sections->KeepWheels);
         for(int i=0; i<e.Wheels.size(); i++)
         {
             const RoRWheel &w = e.Wheels.at(i);
@@ -1230,6 +1239,7 @@ void GLWidget::DrawRoRVisuals()
                 glDisable(GL_LINE_STIPPLE);
             }
         }
+        keepUncut(false);
     }
 
     /* Axles: line between the centers of the two wheels */
@@ -1450,6 +1460,9 @@ void GLWidget::DrawRoRVisuals()
         QVector<float> verts, colors;
         glEnableClientState(GL_VERTEX_ARRAY);
         glEnableClientState(GL_COLOR_ARRAY);
+        keepUncut(Sections && !Sections->CutMeshes);
+        const QVector<QVector4D> cutBounds = (Sections && clipWas && Sections->CutMeshes) ? Sections->Bounds() : QVector<QVector4D>();
+        if(Sections && clipWas) Sections->CutMeshCount = 0;
         auto drawMesh = [&](const QString &name, const QVector3D &origin, const QVector3D *b, const QVector3D &base, float alpha)
         {
             auto it = NBPointer->RoRMeshes.constFind(name.toLower());
@@ -1457,6 +1470,7 @@ void GLWidget::DrawRoRVisuals()
             const RoRMesh &mesh = it.value();
             glDepthMask(alpha < 0.999f ? GL_FALSE : GL_TRUE);
             const int n = mesh.Positions.size()/3;
+            bool anyIn = false, anyOut = false;
             verts.resize(n*3);
             colors.resize(n*4);
             for(int v=0; v<n; v++)
@@ -1467,11 +1481,18 @@ void GLWidget::DrawRoRVisuals()
                 QVector3D wn = (b[0]*nn[0] + b[1]*nn[1] + b[2]*nn[2]).normalized();
                 float shade = 0.35f + 0.65f*qAbs(QVector3D::dotProduct(wn, LightDir)); //two-sided
                 verts[v*3] = wp.x(); verts[v*3+1] = wp.y(); verts[v*3+2] = wp.z();
+                if(!cutBounds.isEmpty())
+                {
+                    bool in = true;
+                    for(int c=0; c<cutBounds.size() && in; c++) in = QVector3D::dotProduct(cutBounds.at(c).toVector3D(), wp) + cutBounds.at(c).w() >= 0.0f;
+                    (in ? anyIn : anyOut) = true;
+                }
                 colors[v*4] = base.x()*shade; colors[v*4+1] = base.y()*shade; colors[v*4+2] = base.z()*shade; colors[v*4+3] = alpha;
             }
             glVertexPointer(3, GL_FLOAT, 0, verts.constData());
             glColorPointer(4, GL_FLOAT, 0, colors.constData());
             glDrawElements(GL_TRIANGLES, mesh.Indices.size(), GL_UNSIGNED_INT, mesh.Indices.constData());
+            if(anyIn && anyOut && Sections) Sections->CutMeshCount++;
         };
         for(int i=0; i<e.MeshMarkers.size(); i++)
         {
@@ -1484,6 +1505,7 @@ void GLWidget::DrawRoRVisuals()
         }
         if(o.Wheels)
         {
+            keepUncut(Sections && (Sections->KeepWheels || !Sections->CutMeshes));
             /* Placement like RoR (FlexMeshWheel, FlexBody): the axis nodes are
                ordered by the z value in the file, the first wheel node lies at
                Ogre's Vector3::perpendicular() of the axis. Editor axes are a
@@ -1528,6 +1550,7 @@ void GLWidget::DrawRoRVisuals()
         glDisableClientState(GL_COLOR_ARRAY);
         glDisableClientState(GL_VERTEX_ARRAY);
         glDepthMask(GL_TRUE);
+        keepUncut(false);
     }
 
     /* Props and flexbodies: axis cross at the mesh origin (red = mesh X,
@@ -1719,6 +1742,27 @@ void GLWidget::resizeGL(int width, int height)
 
 void GLWidget::mousePressEvent(QMouseEvent *event)
 {
+    //Section handle: drag the active section along its normal
+    if(Sections && (event->buttons() & Qt::LeftButton))
+    {
+        QPointF b, t;
+        if(SectionHandle(b, t))
+        {
+            const QPointF m(event->pos());
+            const QPointF d = t - b;
+            const double len2 = d.x()*d.x() + d.y()*d.y();
+            double u = len2 > 1.0 ? ((m.x() - b.x())*d.x() + (m.y() - b.y())*d.y())/len2 : 0.0;
+            u = qBound(-1.0, u, 1.0);
+            const QPointF c = b + d*u;
+            if(QLineF(c, m).length() < 9.0)
+            {
+                SectionDragging = 1;
+                SectionDragOffset = Sections->Planes.at(Sections->Active).Offset;
+                SectionDragStart = event->pos();
+                return;
+            }
+        }
+    }
     lastPos = event->pos();
     updateGL();
     if (event->buttons() & Qt::LeftButton) {
@@ -2120,6 +2164,29 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
 {
     //Set keyboard focus to this widget, if mouse moves on the widget
     this->setFocus();
+    if(SectionDragging && Sections && Sections->Active >= 0 && Sections->Active < Sections->Planes.size())
+    {
+        //mouse movement along the handle on screen = movement along the normal
+        QPointF b, t;
+        if(SectionHandle(b, t))
+        {
+            SectionPlane &sp = Sections->Planes[Sections->Active];
+            const QPointF d = t - b;
+            const double len = qSqrt(d.x()*d.x() + d.y()*d.y());
+            if(len > 1.0)
+            {
+                const QPointF m = QPointF(event->pos() - SectionDragStart);
+                const float world = HandleLength();
+                double moved = (m.x()*d.x() + m.y()*d.y())/len/len*world;
+                const float step = (event->modifiers() & Qt::ControlModifier) ? 0.001f : 0.0f;
+                float off = SectionDragOffset + float(moved);
+                if(step > 0.0f) off = qRound(off/step)*step;
+                sp.Offset = off;
+            }
+        }
+        updateGL();
+        return;
+    }
     //qDebug() << "hiiri " << event->x() << ", " << event->y();
     HighlightNode = 99999;
     if(AddingBeamsSingle==2)
@@ -2520,6 +2587,13 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
 
 void GLWidget::mouseReleaseEvent(QMouseEvent *event)
 {
+    if(SectionDragging)
+    {
+        SectionDragging = 0;
+        emit SectionChanged();
+        updateGL();
+        return;
+    }
     if(event->button() & Qt::LeftButton)
     {
         if(MovingNodes>0)
@@ -2596,6 +2670,28 @@ void GLWidget::mouseReleaseEvent(QMouseEvent *event)
 /* Mouse wheel Zoom */
 void GLWidget::wheelEvent(QWheelEvent * event)
 {
+    //over the section handle: move the section by one step
+    if(Sections)
+    {
+        QPointF b, t;
+        if(SectionHandle(b, t))
+        {
+            const QPointF m = event->posF();
+            const QPointF d = t - b;
+            const double len2 = d.x()*d.x() + d.y()*d.y();
+            double u = len2 > 1.0 ? ((m.x() - b.x())*d.x() + (m.y() - b.y())*d.y())/len2 : 0.0;
+            u = qBound(-1.0, u, 1.0);
+            if(QLineF(b + d*u, m).length() < 12.0)
+            {
+                const float step = (event->modifiers() & Qt::ControlModifier) ? 0.001f : Sections->Step;
+                Sections->Planes[Sections->Active].Offset += (event->angleDelta().y() > 0 ? step : -step);
+                SectionDragOffset = 0.0f;
+                emit SectionChanged();
+                updateGL();
+                return;
+            }
+        }
+    }
     this->updateGL();
     float NewZoom = ZoomFactor * (1.0f - event->delta()*0.001f);
     if(NewZoom > 0.05f) ZoomFactor = NewZoom;
@@ -3365,6 +3461,8 @@ bool GLWidget::PickAt(const QPoint &pos, int &node, int &beam, int &kind, int &i
     for(int g=0; g<NBPointer->NodeGroups.size(); g++)
         for(int i=0; i<NBPointer->NodeGroups.at(g).NodeAmount; i++, i3++)
             if(i3 < count) visible[i3] = NBPointer->NodeGroups.at(g).draw ? 1 : 0;
+    if(Sections) for(int i=0; i<count; i++)
+        if(visible[i] && !Sections->Visible(QVector3D(NBPointer->Nodes.at(i).locX, NBPointer->Nodes.at(i).locY, NBPointer->Nodes.at(i).locZ), 1e-4f)) visible[i] = 0;
     for(int i=0; i<count; i++)
     {
         const Node &n = NBPointer->Nodes.at(i);
@@ -3924,4 +4022,377 @@ bool GLWidget::LoadObj(QString filename, QVector<float> &vertices)
         else return false;
     }
     else return false;
+}
+
+
+/* ===== Section views ===== */
+
+void GLWidget::SectionClip(bool on)
+{
+    SectionClipOn = on;
+    const QVector<QVector4D> b = Sections ? Sections->Bounds() : QVector<QVector4D>();
+    for(int i=0; i<6; i++)
+    {
+        if(on && i < b.size())
+        {
+            const GLdouble eq[4] = { b.at(i).x(), b.at(i).y(), b.at(i).z(), b.at(i).w() };
+            glClipPlane(GL_CLIP_PLANE0 + i, eq);
+            glEnable(GL_CLIP_PLANE0 + i);
+        }
+        else glDisable(GL_CLIP_PLANE0 + i);
+    }
+}
+
+/* Length of the handle: a part of the size of the vehicle */
+float GLWidget::HandleLength()
+{
+    if(!NBPointer || NBPointer->Nodes.isEmpty()) return 1.0f;
+    QVector3D lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
+    for(int i=0; i<NBPointer->Nodes.size(); i++)
+    {
+        const QVector3D p(NBPointer->Nodes.at(i).locX, NBPointer->Nodes.at(i).locY, NBPointer->Nodes.at(i).locZ);
+        lo = QVector3D(qMin(lo.x(), p.x()), qMin(lo.y(), p.y()), qMin(lo.z(), p.z()));
+        hi = QVector3D(qMax(hi.x(), p.x()), qMax(hi.y(), p.y()), qMax(hi.z(), p.z()));
+    }
+    return qMax(0.2f, (hi - lo).length()*0.15f);
+}
+
+/* Center of a plane section: the middle of the nodes, moved onto the plane */
+static QVector3D SectionCenter(const NodeBeam *nb, const SectionPlane &sp)
+{
+    QVector3D c;
+    if(sp.Type == 2) return (sp.BoxMin + sp.BoxMax)*0.5f;
+    if(nb && !nb->Nodes.isEmpty())
+    {
+        for(int i=0; i<nb->Nodes.size(); i++) c += QVector3D(nb->Nodes.at(i).locX, nb->Nodes.at(i).locY, nb->Nodes.at(i).locZ);
+        c /= float(nb->Nodes.size());
+    }
+    const QVector3D n = sp.Normal.normalized();
+    return c + n*(sp.Offset - QVector3D::dotProduct(n, c));
+}
+
+bool GLWidget::SectionHandle(QPointF &base, QPointF &tip)
+{
+    if(!Sections || !Sections->ToolActive || !Sections->ShowHandle) return false;
+    if(Sections->Active < 0 || Sections->Active >= Sections->Planes.size()) return false;
+    const SectionPlane &sp = Sections->Planes.at(Sections->Active);
+    if(!sp.On || sp.Type == 2) return false;
+    const QVector3D c = SectionCenter(NBPointer, sp);
+    float z1, z2;
+    return ProjectToScreen(c, base, z1) && ProjectToScreen(c + sp.Normal.normalized()*HandleLength(), tip, z2);
+}
+
+static void SectionBasis(const QVector3D &n, QVector3D &u, QVector3D &v)
+{
+    u = QVector3D::crossProduct(n, qAbs(n.z()) < 0.9f ? QVector3D(0, 0, 1) : QVector3D(1, 0, 0)).normalized();
+    v = QVector3D::crossProduct(n, u).normalized();
+}
+
+/* Convex hull (monotone chain) of points in plane coordinates */
+static QVector<QPointF> SectionHull(QVector<QPointF> p)
+{
+    std::sort(p.begin(), p.end(), [](const QPointF &a, const QPointF &b) { return a.x() < b.x() || (a.x() == b.x() && a.y() < b.y()); });
+    if(p.size() < 3) return p;
+    auto cross = [](const QPointF &o, const QPointF &a, const QPointF &b) { return (a.x()-o.x())*(b.y()-o.y()) - (a.y()-o.y())*(b.x()-o.x()); };
+    QVector<QPointF> h(2*p.size());
+    int k = 0;
+    for(int i=0; i<p.size(); i++) { while(k >= 2 && cross(h[k-2], h[k-1], p[i]) <= 0) k--; h[k++] = p[i]; }
+    for(int i=p.size()-2, t=k+1; i>=0; i--) { while(k >= t && cross(h[k-2], h[k-1], p[i]) <= 0) k--; h[k++] = p[i]; }
+    h.resize(k - 1);
+    return h;
+}
+
+/* Points where beams cross one boundary plane (n.p + d = 0), only those
+   that are not cut away by the other planes */
+static QVector<QVector3D> SectionCutPoints(const NodeBeam *nb, const SectionState &st, const QVector4D &b, QVector<int> *beams = nullptr)
+{
+    QVector<QVector3D> out;
+    if(!nb) return out;
+    const QVector3D n = b.toVector3D();
+    for(int i=0; i<nb->Beams.size(); i++)
+    {
+        const int a = nb->Beams.at(i).Node1GlobalID, c = nb->Beams.at(i).Node2GlobalID;
+        if(a < 0 || c < 0 || a >= nb->Nodes.size() || c >= nb->Nodes.size()) continue;
+        const QVector3D p(nb->Nodes.at(a).locX, nb->Nodes.at(a).locY, nb->Nodes.at(a).locZ);
+        const QVector3D q(nb->Nodes.at(c).locX, nb->Nodes.at(c).locY, nb->Nodes.at(c).locZ);
+        const float dp = QVector3D::dotProduct(n, p) + b.w(), dq = QVector3D::dotProduct(n, q) + b.w();
+        if((dp > 0.0f) == (dq > 0.0f) || dp == dq) continue;
+        const QVector3D x = p + (q - p)*(dp/(dp - dq));
+        if(!st.Visible(x, 1e-3f)) continue;
+        out << x;
+        if(beams) *beams << i;
+    }
+    return out;
+}
+
+void GLWidget::DrawSections()
+{
+    if(!Sections || !NBPointer) return;
+    const QVector<QVector4D> bounds = Sections->Bounds();
+    if(bounds.isEmpty()) return;
+    glDisable(GL_LIGHTING);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_DEPTH_TEST);
+    const QColor cap = Sections->CapColor;
+
+    //Ghost: the cut away beams faint and dashed
+    if(Sections->Ghost)
+    {
+        glLineWidth(1.0f);
+        glEnable(GL_LINE_STIPPLE);
+        glLineStipple(2, 0x3333);
+        glColor4f(0.35f, 0.65f, 0.95f, 0.25f);
+        glBegin(GL_LINES);
+        for(int i=0; i<NBPointer->Beams.size(); i++)
+        {
+            const int a = NBPointer->Beams.at(i).Node1GlobalID, c = NBPointer->Beams.at(i).Node2GlobalID;
+            if(a < 0 || c < 0 || a >= NBPointer->Nodes.size() || c >= NBPointer->Nodes.size()) continue;
+            const QVector3D p(NBPointer->Nodes.at(a).locX, NBPointer->Nodes.at(a).locY, NBPointer->Nodes.at(a).locZ);
+            const QVector3D q(NBPointer->Nodes.at(c).locX, NBPointer->Nodes.at(c).locY, NBPointer->Nodes.at(c).locZ);
+            if(Sections->Visible(p) && Sections->Visible(q)) continue;
+            glVertex3f(p.x(), p.y(), p.z()); glVertex3f(q.x(), q.y(), q.z());
+        }
+        glEnd();
+        glDisable(GL_LINE_STIPPLE);
+    }
+
+    //per boundary plane: cap (hull of the cut points) and the cut points
+    QVector3D lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
+    for(int i=0; i<NBPointer->Nodes.size(); i++)
+    {
+        const QVector3D p(NBPointer->Nodes.at(i).locX, NBPointer->Nodes.at(i).locY, NBPointer->Nodes.at(i).locZ);
+        lo = QVector3D(qMin(lo.x(), p.x()), qMin(lo.y(), p.y()), qMin(lo.z(), p.z()));
+        hi = QVector3D(qMax(hi.x(), p.x()), qMax(hi.y(), p.y()), qMax(hi.z(), p.z()));
+    }
+    const QVector3D mid = (lo + hi)*0.5f;
+    const float size = qMax(0.3f, (hi - lo).length()*0.3f);
+    for(int b=0; b<bounds.size(); b++)
+    {
+        const QVector3D n = bounds.at(b).toVector3D();
+        QVector3D u, v;
+        SectionBasis(n, u, v);
+        const QVector<QVector3D> pts = SectionCutPoints(NBPointer, *Sections, bounds.at(b));
+        const QVector3D o = mid - n*(QVector3D::dotProduct(n, mid) + bounds.at(b).w()); //point on the plane
+        if(Sections->Cap && pts.size() >= 3)
+        {
+            QVector<QPointF> p2;
+            for(const QVector3D &p : pts) p2 << QPointF(QVector3D::dotProduct(p - o, u), QVector3D::dotProduct(p - o, v));
+            const QVector<QPointF> hull = SectionHull(p2);
+            static const GLubyte hatch[128] = {
+                0x80,0x80,0x80,0x80, 0x40,0x40,0x40,0x40, 0x20,0x20,0x20,0x20, 0x10,0x10,0x10,0x10,
+                0x08,0x08,0x08,0x08, 0x04,0x04,0x04,0x04, 0x02,0x02,0x02,0x02, 0x01,0x01,0x01,0x01,
+                0x80,0x80,0x80,0x80, 0x40,0x40,0x40,0x40, 0x20,0x20,0x20,0x20, 0x10,0x10,0x10,0x10,
+                0x08,0x08,0x08,0x08, 0x04,0x04,0x04,0x04, 0x02,0x02,0x02,0x02, 0x01,0x01,0x01,0x01,
+                0x80,0x80,0x80,0x80, 0x40,0x40,0x40,0x40, 0x20,0x20,0x20,0x20, 0x10,0x10,0x10,0x10,
+                0x08,0x08,0x08,0x08, 0x04,0x04,0x04,0x04, 0x02,0x02,0x02,0x02, 0x01,0x01,0x01,0x01,
+                0x80,0x80,0x80,0x80, 0x40,0x40,0x40,0x40, 0x20,0x20,0x20,0x20, 0x10,0x10,0x10,0x10,
+                0x08,0x08,0x08,0x08, 0x04,0x04,0x04,0x04, 0x02,0x02,0x02,0x02, 0x01,0x01,0x01,0x01 };
+            glPolygonOffset(-1.0f, -1.0f);
+            glEnable(GL_POLYGON_OFFSET_FILL);
+            glColor4f(cap.redF(), cap.greenF(), cap.blueF(), Sections->Hatch ? 0.9f : 0.35f);
+            if(Sections->Hatch) { glEnable(GL_POLYGON_STIPPLE); glPolygonStipple(hatch); }
+            glBegin(GL_POLYGON);
+            for(const QPointF &h : hull) { const QVector3D w = o + u*h.x() + v*h.y(); glVertex3f(w.x(), w.y(), w.z()); }
+            glEnd();
+            glDisable(GL_POLYGON_STIPPLE);
+            glDisable(GL_POLYGON_OFFSET_FILL);
+            glLineWidth(2.0f*devicePixelRatioF());
+            glColor4f(cap.redF(), cap.greenF(), cap.blueF(), 1.0f);
+            glBegin(GL_LINE_LOOP);
+            for(const QPointF &h : hull) { const QVector3D w = o + u*h.x() + v*h.y(); glVertex3f(w.x(), w.y(), w.z()); }
+            glEnd();
+        }
+        if(Sections->Points && !pts.isEmpty())
+        {
+            glPointSize(7.0f*devicePixelRatioF());
+            glColor4f(cap.redF(), cap.greenF(), cap.blueF(), 1.0f);
+            glDisable(GL_DEPTH_TEST);
+            glBegin(GL_POINTS);
+            for(const QVector3D &p : pts) glVertex3f(p.x(), p.y(), p.z());
+            glEnd();
+            glEnable(GL_DEPTH_TEST);
+        }
+        //the plane: a see-through square (not for boxes)
+        bool boxPlane = false;
+        int k = 0;
+        for(int s=0; s<Sections->Planes.size(); s++)
+        {
+            if(!Sections->Planes.at(s).On) continue;
+            const int nb = Sections->Planes.at(s).Bounds().size();
+            if(b >= k && b < k + nb) boxPlane = Sections->Planes.at(s).Type == 2;
+            k += nb;
+        }
+        if(Sections->ShowPlane && !boxPlane)
+        {
+            glDepthMask(GL_FALSE);
+            glColor4f(0.5f, 0.7f, 0.9f, 0.15f);
+            glBegin(GL_QUADS);
+            const QVector3D c[4] = { o - u*size - v*size, o + u*size - v*size, o + u*size + v*size, o - u*size + v*size };
+            for(int i=0; i<4; i++) glVertex3f(c[i].x(), c[i].y(), c[i].z());
+            glEnd();
+            glDepthMask(GL_TRUE);
+            glLineWidth(1.0f);
+            glColor4f(0.5f, 0.7f, 0.9f, 0.7f);
+            glBegin(GL_LINE_LOOP);
+            for(int i=0; i<4; i++) glVertex3f(c[i].x(), c[i].y(), c[i].z());
+            glEnd();
+        }
+    }
+    //boxes: their edges
+    if(Sections->ShowPlane)
+        for(int s=0; s<Sections->Planes.size(); s++)
+        {
+            const SectionPlane &sp = Sections->Planes.at(s);
+            if(!sp.On || sp.Type != 2) continue;
+            const QVector3D a = sp.BoxMin, z = sp.BoxMax;
+            const QVector3D c[8] = { {a.x(),a.y(),a.z()}, {z.x(),a.y(),a.z()}, {z.x(),z.y(),a.z()}, {a.x(),z.y(),a.z()},
+                                     {a.x(),a.y(),z.z()}, {z.x(),a.y(),z.z()}, {z.x(),z.y(),z.z()}, {a.x(),z.y(),z.z()} };
+            static const int e[24] = {0,1,1,2,2,3,3,0, 4,5,5,6,6,7,7,4, 0,4,1,5,2,6,3,7};
+            glLineWidth(1.5f);
+            glColor4f(0.5f, 0.7f, 0.9f, 0.8f);
+            glBegin(GL_LINES);
+            for(int i=0; i<24; i++) glVertex3f(c[e[i]].x(), c[e[i]].y(), c[e[i]].z());
+            glEnd();
+        }
+
+    //handle of the active section
+    QPointF hb, ht;
+    if(SectionHandle(hb, ht))
+    {
+        const SectionPlane &sp = Sections->Planes.at(Sections->Active);
+        const QVector3D c = SectionCenter(NBPointer, sp), n = sp.Normal.normalized();
+        const float len = HandleLength();
+        glDisable(GL_DEPTH_TEST);
+        glLineWidth(3.0f*devicePixelRatioF());
+        glColor4f(0.15f, 0.45f, 0.9f, 1.0f);
+        RoRArrow(c, n, len);
+        glColor4f(0.15f, 0.45f, 0.9f, 0.45f);
+        glBegin(GL_LINES);
+        glVertex3f(c.x(), c.y(), c.z());
+        const QVector3D back = c - n*len;
+        glVertex3f(back.x(), back.y(), back.z());
+        glEnd();
+        glPointSize(10.0f*devicePixelRatioF());
+        glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+        glBegin(GL_POINTS); glVertex3f(c.x(), c.y(), c.z()); glEnd();
+        //label: position along the normal (axis name for X/Y/Z planes)
+        QString axis = "d";
+        if(qAbs(n.x()) > 0.999f) axis = "X"; else if(qAbs(n.y()) > 0.999f) axis = "Y"; else if(qAbs(n.z()) > 0.999f) axis = "Z";
+        QString t = QString("%1 = %2 m").arg(axis).arg(sp.Offset, 0, 'f', 3);
+        if(SectionDragging) t += QString("  (%1%2)").arg(QString::fromUtf8("Δ ")).arg(sp.Offset - SectionDragOffset, 0, 'f', 3);
+        glColor3f(0.85f, 0.92f, 1.0f);
+        renderText(int(ht.x()) + 10, int(ht.y()) - 6, t, QFont("Arial", 10, QFont::Bold));
+        glEnable(GL_DEPTH_TEST);
+    }
+    if(Sections->ToolActive && !Sections->MeasureText.isEmpty())
+    {
+        glColor3f(0.6f, 0.95f, 0.6f);
+        renderText(10, 40, Sections->MeasureText, QFont("Arial", 11, QFont::Bold));
+    }
+    glLineWidth(1.0f);
+    glPointSize(1.0f);
+}
+
+/* 2D section: view onto the active plane, cut points, beams in the plane, size */
+void GLWidget::DrawSection2D()
+{
+    if(!Sections || !Sections->View2D || !NBPointer) return;
+    if(Sections->Active < 0 || Sections->Active >= Sections->Planes.size()) return;
+    const SectionPlane &sp = Sections->Planes.at(Sections->Active);
+    const QVector<QVector4D> own = sp.Bounds();
+    if(own.isEmpty()) return;
+    const QVector4D b = own.first();
+    const QVector3D n = b.toVector3D();
+    QVector3D u, v;
+    SectionBasis(n, u, v);
+    const QVector<QVector3D> pts = SectionCutPoints(NBPointer, *Sections, b);
+    //beams lying in the plane (both nodes within 1 cm)
+    QVector<QPair<QVector3D,QVector3D>> inPlane;
+    for(int i=0; i<NBPointer->Beams.size(); i++)
+    {
+        const int a = NBPointer->Beams.at(i).Node1GlobalID, c = NBPointer->Beams.at(i).Node2GlobalID;
+        if(a < 0 || c < 0 || a >= NBPointer->Nodes.size() || c >= NBPointer->Nodes.size()) continue;
+        const QVector3D p(NBPointer->Nodes.at(a).locX, NBPointer->Nodes.at(a).locY, NBPointer->Nodes.at(a).locZ);
+        const QVector3D q(NBPointer->Nodes.at(c).locX, NBPointer->Nodes.at(c).locY, NBPointer->Nodes.at(c).locZ);
+        if(qAbs(QVector3D::dotProduct(n, p) + b.w()) < 0.01f && qAbs(QVector3D::dotProduct(n, q) + b.w()) < 0.01f) inPlane << qMakePair(p, q);
+    }
+    QVector<QPointF> p2;
+    for(const QVector3D &p : pts) p2 << QPointF(QVector3D::dotProduct(p, u), QVector3D::dotProduct(p, v));
+    QVector<QPair<QPointF,QPointF>> l2;
+    for(const auto &l : inPlane)
+    {
+        l2 << qMakePair(QPointF(QVector3D::dotProduct(l.first, u), QVector3D::dotProduct(l.first, v)),
+                        QPointF(QVector3D::dotProduct(l.second, u), QVector3D::dotProduct(l.second, v)));
+        p2 << l2.last().first << l2.last().second;
+    }
+    //window
+    const int W = 250, H = 200, X = xWidth - W - 10, Y = 10;
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glOrtho(0, xWidth, yHeight, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glColor4f(0.1f, 0.14f, 0.16f, 0.92f);
+    glBegin(GL_QUADS); glVertex2f(X, Y); glVertex2f(X+W, Y); glVertex2f(X+W, Y+H); glVertex2f(X, Y+H); glEnd();
+    glColor4f(0.35f, 0.42f, 0.45f, 1.0f);
+    glLineWidth(1.0f);
+    glBegin(GL_LINE_LOOP); glVertex2f(X, Y); glVertex2f(X+W, Y); glVertex2f(X+W, Y+H); glVertex2f(X, Y+H); glEnd();
+    QString sizeText;
+    if(!p2.isEmpty())
+    {
+        double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+        for(const QPointF &p : p2) { x0 = qMin(x0, p.x()); x1 = qMax(x1, p.x()); y0 = qMin(y0, p.y()); y1 = qMax(y1, p.y()); }
+        const double sw = qMax(1e-3, x1 - x0), sh = qMax(1e-3, y1 - y0);
+        const double sc = qMin((W - 40)/sw, (H - 60)/sh);
+        const double cx = X + W*0.5, cy = Y + 18 + (H - 40)*0.5;
+        auto map = [&](const QPointF &p) { return QPointF(cx + (p.x() - (x0 + x1)*0.5)*sc, cy - (p.y() - (y0 + y1)*0.5)*sc); };
+        glColor4f(0.8f, 0.85f, 0.88f, 1.0f);
+        glBegin(GL_LINES);
+        for(const auto &l : l2) { const QPointF a = map(l.first), c = map(l.second); glVertex2f(a.x(), a.y()); glVertex2f(c.x(), c.y()); }
+        glEnd();
+        if(pts.size() >= 3)
+        {
+            QVector<QPointF> hp;
+            for(int i=0; i<pts.size(); i++) hp << p2.at(i);
+            const QVector<QPointF> hull = SectionHull(hp);
+            const QColor cap = Sections->CapColor;
+            glColor4f(cap.redF(), cap.greenF(), cap.blueF(), 0.6f);
+            glBegin(GL_LINE_LOOP);
+            for(const QPointF &h : hull) { const QPointF m = map(h); glVertex2f(m.x(), m.y()); }
+            glEnd();
+        }
+        glPointSize(5.0f*devicePixelRatioF());
+        glColor4f(Sections->CapColor.redF(), Sections->CapColor.greenF(), Sections->CapColor.blueF(), 1.0f);
+        glBegin(GL_POINTS);
+        for(int i=0; i<pts.size(); i++) { const QPointF m = map(p2.at(i)); glVertex2f(m.x(), m.y()); }
+        glEnd();
+        glPointSize(1.0f);
+        sizeText = QString("%1 x %2 m").arg(sw, 0, 'f', 3).arg(sh, 0, 'f', 3);
+    }
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glMatrixMode(GL_MODELVIEW);
+    glPopMatrix();
+    glColor3f(0.8f, 0.88f, 0.92f);
+    QString axis = "d";
+    if(qAbs(n.x()) > 0.999f) axis = "X"; else if(qAbs(n.y()) > 0.999f) axis = "Y"; else if(qAbs(n.z()) > 0.999f) axis = "Z";
+    renderText(X + 8, Y + 14, tr("2D section %1 - view on %2").arg(sp.Name, axis), QFont("Arial", 9));
+    glColor3f(0.56f, 0.82f, 0.56f);
+    renderText(X + 8, Y + H - 8, sizeText.isEmpty() ? tr("nothing cut") : QString("%1   %2 points").arg(sizeText).arg(pts.size()), QFont("Arial", 9));
+}
+
+QVector3D GLWidget::ViewDirection()
+{
+    QMatrix4x4 modelview, projection;
+    GetViewMatrices(&modelview, &projection);
+    return (modelview.inverted()*QVector4D(0, 0, -1, 0)).toVector3D().normalized();
 }

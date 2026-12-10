@@ -564,6 +564,7 @@ MainWindow::MainWindow(QWidget *parent) :
     RoRDisplayTab = displayScroll;
     ui->EditorTab->addTab(displayScroll, tr("Display"));
     BuildRoRCreateTabs();
+    BuildSectionTabs();
 
     UpdateRoRAll();
 
@@ -716,6 +717,10 @@ void MainWindow::on_actionNew_triggered()
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->clear();
     CurrentNodeBeam->ClearRoRVisuals();
+    Section.Planes.clear();
+    Section.Active = -1;
+    Section.MeasureText.clear();
+    UpdateSectionUI();
     UpdateRoRAll();
     for(int i=0; i<2; i++)
     {
@@ -2689,6 +2694,7 @@ void MainWindow::PointerSelectClicked()
 void MainWindow::Picked3D(int node, int beam, int kind, int index, int mode)
 {
     NodeBeam *nb = CurrentNodeBeam;
+    if(SectionPicked(node)) return;
     //A dialog waits for a node: fill it in
     if(RoRPendingNodeField)
     {
@@ -4064,6 +4070,7 @@ void MainWindow::UpdateRoRAll()
     UpdateRoRInfo();
     UpdateRoREngine();
     UpdateRoRVehicle();
+    UpdateSectionUI();
     for(int i=0; i<RoRDisplayRefresh.size(); i++) RoRDisplayRefresh.at(i)();
     if(RoRViewSummary) RoRViewSummary->setText(CurrentNodeBeam->RoRVisualSummary());
 }
@@ -5315,6 +5322,25 @@ static QIcon RoRCreateIcon(const QString &name)
         {"jet", "p 4 14 24 14 32 18 24 22 4 22 4 14"},
         {"fusedrag", "c 18 18 9;l 4 18 32 18"},
         {"screw", "l 6 18 16 18;p 16 18 20 10 26 9 30 12;p 16 18 20 26 26 27 30 24"},
+        {"secx", "p 6 10 18 4 30 10 30 26 18 32 6 26 6 10;l 18 2 18 34"},
+        {"secy", "p 6 10 18 4 30 10 30 26 18 32 6 26 6 10;l 3 18 33 18"},
+        {"secz", "p 6 10 18 4 30 10 30 26 18 32 6 26 6 10;l 4 8 32 28"},
+        {"nodes3", "p 4 28 18 6 32 28 4 28;c 4 28 3;c 18 6 3;c 32 28 3"},
+        {"secview", "r 4 8 28 20;l 4 18 32 18"},
+        {"slab", "l 10 4 10 32;l 26 4 26 32;l 10 18 26 18"},
+        {"secbox", "p 8 12 18 6 28 12 28 24 18 30 8 24 8 12;p 8 12 18 18 28 12;l 18 18 18 30"},
+        {"drag", "l 18 4 18 32;l 4 18 32 18;p 14 8 18 4 22 8;p 14 28 18 32 22 28"},
+        {"flip", "l 18 4 18 32;p 14 12 6 18 14 24;p 22 12 30 18 22 24"},
+        {"secrotate", "p 28 18 26 25 18 28 10 25 8 18 10 11 18 8 24 10;p 24 4 24 10 30 10"},
+        {"cap", "r 6 6 24 24;l 6 6 30 30"},
+        {"hatch", "r 6 6 24 24;l 6 14 14 6;l 6 22 22 6;l 6 30 30 6;l 14 30 30 14;l 22 30 30 22"},
+        {"points", "l 18 2 18 34;c 18 9 3;c 18 20 3;c 18 29 3;l 6 6 30 12;l 4 22 32 18"},
+        {"ghost", "p 8 12 18 6 28 12 28 24 18 30 8 24 8 12;l 18 6 18 30"},
+        {"plane", "p 4 24 14 10 32 10 22 24 4 24"},
+        {"view2d", "r 4 4 28 28;p 10 24 16 14 20 20 26 8"},
+        {"measure", "p 4 26 26 4 32 10 10 32 4 26;l 10 20 13 23;l 14 16 17 19;l 18 12 21 15"},
+        {"secselect", "l 18 2 18 34;r 6 8 8 8;r 22 20 8 8"},
+        {"export", "p 6 6 22 6 30 14 30 30 6 30 6 6;l 18 14 18 26;p 13 21 18 26 23 21"},
     };
     QPixmap pm(64, 64);
     pm.fill(Qt::transparent);
@@ -5544,6 +5570,538 @@ void MainWindow::FinishRoRCreate()
     UndoCheckpoint();
     if(index >= 0) SelectRoRElement(kind, index, false);
     RefreshGLViews();
+}
+
+/* ===== Tab "Section": cut the 3D view like the section tool of Creo View ===== */
+
+static QVector3D SectionNodeCenter(const NodeBeam *nb)
+{
+    QVector3D c;
+    if(!nb || nb->Nodes.isEmpty()) return c;
+    for(int i=0; i<nb->Nodes.size(); i++) c += QVector3D(nb->Nodes.at(i).locX, nb->Nodes.at(i).locY, nb->Nodes.at(i).locZ);
+    return c/float(nb->Nodes.size());
+}
+
+void MainWindow::BuildSectionTabs()
+{
+    for(int i=0; i<2; i++)
+    {
+        glWidgetViews[i]->Sections = &Section;
+        QObject::connect(glWidgetViews[i], &GLWidget::SectionChanged, this, [this]() { UpdateSectionUI(); });
+    }
+    /* Top tab: tool bar in groups */
+    SectionTopPage = new QWidget;
+    QHBoxLayout *row = new QHBoxLayout(SectionTopPage);
+    row->setContentsMargins(4, 2, 4, 0);
+    row->setSpacing(6);
+    auto tool = [this](const QString &key, const QString &text, const QString &icon, const QString &tip, bool checkable) -> QToolButton*
+    {
+        QToolButton *b = new QToolButton;
+        b->setText(text);
+        b->setIcon(RoRCreateIcon(icon));
+        b->setIconSize(QSize(30, 30));
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        b->setCheckable(checkable);
+        b->setMinimumWidth(qMax(58, b->fontMetrics().horizontalAdvance(text) + 14));
+        b->setToolTip(tip);
+        SectionButtons.insert(key, b);
+        return b;
+    };
+    auto group = [row](const QString &title, const QList<QWidget*> &widgets)
+    {
+        QVBoxLayout *g = new QVBoxLayout;
+        g->setSpacing(1);
+        QHBoxLayout *h = new QHBoxLayout;
+        h->setSpacing(3);
+        for(QWidget *w : widgets) h->addWidget(w);
+        g->addLayout(h);
+        QLabel *l = new QLabel(title);
+        l->setAlignment(Qt::AlignCenter);
+        l->setStyleSheet("color: #666; border-top: 1px solid #d6d6d6;");
+        g->addWidget(l);
+        row->addLayout(g);
+        QFrame *sep = new QFrame;
+        sep->setFrameShape(QFrame::VLine);
+        sep->setFrameShadow(QFrame::Sunken);
+        row->addWidget(sep);
+    };
+    group(tr("Create"), {
+        tool("x", "X", "secx", tr("Section plane across X"), false),
+        tool("y", "Y", "secy", tr("Section plane across Y"), false),
+        tool("z", "Z", "secz", tr("Section plane across Z"), false),
+        tool("nodes3", tr("3 nodes"), "nodes3", tr("Section plane through 3 nodes (click them in 3D)"), false),
+        tool("view", tr("View"), "secview", tr("Section plane across the viewing direction"), false),
+        tool("slab", tr("Slab"), "slab", tr("Two parallel planes: only what lies between stays visible"), false),
+        tool("box", tr("Box"), "secbox", tr("Section box around the selected nodes"), false) });
+
+    //offset, step, angle, thickness
+    QWidget *values = new QWidget;
+    QGridLayout *vg = new QGridLayout(values);
+    vg->setContentsMargins(0, 0, 0, 0);
+    vg->setVerticalSpacing(1);
+    SectionOffsetEdit = new QLineEdit("0.000");
+    SectionOffsetEdit->setMaximumWidth(80);
+    SectionSlider = new QSlider(Qt::Horizontal);
+    SectionSlider->setRange(0, 1000);
+    SectionSlider->setMinimumWidth(140);
+    SectionStepEdit = new QLineEdit("0.05");
+    SectionStepEdit->setMaximumWidth(50);
+    SectionAngleEdit = new QLineEdit("15");
+    SectionAngleEdit->setMaximumWidth(40);
+    SectionThickEdit = new QLineEdit("0.20");
+    SectionThickEdit->setMaximumWidth(50);
+    vg->addWidget(new QLabel(tr("Offset")), 0, 0); vg->addWidget(SectionOffsetEdit, 0, 1); vg->addWidget(new QLabel("m"), 0, 2);
+    vg->addWidget(SectionSlider, 1, 0, 1, 6);
+    vg->addWidget(new QLabel(tr("Step")), 2, 0); vg->addWidget(SectionStepEdit, 2, 1);
+    vg->addWidget(new QLabel(tr("Angle")), 2, 2); vg->addWidget(SectionAngleEdit, 2, 3);
+    vg->addWidget(new QLabel(tr("Slab")), 0, 3); vg->addWidget(SectionThickEdit, 0, 4); vg->addWidget(new QLabel("m"), 0, 5);
+    group(tr("Edit"), {
+        tool("drag", tr("Drag"), "drag", tr("Handle in the 3D view: drag it, or the mouse wheel over it (Ctrl = 1 mm)"), true),
+        tool("flip", tr("Flip"), "flip", tr("Show the other side"), false),
+        tool("rotate", tr("Rotate"), "secrotate", tr("Tilt the plane by the angle"), false),
+        values });
+    group(tr("Display"), {
+        tool("cap", tr("Cap"), "cap", tr("Fill the cut (outline of the cut points)"), true),
+        tool("hatch", tr("Hatch"), "hatch", tr("Hatch the cut"), true),
+        tool("points", tr("Cut points"), "points", tr("Mark where beams cross the plane"), true),
+        tool("ghost", tr("Ghost"), "ghost", tr("Show the cut away beams faint"), true),
+        tool("plane", tr("Plane"), "plane", tr("Show the section plane"), true) });
+    group(tr("Tools"), {
+        tool("view2d", tr("2D section"), "view2d", tr("Small 2D view onto the active section"), true),
+        tool("measure", tr("Measure"), "measure", tr("Distance between two nodes (also in the plane)"), false),
+        tool("select", tr("Select"), "secselect", tr("Select the beams that are cut"), false),
+        tool("export", tr("Export"), "export", tr("Save the cut points as CSV"), false) });
+    row->addStretch();
+    const int at = ui->EditorTab->indexOf(RoRDisplayTab);
+    ui->EditorTab->insertTab(at < 0 ? ui->EditorTab->count() : at, SectionTopPage, tr("Section"));
+
+    /* Left tab: list, values at the cut, options */
+    SectionLeftPage = new QWidget;
+    QVBoxLayout *lv = new QVBoxLayout(SectionLeftPage);
+    lv->setContentsMargins(6, 6, 6, 6);
+    QLabel *t = new QLabel("<b>" + tr("Sections") + "</b>");
+    lv->addWidget(t);
+    SectionList = new QTreeWidget;
+    SectionList->setHeaderLabels(QStringList() << tr("Name") << tr("Plane") << tr("Side"));
+    SectionList->setRootIsDecorated(false);
+    SectionList->setMaximumHeight(140);
+    lv->addWidget(SectionList);
+    QHBoxLayout *lb = new QHBoxLayout;
+    QPushButton *bNew = new QPushButton(tr("New"));
+    QPushButton *bDel = new QPushButton(tr("Delete"));
+    QPushButton *bOff = new QPushButton(tr("All off"));
+    lb->addWidget(bNew); lb->addWidget(bDel); lb->addWidget(bOff); lb->addStretch();
+    lv->addLayout(lb);
+    lv->addWidget(new QLabel("<b>" + tr("At the cut") + "</b>"));
+    SectionStats = new QLabel;
+    SectionStats->setTextFormat(Qt::RichText);
+    lv->addWidget(SectionStats);
+    QHBoxLayout *ls = new QHBoxLayout;
+    QPushButton *selBeams = new QPushButton(tr("Select cut beams"));
+    QPushButton *selNodes = new QPushButton(tr("Select visible nodes"));
+    ls->addWidget(selBeams); ls->addWidget(selNodes); ls->addStretch();
+    lv->addLayout(ls);
+    lv->addWidget(new QLabel("<b>" + tr("Options") + "</b>"));
+    QCheckBox *cutMeshes = new QCheckBox(tr("Cut meshes too"));
+    cutMeshes->setChecked(Section.CutMeshes);
+    QCheckBox *keepWheels = new QCheckBox(tr("Do not cut wheels"));
+    keepWheels->setChecked(Section.KeepWheels);
+    lv->addWidget(cutMeshes);
+    lv->addWidget(keepWheels);
+    QHBoxLayout *lc = new QHBoxLayout;
+    lc->addWidget(new QLabel(tr("Cap color")));
+    QPushButton *capColor = new QPushButton;
+    capColor->setFixedSize(40, 18);
+    capColor->setStyleSheet(QString("background: %1; border: 1px solid #888;").arg(Section.CapColor.name()));
+    lc->addWidget(capColor);
+    lc->addStretch();
+    lv->addLayout(lc);
+    QLabel *note = new QLabel(tr("<small>Sections cut the 3D views (not the orthographic views). "
+                                 "Hidden nodes cannot be picked.</small>"));
+    note->setWordWrap(true);
+    lv->addWidget(note);
+    lv->addStretch();
+    ui->tabWidget->addTab(SectionLeftPage, tr("Section"));
+
+    /* Actions */
+    auto refresh = [this]() { UpdateSectionUI(); RefreshGLViews(); };
+    auto active = [this]() -> SectionPlane* { return (Section.Active >= 0 && Section.Active < Section.Planes.size()) ? &Section.Planes[Section.Active] : nullptr; };
+    auto add = [this, refresh](SectionPlane sp)
+    {
+        //OpenGL has 6 clip planes: switch older sections off when needed
+        int used = sp.Bounds().size();
+        for(int i=Section.Planes.size()-1; i>=0; i--)
+        {
+            if(!Section.Planes.at(i).On) continue;
+            if(used + Section.Planes.at(i).Bounds().size() > 6) Section.Planes[i].On = false;
+            else used += Section.Planes.at(i).Bounds().size();
+        }
+        int n = Section.Planes.size() + 1;
+        sp.Name = (sp.Type == 1 ? tr("Slab %1") : sp.Type == 2 ? tr("Box %1") : tr("Section %1")).arg(n);
+        Section.Planes.append(sp);
+        Section.Active = Section.Planes.size() - 1;
+        refresh();
+    };
+    auto axisPlane = [this, add](const QVector3D &n)
+    {
+        SectionPlane sp;
+        sp.Normal = n;
+        sp.Offset = QVector3D::dotProduct(n, SectionNodeCenter(CurrentNodeBeam));
+        add(sp);
+    };
+    QObject::connect(SectionButtons["x"], &QToolButton::clicked, this, [axisPlane]() { axisPlane(QVector3D(1, 0, 0)); });
+    QObject::connect(SectionButtons["y"], &QToolButton::clicked, this, [axisPlane]() { axisPlane(QVector3D(0, 1, 0)); });
+    QObject::connect(SectionButtons["z"], &QToolButton::clicked, this, [axisPlane]() { axisPlane(QVector3D(0, 0, 1)); });
+    QObject::connect(bNew, &QPushButton::clicked, this, [axisPlane]() { axisPlane(QVector3D(0, 0, 1)); });
+    QObject::connect(SectionButtons["view"], &QToolButton::clicked, this, [this, add]()
+    {
+        SectionPlane sp;
+        sp.Normal = -glWidgetViews[0]->ViewDirection();
+        sp.Offset = QVector3D::dotProduct(sp.Normal, SectionNodeCenter(CurrentNodeBeam));
+        add(sp);
+    });
+    QObject::connect(SectionButtons["nodes3"], &QToolButton::clicked, this, [this]()
+    {
+        SectionPickMode = 1;
+        SectionPicks.clear();
+        for(int v=0; v<2; v++) glWidgetViews[v]->PointerSelect = true;
+        SetViewsOverlay(tr("Section through 3 nodes: click node 1"));
+    });
+    QObject::connect(SectionButtons["slab"], &QToolButton::clicked, this, [this, add, active]()
+    {
+        SectionPlane sp;
+        if(SectionPlane *a = active()) { sp.Normal = a->Normal; sp.Offset = a->Offset; }
+        else sp.Offset = SectionNodeCenter(CurrentNodeBeam).z();
+        sp.Type = 1;
+        sp.Thickness = qMax(0.001f, SectionThickEdit->text().toFloat());
+        add(sp);
+    });
+    QObject::connect(SectionButtons["box"], &QToolButton::clicked, this, [this, add]()
+    {
+        NodeBeam *nb = CurrentNodeBeam;
+        if(nb->Nodes.isEmpty()) return;
+        QVector<int> idx = nb->SelectedNodes;
+        bool all = idx.isEmpty();
+        if(all) for(int i=0; i<nb->Nodes.size(); i++) idx << i;
+        QVector3D lo(1e9f, 1e9f, 1e9f), hi(-1e9f, -1e9f, -1e9f);
+        for(int i : idx)
+        {
+            if(i < 0 || i >= nb->Nodes.size()) continue;
+            const QVector3D p(nb->Nodes.at(i).locX, nb->Nodes.at(i).locY, nb->Nodes.at(i).locZ);
+            lo = QVector3D(qMin(lo.x(), p.x()), qMin(lo.y(), p.y()), qMin(lo.z(), p.z()));
+            hi = QVector3D(qMax(hi.x(), p.x()), qMax(hi.y(), p.y()), qMax(hi.z(), p.z()));
+        }
+        if(all) { const QVector3D c = (lo + hi)*0.5f, h = (hi - lo)*0.25f; lo = c - h; hi = c + h; }
+        const QVector3D m(0.05f, 0.05f, 0.05f);
+        SectionPlane sp;
+        sp.Type = 2;
+        sp.BoxMin = lo - m;
+        sp.BoxMax = hi + m;
+        add(sp);
+    });
+    QObject::connect(SectionButtons["flip"], &QToolButton::clicked, this, [active, refresh]()
+    {
+        if(SectionPlane *a = active()) { a->Flip = !a->Flip; refresh(); }
+    });
+    QObject::connect(SectionButtons["rotate"], &QToolButton::clicked, this, [this, active, refresh]()
+    {
+        SectionPlane *a = active();
+        if(!a || a->Type == 2) return;
+        const QVector3D c = SectionNodeCenter(CurrentNodeBeam);
+        const QVector3D n = a->Normal.normalized();
+        const QVector3D onPlane = c + n*(a->Offset - QVector3D::dotProduct(n, c));
+        const QVector3D axis = qAbs(n.z()) > 0.9f ? QVector3D(1, 0, 0) : QVector3D(0, 0, 1);
+        a->Normal = QQuaternion::fromAxisAndAngle(axis, SectionAngleEdit->text().toFloat()).rotatedVector(n).normalized();
+        a->Offset = QVector3D::dotProduct(a->Normal, onPlane);
+        refresh();
+    });
+    QObject::connect(SectionOffsetEdit, &QLineEdit::editingFinished, this, [this, active, refresh]()
+    {
+        bool ok;
+        const float v = SectionOffsetEdit->text().toFloat(&ok);
+        if(SectionPlane *a = active()) if(ok) { a->Offset = v; refresh(); }
+    });
+    QObject::connect(SectionThickEdit, &QLineEdit::editingFinished, this, [this, active, refresh]()
+    {
+        const float v = SectionThickEdit->text().toFloat();
+        if(SectionPlane *a = active()) if(a->Type == 1 && v > 0.0f) { a->Thickness = v; refresh(); }
+    });
+    QObject::connect(SectionStepEdit, &QLineEdit::editingFinished, this, [this]()
+    {
+        const float v = SectionStepEdit->text().toFloat();
+        if(v > 0.0f) Section.Step = v;
+    });
+    QObject::connect(SectionSlider, &QSlider::valueChanged, this, [this, active]()
+    {
+        SectionPlane *a = active();
+        if(!a || SectionSliderBusy) return;
+        a->Offset = SectionSliderMin + (SectionSliderMax - SectionSliderMin)*SectionSlider->value()/1000.0f;
+        SectionOffsetEdit->setText(QString::number(a->Offset, 'f', 3));
+        RefreshGLViews();
+    });
+    QObject::connect(SectionSlider, &QSlider::sliderReleased, this, [this]() { UpdateSectionUI(); });
+    //display switches
+    struct Flag { const char *key; bool SectionState::*member; };
+    const Flag flags[] = { {"drag", &SectionState::ShowHandle}, {"cap", &SectionState::Cap}, {"hatch", &SectionState::Hatch},
+                           {"points", &SectionState::Points}, {"ghost", &SectionState::Ghost}, {"plane", &SectionState::ShowPlane},
+                           {"view2d", &SectionState::View2D} };
+    for(const Flag &f : flags)
+    {
+        QToolButton *b = SectionButtons.value(f.key);
+        bool SectionState::*m = f.member;
+        b->setChecked(Section.*m);
+        QObject::connect(b, &QToolButton::toggled, this, [this, m](bool on) { Section.*m = on; RefreshGLViews(); });
+    }
+    QObject::connect(SectionButtons["measure"], &QToolButton::clicked, this, [this]()
+    {
+        SectionPickMode = 2;
+        SectionPicks.clear();
+        for(int v=0; v<2; v++) glWidgetViews[v]->PointerSelect = true;
+        SetViewsOverlay(tr("Measure: click node 1"));
+    });
+    //cut beams (over all boundary planes)
+    auto cutBeams = [this]() -> QVector<int>
+    {
+        NodeBeam *nb = CurrentNodeBeam;
+        QVector<int> out;
+        const QVector<QVector4D> bounds = Section.Bounds();
+        for(int i=0; i<nb->Beams.size(); i++)
+        {
+            const int a = nb->Beams.at(i).Node1GlobalID, c = nb->Beams.at(i).Node2GlobalID;
+            if(a < 0 || c < 0 || a >= nb->Nodes.size() || c >= nb->Nodes.size()) continue;
+            const QVector3D p(nb->Nodes.at(a).locX, nb->Nodes.at(a).locY, nb->Nodes.at(a).locZ);
+            const QVector3D q(nb->Nodes.at(c).locX, nb->Nodes.at(c).locY, nb->Nodes.at(c).locZ);
+            for(const QVector4D &b : bounds)
+            {
+                const float dp = QVector3D::dotProduct(b.toVector3D(), p) + b.w(), dq = QVector3D::dotProduct(b.toVector3D(), q) + b.w();
+                if((dp > 0.0f) == (dq > 0.0f) || dp == dq) continue;
+                const QVector3D x = p + (q - p)*(dp/(dp - dq));
+                if(Section.Visible(x, 1e-3f)) { out << i; break; }
+            }
+        }
+        return out;
+    };
+    SectionCutBeams = cutBeams;
+    auto selectCut = [this, cutBeams]()
+    {
+        CurrentNodeBeam->SelectedBeams = cutBeams();
+        SetViewsOverlay(tr("%1 cut beams selected").arg(CurrentNodeBeam->SelectedBeams.size()));
+        RefreshGLViews();
+    };
+    QObject::connect(SectionButtons["select"], &QToolButton::clicked, this, selectCut);
+    QObject::connect(selBeams, &QPushButton::clicked, this, selectCut);
+    QObject::connect(selNodes, &QPushButton::clicked, this, [this]()
+    {
+        NodeBeam *nb = CurrentNodeBeam;
+        nb->SelectedNodes.clear();
+        for(int i=0; i<nb->Nodes.size(); i++)
+            if(Section.Visible(QVector3D(nb->Nodes.at(i).locX, nb->Nodes.at(i).locY, nb->Nodes.at(i).locZ), 1e-4f)) nb->SelectedNodes << i;
+        SetViewsOverlay(tr("%1 visible nodes selected").arg(nb->SelectedNodes.size()));
+        RefreshGLViews();
+    });
+    QObject::connect(SectionButtons["export"], &QToolButton::clicked, this, [this]()
+    {
+        NodeBeam *nb = CurrentNodeBeam;
+        const QVector<QVector4D> bounds = Section.Bounds();
+        if(bounds.isEmpty()) { SetViewsOverlay(tr("No section is on")); return; }
+        const QString file = QFileDialog::getSaveFileName(this, tr("Export section"), QString(), tr("CSV (*.csv)"));
+        if(file.isEmpty()) return;
+        QFile f(file);
+        if(!f.open(QIODevice::WriteOnly | QIODevice::Text)) return;
+        QTextStream out(&f);
+        out << "plane;x;y;z;beam;node1;node2\n";
+        for(int b=0; b<bounds.size(); b++)
+            for(int i=0; i<nb->Beams.size(); i++)
+            {
+                const int a = nb->Beams.at(i).Node1GlobalID, c = nb->Beams.at(i).Node2GlobalID;
+                if(a < 0 || c < 0 || a >= nb->Nodes.size() || c >= nb->Nodes.size()) continue;
+                const QVector3D p(nb->Nodes.at(a).locX, nb->Nodes.at(a).locY, nb->Nodes.at(a).locZ);
+                const QVector3D q(nb->Nodes.at(c).locX, nb->Nodes.at(c).locY, nb->Nodes.at(c).locZ);
+                const float dp = QVector3D::dotProduct(bounds.at(b).toVector3D(), p) + bounds.at(b).w();
+                const float dq = QVector3D::dotProduct(bounds.at(b).toVector3D(), q) + bounds.at(b).w();
+                if((dp > 0.0f) == (dq > 0.0f) || dp == dq) continue;
+                const QVector3D x = p + (q - p)*(dp/(dp - dq));
+                if(!Section.Visible(x, 1e-3f)) continue;
+                out << b + 1 << ";" << x.x() << ";" << x.y() << ";" << x.z() << ";" << i << ";"
+                    << nb->Nodes.at(a).NodeName << ";" << nb->Nodes.at(c).NodeName << "\n";
+            }
+        SetViewsOverlay(tr("Section exported: %1").arg(QFileInfo(file).fileName()));
+    });
+    //list
+    QObject::connect(SectionList, &QTreeWidget::itemChanged, this, [this, refresh](QTreeWidgetItem *item, int)
+    {
+        const int i = SectionList->indexOfTopLevelItem(item);
+        if(i < 0 || i >= Section.Planes.size() || SectionSliderBusy) return;
+        const bool on = item->checkState(0) == Qt::Checked;
+        if(on == Section.Planes.at(i).On) return;
+        Section.Planes[i].On = on;
+        if(on && Section.Bounds().size() < [&]() { int n = 0; for(const SectionPlane &p : Section.Planes) if(p.On) n += p.Bounds().size(); return n; }())
+        {
+            Section.Planes[i].On = false;
+            SetViewsOverlay(tr("At most 6 clip planes (a box uses 6, a slab 2)"));
+        }
+        refresh();
+    });
+    QObject::connect(SectionList, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item)
+    {
+        const int i = SectionList->indexOfTopLevelItem(item);
+        if(i < 0 || SectionSliderBusy) return;
+        Section.Active = i;
+        UpdateSectionUI();
+        RefreshGLViews();
+    });
+    QObject::connect(bDel, &QPushButton::clicked, this, [this, refresh]()
+    {
+        if(Section.Active < 0 || Section.Active >= Section.Planes.size()) return;
+        Section.Planes.removeAt(Section.Active);
+        Section.Active = Section.Planes.size() - 1;
+        refresh();
+    });
+    QObject::connect(bOff, &QPushButton::clicked, this, [this, refresh]()
+    {
+        for(int i=0; i<Section.Planes.size(); i++) Section.Planes[i].On = false;
+        refresh();
+    });
+    QObject::connect(cutMeshes, &QCheckBox::toggled, this, [this](bool on) { Section.CutMeshes = on; RefreshGLViews(); });
+    QObject::connect(keepWheels, &QCheckBox::toggled, this, [this](bool on) { Section.KeepWheels = on; RefreshGLViews(); });
+    QObject::connect(capColor, &QPushButton::clicked, this, [this, capColor]()
+    {
+        const QColor c = ColorWheelDialog::getColor(Section.CapColor, this, tr("Cap color"), false);
+        if(!c.isValid()) return;
+        Section.CapColor = c;
+        capColor->setStyleSheet(QString("background: %1; border: 1px solid #888;").arg(c.name()));
+        RefreshGLViews();
+    });
+    //tab open: handle and labels, left tab "Section"
+    QObject::connect(ui->EditorTab, &QTabWidget::currentChanged, this, [this](int)
+    {
+        const bool on = ui->EditorTab->currentWidget() == SectionTopPage;
+        if(on == Section.ToolActive) return;
+        Section.ToolActive = on;
+        if(on) { ui->tabWidget->setCurrentWidget(SectionLeftPage); UpdateSectionUI(); }
+        RefreshGLViews();
+    });
+    UpdateSectionUI();
+}
+
+/* Node picked in 3D for "3 nodes" or "Measure" */
+bool MainWindow::SectionPicked(int node)
+{
+    if(!SectionPickMode) return false;
+    NodeBeam *nb = CurrentNodeBeam;
+    if(node >= 0 && node < nb->Nodes.size() && !SectionPicks.contains(node)) SectionPicks << node;
+    const int need = SectionPickMode == 1 ? 3 : 2;
+    auto pos = [nb](int i) { return QVector3D(nb->Nodes.at(i).locX, nb->Nodes.at(i).locY, nb->Nodes.at(i).locZ); };
+    if(SectionPicks.size() < need)
+    {
+        SetViewsOverlay((SectionPickMode == 1 ? tr("Section through 3 nodes: click node %1") : tr("Measure: click node %1")).arg(SectionPicks.size() + 1));
+        return true;
+    }
+    for(int v=0; v<2; v++) glWidgetViews[v]->PointerSelect = false;
+    if(SectionPickMode == 1)
+    {
+        const QVector3D a = pos(SectionPicks.at(0)), b = pos(SectionPicks.at(1)), c = pos(SectionPicks.at(2));
+        QVector3D n = QVector3D::crossProduct(b - a, c - a);
+        if(n.lengthSquared() < 1e-12f) SetViewsOverlay(tr("The 3 nodes lie on one line"));
+        else
+        {
+            SectionPlane sp;
+            sp.Normal = n.normalized();
+            sp.Offset = QVector3D::dotProduct(sp.Normal, a);
+            sp.Name = tr("Section %1").arg(Section.Planes.size() + 1);
+            int used = sp.Bounds().size();
+            for(int i=Section.Planes.size()-1; i>=0; i--)
+            {
+                if(!Section.Planes.at(i).On) continue;
+                if(used + Section.Planes.at(i).Bounds().size() > 6) Section.Planes[i].On = false;
+                else used += Section.Planes.at(i).Bounds().size();
+            }
+            Section.Planes.append(sp);
+            Section.Active = Section.Planes.size() - 1;
+            SetViewsOverlay(tr("Section through %1, %2, %3").arg(nb->Nodes.at(SectionPicks.at(0)).NodeName,
+                            nb->Nodes.at(SectionPicks.at(1)).NodeName, nb->Nodes.at(SectionPicks.at(2)).NodeName));
+        }
+    }
+    else
+    {
+        const QVector3D a = pos(SectionPicks.at(0)), b = pos(SectionPicks.at(1));
+        QString t = tr("Distance %1 - %2: %3 m").arg(nb->Nodes.at(SectionPicks.at(0)).NodeName, nb->Nodes.at(SectionPicks.at(1)).NodeName)
+                    .arg((b - a).length(), 0, 'f', 3);
+        if(Section.Active >= 0 && Section.Active < Section.Planes.size() && Section.Planes.at(Section.Active).Type != 2)
+        {
+            const QVector3D n = Section.Planes.at(Section.Active).Normal.normalized();
+            const QVector3D d = (b - a) - n*QVector3D::dotProduct(b - a, n);
+            t += tr("  (in the plane %1 m, across %2 m)").arg(d.length(), 0, 'f', 3).arg(qAbs(QVector3D::dotProduct(b - a, n)), 0, 'f', 3);
+        }
+        Section.MeasureText = t;
+        SetViewsOverlay(QString());
+    }
+    SectionPickMode = 0;
+    SectionPicks.clear();
+    UpdateSectionUI();
+    RefreshGLViews();
+    return true;
+}
+
+void MainWindow::UpdateSectionUI()
+{
+    if(!SectionList) return;
+    NodeBeam *nb = CurrentNodeBeam;
+    SectionSliderBusy = true;
+    SectionList->clear();
+    for(int i=0; i<Section.Planes.size(); i++)
+    {
+        const SectionPlane &sp = Section.Planes.at(i);
+        const QVector3D n = sp.Normal.normalized();
+        QString axis = "n";
+        if(qAbs(n.x()) > 0.999f) axis = "X"; else if(qAbs(n.y()) > 0.999f) axis = "Y"; else if(qAbs(n.z()) > 0.999f) axis = "Z";
+        QString plane = sp.Type == 2 ? tr("box") : sp.Type == 1 ? QString("%1 %2 %3%4").arg(axis).arg(sp.Offset, 0, 'f', 3).arg(QString::fromUtf8("±")).arg(sp.Thickness*0.5f, 0, 'f', 2)
+                                                         : QString("%1 %2").arg(axis).arg(sp.Offset, 0, 'f', 3);
+        QTreeWidgetItem *it = new QTreeWidgetItem(QStringList() << sp.Name << plane << (sp.Type == 0 ? (sp.Flip ? "+" : "-") : tr("inside")));
+        it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
+        it->setCheckState(0, sp.On ? Qt::Checked : Qt::Unchecked);
+        SectionList->addTopLevelItem(it);
+        if(i == Section.Active) SectionList->setCurrentItem(it);
+    }
+    //offset and slider of the active section
+    if(Section.Active >= 0 && Section.Active < Section.Planes.size() && Section.Planes.at(Section.Active).Type != 2)
+    {
+        const SectionPlane &sp = Section.Planes.at(Section.Active);
+        float lo = 1e9f, hi = -1e9f;
+        for(int i=0; i<nb->Nodes.size(); i++)
+        {
+            const float d = QVector3D::dotProduct(sp.Normal.normalized(), QVector3D(nb->Nodes.at(i).locX, nb->Nodes.at(i).locY, nb->Nodes.at(i).locZ));
+            lo = qMin(lo, d); hi = qMax(hi, d);
+        }
+        if(lo > hi) { lo = -1.0f; hi = 1.0f; }
+        SectionSliderMin = qMin(lo - 0.1f, sp.Offset);
+        SectionSliderMax = qMax(hi + 0.1f, sp.Offset);
+        SectionSlider->setEnabled(true);
+        SectionSlider->setValue(qRound((sp.Offset - SectionSliderMin)/qMax(1e-6f, SectionSliderMax - SectionSliderMin)*1000.0f));
+        SectionOffsetEdit->setText(QString::number(sp.Offset, 'f', 3));
+        if(sp.Type == 1) SectionThickEdit->setText(QString::number(sp.Thickness, 'f', 3));
+    }
+    else SectionSlider->setEnabled(false);
+    SectionSliderBusy = false;
+    //values at the cut
+    int inPlane = 0, visible = 0;
+    const QVector<QVector4D> bounds = Section.Bounds();
+    for(int i=0; i<nb->Nodes.size(); i++)
+    {
+        const QVector3D p(nb->Nodes.at(i).locX, nb->Nodes.at(i).locY, nb->Nodes.at(i).locZ);
+        if(Section.Visible(p, 1e-4f)) visible++;
+        for(const QVector4D &b : bounds) if(qAbs(QVector3D::dotProduct(b.toVector3D(), p) + b.w()) <= 0.01f) { inPlane++; break; }
+    }
+    const int cut = SectionCutBeams ? SectionCutBeams().size() : 0;
+    SectionStats->setText(QString("<table cellspacing=2>"
+        "<tr><td>%1</td><td align=right><b>%2</b></td></tr>"
+        "<tr><td>%3</td><td align=right><b>%4</b></td></tr>"
+        "<tr><td>%5</td><td align=right><b>%6 / %7</b></td></tr>"
+        "<tr><td>%8</td><td align=right><b>%9</b></td></tr></table>")
+        .arg(tr("Cut beams")).arg(cut)
+        .arg(tr("Nodes in the plane (%1 1 cm)").arg(QString::fromUtf8("±"))).arg(inPlane)
+        .arg(tr("Visible nodes")).arg(visible).arg(nb->Nodes.size())
+        .arg(tr("Cut meshes")).arg(bounds.isEmpty() ? 0 : Section.CutMeshCount));
 }
 
 /* Left tab "Vehicle": the general values of the RoR file */

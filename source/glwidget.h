@@ -152,6 +152,17 @@ public:
     bool PickAt(const QPoint &pos, int &node, int &beam, int &kind, int &index);
     //RoR element under the mouse (kind see RoRElementKind)
     bool PreferRoRElements = false; //picking RoR elements first (e.g. wheels for axles)
+    SectionState *Sections = nullptr;  //section views (tab "Section"), shared
+    void SectionClip(bool on);         //clip planes of the sections on/off
+    void DrawSections();               //plane, cut points, cap, ghost, handle
+    void DrawSection2D();              //small 2D view of the active section
+    bool SectionHandle(QPointF &base, QPointF &tip);   //handle on screen
+    float HandleLength();              //length of the section handle
+    QVector3D ViewDirection();         //direction the camera looks (scene axes)
+    int SectionDragging = 0;
+    bool SectionClipOn = false;
+    float SectionDragOffset = 0.0f;
+    QPoint SectionDragStart;
     int HighlightKind = 0;
     int HighlightIndex = -1;
 
@@ -177,6 +188,7 @@ signals:
     void JBEAM_AddArrayItem(int ListType_id);
     void PrintNodePicked(int node_id);
     void Picked3D(int node, int beam, int kind, int index, int mode); //mode 0 = replace, 1 = add, 2 = toggle
+    void SectionChanged();             //a section was moved with the handle
     void ElementActivated(int kind, int index); //double click on a RoR element
     void ElementMoved(int kind, int index);     //a RoR element was moved with the move arrows
 
