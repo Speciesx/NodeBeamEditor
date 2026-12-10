@@ -660,6 +660,18 @@ MainWindow::MainWindow(QWidget *parent) :
     ui->EditorTab->addTab(displayScroll, tr("Display"));
     BuildRoRCreateTabs();
     BuildSectionTabs();
+    /* Grid size into the snap options: it was on a page of the tool stack and
+       vanished while Add (and other tools) showed their own page */
+    {
+        QFrame *f = ui->frame_2;
+        f->resize(f->width() + 120, f->height());
+        ui->label_7grids->setParent(f);
+        ui->label_7grids->setGeometry(305, 20, 100, 30);
+        ui->spinBox_grids->setParent(f);
+        ui->spinBox_grids->setGeometry(305, 58, 100, 28);
+        ui->label_7grids->show();
+        ui->spinBox_grids->show();
+    }
     BuildAlignPanel();
     ui->spinBox_grids->setSuffix(" cm");
     ui->spinBox_grids->setToolTip(tr("Grid size: fine grid of the views and step of Snap to grid"));
@@ -5921,10 +5933,11 @@ void MainWindow::BuildAlignPanel()
     for(QWidget *c : ui->tab->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly))
         if(c != ui->frame_2 && c != AlignBox && !c->isHidden() && c->geometry().left() < ui->frame_2->geometry().left())
         {
-            if(c == ui->stackedWidget) //wider than its tools (Grid size, Node picker, Organize nodes)
+            if(c == ui->stackedWidget) //wider than its tools: the widest page counts (Add shows its own page)
             {
-                for(QWidget *t : ui->page_3->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly))
-                    right = qMax(right, c->x() + t->geometry().right());
+                for(int pg=0; pg<ui->stackedWidget->count(); pg++)
+                    for(QWidget *t : ui->stackedWidget->widget(pg)->findChildren<QWidget*>(QString(), Qt::FindDirectChildrenOnly))
+                        right = qMax(right, c->x() + t->geometry().right());
             }
             else right = qMax(right, c->geometry().right());
         }
