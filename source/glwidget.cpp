@@ -2858,8 +2858,69 @@ void GLWidget::Draw3DCursor()
     if(lighting) glEnable(GL_LIGHTING);
 }
 
+/* Scale and rotate cursors drawn like the move cursor: thin lines, the
+   axis being dragged yellow. Picking still uses the solid shapes below. */
+void GLWidget::DrawSlimCursor(bool rotate)
+{
+    const GLboolean lighting = glIsEnabled(GL_LIGHTING);
+    glDisable(GL_LIGHTING);
+    glPushMatrix();
+    const QVector3D center = NBPointer->SelectionCenterPos;
+    glTranslatef(center.x(), center.y(), center.z());
+    glScalef(ZoomFactor, ZoomFactor, ZoomFactor);
+    const int hot = rotate ? Rotating3D_Mode : Scaling3D_Mode;
+    for(int axis=1; axis<=3; axis++)
+    {
+        const QVector3D d(axis == 1 ? 1 : 0, axis == 2 ? 1 : 0, axis == 3 ? 1 : 0);
+        QVector3D u, v;
+        RoRBasis(d, u, v);
+        if(axis == hot) glColor3f(1.0f, 0.9f, 0.1f);
+        else if(axis == 1) glColor3f(0.95f, 0.25f, 0.25f);
+        else if(axis == 2) glColor3f(0.25f, 0.85f, 0.3f);
+        else glColor3f(0.3f, 0.5f, 1.0f);
+        glLineWidth((axis == hot ? 3.0f : 2.0f)*devicePixelRatioF());
+        if(rotate)
+        {
+            //circle around the axis
+            glBegin(GL_LINE_LOOP);
+            for(int k=0; k<48; k++)
+            {
+                const float a = 2.0f*float(M_PI)*k/48.0f;
+                const QVector3D p = u*qCos(a) + v*qSin(a);
+                glVertex3f(p.x(), p.y(), p.z());
+            }
+            glEnd();
+        }
+        else
+        {
+            //shaft with a small cube at the end
+            glBegin(GL_LINES);
+            glVertex3f(d.x()*0.06f, d.y()*0.06f, d.z()*0.06f);
+            glVertex3f(d.x()*0.94f, d.y()*0.94f, d.z()*0.94f);
+            glEnd();
+            const float h = 0.04f;
+            const QVector3D c = d*0.97f;
+            const QVector3D corner[8] = { c-u*h-v*h-d*h, c+u*h-v*h-d*h, c+u*h+v*h-d*h, c-u*h+v*h-d*h,
+                                          c-u*h-v*h+d*h, c+u*h-v*h+d*h, c+u*h+v*h+d*h, c-u*h+v*h+d*h };
+            static const int faces[24] = {0,1,2,3, 4,5,6,7, 0,1,5,4, 2,3,7,6, 1,2,6,5, 0,3,7,4};
+            glBegin(GL_QUADS);
+            for(int i=0; i<24; i++) glVertex3f(corner[faces[i]].x(), corner[faces[i]].y(), corner[faces[i]].z());
+            glEnd();
+        }
+    }
+    glPointSize(6.0f*devicePixelRatioF());
+    glColor3f(0.95f, 0.95f, 0.95f);
+    glBegin(GL_POINTS);
+    glVertex3f(0, 0, 0);
+    glEnd();
+    glLineWidth(1.0f);
+    glPopMatrix();
+    if(lighting) glEnable(GL_LIGHTING);
+}
+
 void GLWidget::Draw3DCursor_Scale()
 {
+    if(!CursorPickingPass) { DrawSlimCursor(false); return; }
     glPushMatrix();
 
     GLfloat centerx = NBPointer->SelectionCenterPos.x();
@@ -3032,6 +3093,7 @@ void GLWidget::Draw3DCursor_Scale()
 
 void GLWidget::Draw3DCursor_Rotate()
 {
+    if(!CursorPickingPass) { DrawSlimCursor(true); return; }
     glPushMatrix();
 
     GLfloat centerx = NBPointer->SelectionCenterPos.x();
@@ -3192,8 +3254,13 @@ void GLWidget::Draw3DCursor_Picking(int Mode)
         Draw3DCursor();
         CursorPickingPass = 0;
     }
-    else if(Mode == 1) Draw3DCursor_Scale();
-    else if(Mode == 2) Draw3DCursor_Rotate();
+    else if(Mode == 1 || Mode == 2)
+    {
+        //the old solid shapes are only used for picking (easy to grab)
+        CursorPickingPass = 1;
+        if(Mode == 1) Draw3DCursor_Scale(); else Draw3DCursor_Rotate();
+        CursorPickingPass = 0;
+    }
 
     // Mouse position is logical, the framebuffer is in device pixels (High-DPI)
     glReadPixels(qRound(lastPos.x()*devicePixelRatioF()), viewport[3]-qRound(lastPos.y()*devicePixelRatioF()), 1, 1, GL_RGB, GL_UNSIGNED_BYTE, (void *) pixel);
