@@ -299,7 +299,7 @@ void GLWidgetOrtho::draw()
         glRotatef(90,1,0,0);
     }
 
-    if(SnapToGrid)
+    if(GridSize > 0.001f) //fine grid (Grid size), snapping only with "Snap to grid"
     {
         int lineamount = 10/GridSize;
         glColor4f(0.75*gridcolor[0],0.75*gridcolor[1],0.75*gridcolor[2],gridcolor[3]);
@@ -659,6 +659,50 @@ void GLWidgetOrtho::mousePressEvent(QMouseEvent *event)
         //Close menu
         DrawUI_MenuOpen = 0;
         updateGL();
+    }
+    emit Activated(WidgetID);
+    /* Select tool: the nearest node (8 px), else the nearest beam (6 px) */
+    if(PointerSelect && (event->buttons() & Qt::LeftButton) && !((event->x()<ButtonWidth) && (event->y()<ButtonHeight)) && NBPointer)
+    {
+        const double viewscalefactor = ViewHeight/yHeight;
+        float sx = 2*viewscalefactor*(event->x()-(xWidth*0.5))-ViewOffsetX;
+        float sy = 2*viewscalefactor*(event->y()-(yHeight*0.5))+ViewOffsetY;
+        if(inverse_X) sx = -sx;
+        if(inverse_Y) sy = -sy;
+        QVector3D h, v;
+        ViewAxes(h, v);
+        auto scene = [&](int i)
+        {
+            const QVector3D p(NBPointer->Nodes.at(i).locX, NBPointer->Nodes.at(i).locY, NBPointer->Nodes.at(i).locZ);
+            return QPointF(QVector3D::dotProduct(p, h), QVector3D::dotProduct(p, v));
+        };
+        const QPointF m(sx, sy);
+        const double unit = 2*viewscalefactor; //scene units per pixel
+        int node = -1, beam = -1;
+        double best = 8.0*unit;
+        for(int i=0; i<NBPointer->Nodes.size(); i++)
+        {
+            const double d = QLineF(scene(i), m).length();
+            if(d < best) { best = d; node = i; }
+        }
+        if(node < 0)
+        {
+            best = 6.0*unit;
+            for(int i=0; i<NBPointer->Beams.size(); i++)
+            {
+                const int a = NBPointer->Beams.at(i).Node1GlobalID, b = NBPointer->Beams.at(i).Node2GlobalID;
+                if(a < 0 || b < 0 || a >= NBPointer->Nodes.size() || b >= NBPointer->Nodes.size()) continue;
+                const QPointF pa = scene(a), pb = scene(b), d = pb - pa;
+                const double len2 = d.x()*d.x() + d.y()*d.y();
+                double u = len2 > 0 ? ((m.x()-pa.x())*d.x() + (m.y()-pa.y())*d.y())/len2 : 0.0;
+                u = qBound(0.0, u, 1.0);
+                const double dist = QLineF(pa + d*u, m).length();
+                if(dist < best) { best = dist; beam = i; }
+            }
+        }
+        const int mode = (event->modifiers() & Qt::ShiftModifier) ? 1 : (event->modifiers() & Qt::ControlModifier) ? 2 : 0;
+        emit Picked2D(node, beam, mode);
+        return;
     }
     if(AddingNodes)
     {
@@ -1740,3 +1784,14 @@ void GLWidgetOrtho::DrawUI_Button(QString text, int ButtonLocX, int ButtonLocY, 
     renderText(ButtonLocX+4, ButtonLocY+ButtonHeight-5, text, QFont(  "Arial", 8, QFont::Bold, 0 ));
 }
 
+
+void GLWidgetOrtho::ViewAxes(QVector3D &horizontal, QVector3D &vertical)
+{
+    float *x = XPointer1, *y = YPointer1, *z = ZPointer1;
+    float a = 1.0f, b = 0.0f, c = 0.0f;
+    XPointer1 = &a; YPointer1 = &b; ZPointer1 = &c;
+    horizontal = QVector3D(**XPointer2, **YPointer2, **ZPointer2);
+    a = 0.0f; b = 1.0f;
+    vertical = QVector3D(**XPointer2, **YPointer2, **ZPointer2);
+    XPointer1 = x; YPointer1 = y; ZPointer1 = z;
+}

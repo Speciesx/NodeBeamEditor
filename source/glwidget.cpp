@@ -226,6 +226,23 @@ void GLWidget::draw()
 
     glEnd();
 
+    //fine grid (Grid size)
+    if(GridSize > 0.001f && GridSize < 0.999f)
+    {
+        const int fine = int(10.0f/GridSize);
+        glEnable(GL_BLEND);
+        glColor4f(gridcolor[0], gridcolor[1], gridcolor[2], 0.35f*gridcolor[3]);
+        glBegin(GL_LINES);
+        for(int i=-fine; i<=fine; i++)
+        {
+            const double c = GridSize*i;
+            if(qAbs(c - qRound(c)) < 1e-4) continue; //the 1 m lines are drawn already
+            glVertex3d(x_min, c, 0.0); glVertex3d(x_max, c, 0.0);
+            glVertex3d(c, y_min, 0.0); glVertex3d(c, y_max, 0.0);
+        }
+        glEnd();
+    }
+
     glColor3f(0,1,0);
     glLineWidth(1);
     glBegin(GL_LINES);

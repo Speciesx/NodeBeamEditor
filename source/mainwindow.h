@@ -390,6 +390,10 @@ private:
     QAction *SaveProjectAction = nullptr;
     QMenu *RoRRecentMenu = nullptr;        //File > Open Rigs of Rods: Browse + last 5 vehicles
     QString LastVehicleMode;
+    int LastOrthoView = 0;                 //2D view clicked last (Align tools)
+    class QGroupBox *AlignBox = nullptr;         //Nodes tab: align tools for the 2D views
+    void BuildAlignPanel();
+    void AlignNodes(const QString &op);
     bool PreferRoR() const;                //Settings > General: Rigs of Rods
     void OpenRoRFile(const QString &fileName, const QString *text = nullptr);
     void BuildRoRRecentMenu();

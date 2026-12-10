@@ -152,6 +152,7 @@ public:
     bool PickAt(const QPoint &pos, int &node, int &beam, int &kind, int &index);
     //RoR element under the mouse (kind see RoRElementKind)
     bool PreferRoRElements = false; //picking RoR elements first (e.g. wheels for axles)
+    float GridSize = 0.25f;            //fine grid in meters (Nodes tab: Grid size)
     SectionState *Sections = nullptr;  //section views (tab "Section"), shared
     void SectionClip(bool on);         //clip planes of the sections on/off
     void DrawSections();               //plane, cut points, cap, ghost, handle

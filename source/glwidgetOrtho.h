@@ -50,6 +50,9 @@ class GLWidgetOrtho : public QGLWidget
     Q_OBJECT
 
 public:
+    bool PointerSelect = false;   //Select tool: click picks a node or beam
+    /* World axes of the screen directions (horizontal, vertical) of this view */
+    void ViewAxes(QVector3D &horizontal, QVector3D &vertical);
     GLWidgetOrtho(QWidget *parent = 0);
     ~GLWidgetOrtho();
     QSize minimumSizeHint() const;
@@ -113,6 +116,8 @@ signals:
     void JBEAM_AddNodeO();
     void JBEAM_UpdateO();
     void AdjustBlueprint(int WidgetID);
+    void Picked2D(int node, int beam, int mode); //Select tool: mode 0 = replace, 1 = add, 2 = toggle
+    void Activated(int WidgetID);                //clicked: the view the Align tools use
 
 
 protected:

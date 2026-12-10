@@ -407,6 +407,16 @@ MainWindow::MainWindow(QWidget *parent) :
     }
     for(int i=0; i<4; i++)
     {
+        //Select tool in the 2D views: same as a click in 3D
+        QObject::connect(glWidgetOViews[i], &GLWidgetOrtho::Picked2D, this, [this](int node, int beam, int mode)
+        {
+            Picked3D(node, beam, RoRNone, -1, mode);
+            RefreshGLViews();
+        });
+        QObject::connect(glWidgetOViews[i], &GLWidgetOrtho::Activated, this, [this](int id) { LastOrthoView = id; });
+    }
+    for(int i=0; i<4; i++)
+    {
         QObject::connect(glWidgetOViews[i], SIGNAL(NodeBeamUpdated()), this, SLOT(MainNodeBeamUpdated()));
         QObject::connect(glWidgetOViews[i], SIGNAL(SelectionUpdated()), this, SLOT(UpdateSelection()));
         QObject::connect(glWidgetOViews[i], SIGNAL(JBEAM_AddNodeO()), this, SLOT(JBEAM_AddNode()));
@@ -623,6 +633,17 @@ MainWindow::MainWindow(QWidget *parent) :
     RoRInfoView->setOpenExternalLinks(false);
     ui->tabWidget->addTab(RoRInfoView, tr("Info"));
 
+    //Checks after Info
+    {
+        const int c = ui->tabWidget->indexOf(RoRChecksPage);
+        if(c >= 0)
+        {
+            const QString text = ui->tabWidget->tabText(c);
+            ui->tabWidget->removeTab(c);
+            ui->tabWidget->insertTab(ui->tabWidget->indexOf(RoRInfoView) + 1, RoRChecksPage, text);
+        }
+    }
+
     //Vehicle: first tab, the general values of the file
     RoRVehicleView = new QScrollArea;
     RoRVehicleView->setWidgetResizable(true);
@@ -639,6 +660,7 @@ MainWindow::MainWindow(QWidget *parent) :
     ui->EditorTab->addTab(displayScroll, tr("Display"));
     BuildRoRCreateTabs();
     BuildSectionTabs();
+    BuildAlignPanel();
 
     UpdateRoRAll();
 
@@ -1534,6 +1556,11 @@ void MainWindow::on_spinBox_grids_valueChanged(const QString &arg1)
     {
         glWidgetOViews[i]->GridSize = ui->spinBox_grids->value()*0.01;
         glWidgetOViews[i]->updateGL();
+    }
+    for(int i=0; i<2; i++)
+    {
+        glWidgetViews[i]->GridSize = ui->spinBox_grids->value()*0.01f;
+        glWidgetViews[i]->updateGL();
     }
 }
 
@@ -2904,6 +2931,7 @@ void MainWindow::ButtsUp(int buttoni)
             glWidgetViews[i]->PointerSelect = 0;
             glWidgetViews[i]->HighlightBeam = -1;
         }
+        for(int i=0; i<4; i++) glWidgetOViews[i]->PointerSelect = false;
     }
     if(buttoni != 0)
     {
@@ -2985,6 +3013,7 @@ void MainWindow::PointerSelectClicked()
         glWidgetViews[i]->HighlightBeam = -1;
         glWidgetViews[i]->updateGL();
     }
+    for(int i=0; i<4; i++) glWidgetOViews[i]->PointerSelect = on; //2D views too
     ui->stackedWidget->setCurrentIndex(0);
     if(on) ui->statusBar->showMessage(tr("Click a node or beam to select it. Shift = add, Ctrl = toggle, empty space = clear."), 8000);
     else ui->statusBar->clearMessage();
@@ -5618,6 +5647,16 @@ static QIcon RoRCreateIcon(const QString &name)
         {"measure", "p 4 26 26 4 32 10 10 32 4 26;l 10 20 13 23;l 14 16 17 19;l 18 12 21 15"},
         {"secselect", "l 18 2 18 34;r 6 8 8 8;r 22 20 8 8"},
         {"export", "p 6 6 22 6 30 14 30 30 6 30 6 6;l 18 14 18 26;p 13 21 18 26 23 21"},
+        {"alhoriz", "c 6 18 3;c 30 18 3;l 9 18 27 18;l 4 26 32 26"},
+        {"alvert", "c 18 6 3;c 18 30 3;l 18 9 18 27;l 26 4 26 32"},
+        {"alpara", "l 4 26 22 8;l 14 30 32 12"},
+        {"alperp", "l 6 30 30 30;l 12 30 12 6;p 12 24 18 24 18 30"},
+        {"alequal", "l 6 12 30 12;l 6 24 30 24;l 6 9 6 15;l 30 9 30 15;l 6 21 6 27;l 30 21 30 27"},
+        {"alsym", "l 18 3 18 33;c 8 18 3;c 28 18 3;p 12 12 18 9 24 12"},
+        {"almid", "c 5 26 3;c 31 26 3;l 8 26 28 26;c 18 12 3;l 18 15 18 26"},
+        {"aldist", "c 4 18 2;c 13 18 2;c 22 18 2;c 31 18 2;l 4 26 31 26"},
+        {"alcoinc", "c 18 18 4;c 18 18 9;l 8 8 14 14;l 28 28 22 22"},
+        {"alflat", "p 4 24 14 12 32 12 22 24 4 24;c 18 6 2;l 18 8 18 17"},
     };
     QPixmap pm(64, 64);
     pm.fill(Qt::transparent);
@@ -5861,6 +5900,154 @@ void MainWindow::FinishRoRCreate()
     UndoCheckpoint();
     if(index >= 0) SelectRoRElement(kind, index, false);
     RefreshGLViews();
+}
+
+/* ===== Nodes tab: align tools for the 2D views (like the constraints of Creo drawings) =====
+   They work in the plane of the 2D view clicked last; the depth stays.
+   The first selected beam (or node) is the reference. */
+void MainWindow::BuildAlignPanel()
+{
+    AlignBox = new QGroupBox(tr("Align (2D view)"), ui->tab);
+    //between "Organize nodes" and the snap options: 3 rows of 4 small buttons
+    const QRect snap = ui->frame_2->geometry();
+    const int w = 4*30 + 10;
+    AlignBox->setGeometry(qMax(ui->toolButton_36->geometry().right() + 6, snap.left() - w - 4), 0, w, qMax(100, snap.height()));
+    QGridLayout *g = new QGridLayout(AlignBox);
+    g->setContentsMargins(4, 16, 4, 2);
+    g->setSpacing(2);
+    struct Tool { const char *op, *icon, *tip; };
+    const Tool tools[] = {
+        {"horizontal", "alhoriz", "Horizontal: beams horizontal in this view (2nd node moves); nodes: same height as the 1st node"},
+        {"vertical", "alvert", "Vertical: beams vertical in this view (2nd node moves); nodes: same side position as the 1st node"},
+        {"parallel", "alpara", "Parallel: the other selected beams parallel to the 1st beam (in this view, length kept)"},
+        {"perpendicular", "alperp", "Perpendicular: the other selected beams at 90 degrees to the 1st beam (in this view)"},
+        {"equal", "alequal", "Equal length: the other selected beams as long as the 1st beam (2nd node moves along the beam)"},
+        {"symmetric", "alsym", "Symmetric: 2nd node mirrored to the 1st node about the center line of this view"},
+        {"midpoint", "almid", "Midpoint: the last selected node in the middle between the first two (in this view)"},
+        {"distribute", "aldist", "Distribute: the selected nodes at equal distances between the first and the last (in this view)"},
+        {"coincident", "alcoinc", "Coincident: the selected nodes onto the 1st node (in this view)"},
+        {"flatten", "alflat", "Same depth: the selected nodes to the depth of the 1st node (into the plane of this view)"} };
+    int n = 0;
+    for(const Tool &t : tools)
+    {
+        QToolButton *b = new QToolButton;
+        b->setIcon(RoRCreateIcon(t.icon));
+        b->setIconSize(QSize(20, 20));
+        b->setFixedSize(QSize(28, 26));
+        b->setToolTip(tr(t.tip));
+        const QString op = t.op;
+        QObject::connect(b, &QToolButton::clicked, this, [this, op]() { AlignNodes(op); });
+        g->addWidget(b, n/4, n%4);
+        n++;
+    }
+    auto update = [this]() { AlignBox->setVisible(OpenGLViews->currentIndex() != 0); };
+    QObject::connect(OpenGLViews, &QTabWidget::currentChanged, this, update);
+    update();
+}
+
+void MainWindow::AlignNodes(const QString &op)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
+    QVector3D h, v;
+    glWidgetOViews[qBound(0, LastOrthoView, 3)]->ViewAxes(h, v);
+    h.normalize(); v.normalize();
+    const QVector3D depthAxis = QVector3D::crossProduct(h, v).normalized();
+    auto P = [nb](int i) { return QVector3D(nb->Nodes.at(i).locX, nb->Nodes.at(i).locY, nb->Nodes.at(i).locZ); };
+    auto setP = [nb](int i, const QVector3D &p) { nb->Nodes[i].locX = p.x(); nb->Nodes[i].locY = p.y(); nb->Nodes[i].locZ = p.z(); };
+    auto inPlane = [&](const QVector3D &d) { return h*QVector3D::dotProduct(d, h) + v*QVector3D::dotProduct(d, v); };
+    QVector<int> nodes;
+    for(int i : nb->SelectedNodes) if(i >= 0 && i < nb->Nodes.size() && !nodes.contains(i)) nodes << i;
+    QVector<QPair<int,int>> beams;
+    for(int i : nb->SelectedBeams)
+        if(i >= 0 && i < nb->Beams.size())
+        {
+            const int a = nb->Beams.at(i).Node1GlobalID, b = nb->Beams.at(i).Node2GlobalID;
+            if(a >= 0 && b >= 0 && a < nb->Nodes.size() && b < nb->Nodes.size()) beams << qMakePair(a, b);
+        }
+    auto fail = [this](const QString &t) { ui->statusBar->showMessage(t, 8000); };
+    int changed = 0;
+    if(op == "horizontal" || op == "vertical")
+    {
+        const QVector3D axis = op == "horizontal" ? v : h; //this coordinate is made equal
+        if(!beams.isEmpty())
+            for(const auto &b : beams) { setP(b.second, P(b.second) + axis*QVector3D::dotProduct(P(b.first) - P(b.second), axis)); changed++; }
+        else if(nodes.size() >= 2)
+            for(int k=1; k<nodes.size(); k++) { setP(nodes[k], P(nodes[k]) + axis*QVector3D::dotProduct(P(nodes[0]) - P(nodes[k]), axis)); changed++; }
+        else { fail(tr("Select beams or at least two nodes")); return; }
+    }
+    else if(op == "parallel" || op == "perpendicular" || op == "equal")
+    {
+        if(beams.size() < 2) { fail(tr("Select the reference beam first, then the beams to change")); return; }
+        const QVector3D ref = P(beams[0].second) - P(beams[0].first);
+        QVector3D d0 = inPlane(ref);
+        if(op != "equal")
+        {
+            if(d0.lengthSquared() < 1e-12f) { fail(tr("The reference beam points into the view")); return; }
+            d0.normalize();
+            if(op == "perpendicular") d0 = QVector3D::crossProduct(depthAxis, d0).normalized();
+        }
+        for(int k=1; k<beams.size(); k++)
+        {
+            const QVector3D a = P(beams[k].first), d = P(beams[k].second) - a;
+            if(op == "equal")
+            {
+                if(d.lengthSquared() < 1e-12f) continue;
+                setP(beams[k].second, a + d.normalized()*ref.length());
+            }
+            else
+            {
+                const QVector3D w = inPlane(d);
+                const float len = w.length();
+                const QVector3D dir = QVector3D::dotProduct(w, d0) < 0.0f ? -d0 : d0;
+                setP(beams[k].second, a + dir*len + (d - w)); //depth part stays
+            }
+            changed++;
+        }
+    }
+    else if(op == "symmetric")
+    {
+        if(nodes.size() != 2) { fail(tr("Select exactly two nodes: the 1st stays, the 2nd is mirrored to it")); return; }
+        const QVector3D a = P(nodes[0]), b = P(nodes[1]);
+        //mirror about the vertical center line of the view: horizontal coordinate negated
+        const QVector3D target = a - h*(2.0f*QVector3D::dotProduct(a, h));
+        setP(nodes[1], target + depthAxis*QVector3D::dotProduct(b - target, depthAxis));
+        changed++;
+    }
+    else if(op == "midpoint")
+    {
+        if(nodes.size() < 3) { fail(tr("Select two nodes, then the node to put in the middle")); return; }
+        const QVector3D m = (P(nodes[0]) + P(nodes[1]))*0.5f, c = P(nodes.last());
+        setP(nodes.last(), c + inPlane(m - c));
+        changed++;
+    }
+    else if(op == "distribute")
+    {
+        if(nodes.size() < 3) { fail(tr("Select at least three nodes (first and last stay)")); return; }
+        const QVector3D a = P(nodes.first()), b = P(nodes.last());
+        for(int k=1; k<nodes.size()-1; k++)
+        {
+            const QVector3D target = a + (b - a)*(float(k)/(nodes.size() - 1)), c = P(nodes[k]);
+            setP(nodes[k], c + inPlane(target - c));
+            changed++;
+        }
+    }
+    else if(op == "coincident" || op == "flatten")
+    {
+        if(nodes.size() < 2) { fail(tr("Select at least two nodes (the 1st stays)")); return; }
+        for(int k=1; k<nodes.size(); k++)
+        {
+            const QVector3D c = P(nodes[k]), d = P(nodes[0]) - c;
+            setP(nodes[k], c + (op == "coincident" ? inPlane(d) : depthAxis*QVector3D::dotProduct(d, depthAxis)));
+            changed++;
+        }
+    }
+    if(!changed) return;
+    nb->TextBoxoutdated = 1;
+    MainNodeBeamUpdated();
+    UndoCheckpoint();
+    RefreshGLViews();
+    ui->statusBar->showMessage(tr("Align %1: %2 changed").arg(op).arg(changed), 6000);
 }
 
 /* ===== Tab "Section": cut the 3D view like the section tool of Creo View ===== */
