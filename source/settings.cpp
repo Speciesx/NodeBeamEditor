@@ -7,6 +7,10 @@
 #include "colorwheeldialog.h"
 #include <QListWidget>
 #include <QListWidgetItem>
+#include <QRadioButton>
+#include <QLabel>
+#include <QFrame>
+#include <QButtonGroup>
 
 settings::settings(QWidget *parent) :
     QDialog(parent),
@@ -38,6 +42,26 @@ settings::settings(QWidget *parent) :
         ui->radioButton_2->setChecked(1);
     }
 
+
+    //Vehicle type: what the editor shows (menus, tabs) after the start
+    {
+        QWidget *page = ui->frame_3->parentWidget();
+        QFrame *frame = new QFrame(page);
+        frame->setGeometry(0, ui->frame_3->geometry().bottom() + 10, ui->frame_3->width(), 70);
+        QLabel *label = new QLabel(tr("Vehicle type (menus and tabs at the start)"), frame);
+        label->setGeometry(0, 0, 251, 20);
+        VehicleRoR = new QRadioButton(tr("Rigs of Rods"), frame);
+        VehicleRoR->setGeometry(260, 0, 161, 30);
+        VehicleBeamNG = new QRadioButton(tr("BeamNG"), frame);
+        VehicleBeamNG->setGeometry(260, 40, 161, 30);
+        QButtonGroup *group = new QButtonGroup(frame);
+        group->addButton(VehicleRoR);
+        group->addButton(VehicleBeamNG);
+        const bool ror = appsett->value("vehicle_mode").toString() == "ror";
+        VehicleRoR->setChecked(ror);
+        VehicleBeamNG->setChecked(!ror);
+        if(page->minimumHeight() < frame->geometry().bottom() + 10) page->setMinimumHeight(frame->geometry().bottom() + 10);
+    }
 
     //Color buttons
     QString stylesheet;
@@ -96,6 +120,7 @@ void settings::SaveSettings()
         appsett->setValue("editor_mode", "2");
     }
 
+    if(VehicleRoR) appsett->setValue("vehicle_mode", VehicleRoR->isChecked() ? "ror" : "beamng");
     appsett->setValue("rorlocation", ui->lineEdit_5->text());
     appsett->setValue("rorveh", ui->lineEdit_6->text());
     appsett->setValue("rormap", ui->lineEdit_7->text());
@@ -139,6 +164,13 @@ void settings::on_listWidget_currentRowChanged(int currentRow)
 
 void settings::showEvent(QShowEvent *)
 {
+    //show the stored vehicle type again (Cancel keeps the old one)
+    if(VehicleRoR)
+    {
+        const bool ror = appsett->value("vehicle_mode").toString() == "ror";
+        VehicleRoR->setChecked(ror);
+        VehicleBeamNG->setChecked(!ror);
+    }
 
 }
 

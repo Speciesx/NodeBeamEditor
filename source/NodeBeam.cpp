@@ -86,11 +86,11 @@ NodeBeam::~NodeBeam(void)
 }
 
 /* Rigs of rods importer */
-void NodeBeam::ImportNBFile(const QString &fileName)
+void NodeBeam::ImportNBFile(const QString &fileName, const QString *text)
 {
     QFile file(fileName);
     //Binary: keeps the original line endings for Save As (readLine() handles both)
-    if (!file.open(QFile::ReadOnly)) {
+    if (!text && !file.open(QFile::ReadOnly)) {
 //        QMessageBox::warning(this, tr("Application"),
 //                             tr("Cannot read file %1:\n%2.")
 //                             .arg(fileName)
@@ -99,8 +99,8 @@ void NodeBeam::ImportNBFile(const QString &fileName)
     }
 
     //Keep the original text for Save As (Latin-1 keeps every byte as it is)
-    const QString SourceText = QString::fromLatin1(file.readAll());
-    file.close();
+    const QString SourceText = text ? *text : QString::fromLatin1(file.readAll());
+    if(!text) file.close();
 
     #ifndef QT_NO_CURSOR
         QApplication::setOverrideCursor(Qt::WaitCursor);
@@ -2568,7 +2568,7 @@ void NodeBeam::ExportBeamNG(const QString &fileName)
 }
 
 /* Export function to Rigs of Rods format */
-bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary)
+bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *textOnly)
 {
     //WorkText: the opened file with the edits of the RoR elements
     const QString source = RoRExtra.Info.WorkText.isEmpty() ? RoRExtra.Info.SourceText : RoRExtra.Info.WorkText;
@@ -2734,6 +2734,7 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary)
 
     QString text = out.join(eol);
     if(endsWithNewline) text += eol;
+    if(textOnly) { *textOnly = text; return true; } //project save: nothing written, nothing changed
 
     QSaveFile file(fileName);
     if(!file.open(QIODevice::WriteOnly))

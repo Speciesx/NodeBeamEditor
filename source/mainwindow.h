@@ -384,6 +384,18 @@ private:
     void BuildSectionTabs();
     void UpdateSectionUI();
     bool SectionPicked(int node);
+    /* Projects and files */
+    QString ProjectFile;                   //File > Save project writes here
+    QString RefMeshPath;                   //reference model (saved with the project)
+    QAction *SaveProjectAction = nullptr;
+    QMenu *RoRRecentMenu = nullptr;        //File > Open Rigs of Rods: Browse + last 5 vehicles
+    QString LastVehicleMode;
+    bool PreferRoR() const;                //Settings > General: Rigs of Rods
+    void OpenRoRFile(const QString &fileName, const QString *text = nullptr);
+    void BuildRoRRecentMenu();
+    void SaveProject();
+    void SaveRoRProject(const QString &fileName);
+    void OpenRoRProject(const QString &fileName);
     void UpdateRoRVehicle();
 
     /* Selecting and editing RoR elements */

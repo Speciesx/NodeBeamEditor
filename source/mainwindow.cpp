@@ -3,6 +3,12 @@
 #include <QTimerEvent>
 #include <QPixmap>
 #include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QSaveFile>
+#include <QUuid>
+#include <QDesktopServices>
+#include <QUrl>
 #include <QLabel>
 
 #include "mainwindow.h"
@@ -60,6 +66,74 @@
    tmpl: {n1}..{n10} picked nodes, {key} values of the tab, {sel} selected
    nodes, {node} one selected node, {count1} lines of the section + 1. */
 struct RoRCreateSpec { QString tab, label, section; char mode; QStringList steps; QString tmpl, icon, tip; };
+
+/* Keys of RoR command numbers (default input.map): 1-12 F1-F12, then the
+   same with Ctrl, Shift, Alt, Ctrl+Shift, Ctrl+Alt, Ctrl+Shift+Alt (up to 84) */
+static QString RoRCommandKey(const QString &number)
+{
+    bool ok = false;
+    const int n = number.trimmed().toInt(&ok);
+    if(!ok) return QString();
+    if(n < 1 || n > 84) return QObject::tr("no key (not in input.map)");
+    static const char *mods[] = {"", "Ctrl+", "Shift+", "Alt+", "Ctrl+Shift+", "Ctrl+Alt+", "Ctrl+Shift+Alt+"};
+    return QString("%1F%2").arg(mods[(n - 1)/12]).arg((n - 1)%12 + 1);
+}
+
+struct RoRTokenLine
+{
+    QString lead;          //white space before the first value
+    QStringList tok, sep;  //values and the separators after them
+    QString comment;       //";..." at the end
+};
+
+static RoRTokenLine RoRTokenize(const QString &line)
+{
+    RoRTokenLine t;
+    const int c = line.indexOf(';');
+    const QString data = c >= 0 ? line.left(c) : line;
+    t.comment = c >= 0 ? line.mid(c) : QString();
+    int i = 0;
+    while(i < data.size() && data.at(i).isSpace()) i++;
+    t.lead = data.left(i);
+    QRegularExpressionMatchIterator it = QRegularExpression("([^,\\s]+)([,\\s]*)").globalMatch(data, i);
+    while(it.hasNext())
+    {
+        QRegularExpressionMatch m = it.next();
+        t.tok << m.captured(1);
+        t.sep << m.captured(2);
+    }
+    return t;
+}
+
+static QString RoRJoin(RoRTokenLine t)
+{
+    //no empty values at the end (the rest of the line stays as it was)
+    bool trimmed = false;
+    while(!t.tok.isEmpty() && t.tok.last().isEmpty()) { t.tok.removeLast(); t.sep.removeLast(); trimmed = true; }
+    if(trimmed && !t.sep.isEmpty()) t.sep.last() = t.comment.isEmpty() ? QString() : QString(" ");
+    QString s = t.lead;
+    for(int i=0; i<t.tok.size(); i++) s += t.tok.at(i) + t.sep.at(i);
+    return s + t.comment;
+}
+
+static void RoRSetToken(RoRTokenLine &t, int i, const QString &value)
+{
+    while(t.tok.size() <= i)
+    {
+        if(!t.sep.isEmpty() && !t.sep.last().contains(',')) t.sep.last() = ", ";
+        t.tok << QString();
+        t.sep << QString();
+    }
+    t.tok[i] = value;
+}
+
+/* Number with at least as many decimals as the old value (min. 3) */
+static QString RoRNumber(double v, const QString &old)
+{
+    const int dot = old.indexOf('.');
+    const int decimals = qMax(3, dot >= 0 ? old.size() - dot - 1 : 0);
+    return QString::number(v, 'f', qMin(decimals, 6));
+}
 
 static const QVector<RoRCreateSpec> &RoRCreateSpecs()
 {
@@ -637,6 +711,54 @@ MainWindow::MainWindow(QWidget *parent) :
 
     this->TexboxOutdated = &CurrentNodeBeam->TextBoxoutdated;
 
+    /* Colors of the user interface (light, as in the concept). Set again
+       after the window is shown, the first set does not reach all widgets. */
+    const QString theme = QString(
+        "QWidget#centralWidget { background-color: #ececec; }"
+        "QToolButton { background-color: #ffffff; border: 1px solid #cfcfcf; border-radius: 4px; color: #1d1d1d; padding: 4px; }"
+        "QToolButton:hover { background-color: #eef4fb; border-color: #9cc3e6; }"
+        "QToolButton:checked { background-color: #dbe9f6; border: 2px solid #2f7fc1; }"
+        "QToolButton:disabled { background-color: #f3f3f3; color: #9a9a9a; }"
+        "QPushButton { background-color: #ffffff; border: 1px solid #b8b8b8; border-radius: 3px; color: #1d1d1d; padding: 4px 10px; }"
+        "QPushButton:hover { background-color: #eef4fb; border-color: #9cc3e6; }"
+        "QPushButton:pressed, QPushButton:checked { background-color: #dbe9f6; border-color: #2f7fc1; }"
+        "QPushButton:disabled { background-color: #f3f3f3; color: #9a9a9a; border-color: #d0d0d0; }"
+        "QTabWidget::pane { border: 1px solid #c4c4c4; background: #f7f7f7; top: -1px; }"
+        "QTabWidget > QStackedWidget > QWidget { background: #f7f7f7; }"
+        "QScrollArea, QScrollArea > QWidget > QWidget { background: #f7f7f7; }"
+        "QTabBar::tab { background: #dadada; border: 1px solid #c4c4c4; border-bottom: none;"
+        "  border-top-left-radius: 4px; border-top-right-radius: 4px; min-width: 8ex; padding: 4px 10px; margin-right: 2px; color: #1d1d1d; }"
+        "QTabBar::tab:hover { background: #e8eef5; }"
+        "QTabBar::tab:selected { background: #f7f7f7; border-color: #b0b0b0; }"
+        "QTabBar::tab:!selected { margin-top: 2px; }"
+        "QGroupBox { border: 1px solid #d0d0d0; border-radius: 4px; margin-top: 8px; }"
+        "QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 3px; }");
+    ui->centralWidget->setStyleSheet(theme);
+    QTimer::singleShot(0, this, [this, theme]()
+    {
+        ui->centralWidget->setStyleSheet(QString());
+        ui->centralWidget->setStyleSheet(theme);
+    });
+    statusBar()->setStyleSheet("QStatusBar { background: #ffffff; border-top: 1px solid #cfcfcf; }");
+
+    /* File menu: project, Open Rigs of Rods with the last vehicles */
+    ui->actionOpen->setText(tr("Open project ..."));
+    ui->actionSave_As->setText(tr("Save project as ..."));
+    ui->actionOpen->setEnabled(true);
+    ui->actionSave_As->setEnabled(true);
+    SaveProjectAction = new QAction(tr("Save project"), this);
+    SaveProjectAction->setShortcut(QKeySequence::Save);
+    SaveProjectAction->setStatusTip(tr("Saves the project with the sections and the reference model; the RoR file stays as it is"));
+    ui->menuFile->insertAction(ui->actionSave_As, SaveProjectAction);
+    QObject::connect(SaveProjectAction, &QAction::triggered, this, [this]() { SaveProject(); });
+    BuildRoRRecentMenu();
+    LastVehicleMode = AppSettings->appsett->value("vehicle_mode").toString();
+    SetRoRMode(PreferRoR()); //Settings > General: start as RoR or BeamNG editor
+}
+
+bool MainWindow::PreferRoR() const
+{
+    return AppSettings->appsett->value("vehicle_mode").toString() == "ror";
 }
 
 MainWindow::~MainWindow()
@@ -713,7 +835,9 @@ void MainWindow::ShowContextMenu_Beams(const QPoint& position)
 /* New empty file */
 void MainWindow::on_actionNew_triggered()
 {
-    SetRoRMode(false); //BeamNG/JBEAM or empty project
+    SetRoRMode(PreferRoR()); //vehicle type from Settings > General
+    ProjectFile.clear();
+    RefMeshPath.clear();
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->clear();
     CurrentNodeBeam->ClearRoRVisuals();
@@ -748,51 +872,92 @@ void MainWindow::on_actionNew_triggered()
 /* File menu / Import RoR NB triggered */
 void MainWindow::on_actionImport_Rigs_of_Rods_triggered()
 {
-    CurrentNodeBeam->JBEAM_temp.clear();
-
     //Start in the folder of the last RoR import (stored in editor.ini)
     QString lastDir = AppSettings->appsett->value("last_ror_import_dir").toString();
     QString fileName = QFileDialog::getOpenFileName(this, tr("Open Rigs of Rods file"), lastDir,
         RoRFileFilters(true).join(";;"));
-    if (!fileName.isEmpty())
+    if(!fileName.isEmpty()) OpenRoRFile(fileName);
+}
+
+/* Open a RoR vehicle (text: from a project instead of the file) */
+void MainWindow::OpenRoRFile(const QString &fileName, const QString *text)
+{
+    CurrentNodeBeam->JBEAM_temp.clear();
+    AppSettings->appsett->setValue("last_ror_import_dir", QFileInfo(fileName).absolutePath());
+    if(!text)
     {
-        AppSettings->appsett->setValue("last_ror_import_dir", QFileInfo(fileName).absolutePath());
-        AppSettings->appsett->sync();
-        //Open = start from an empty project (the old import mixed the file into the current one)
-        on_actionNew_triggered();
-        CurrentNodeBeam->JBEAM_temp.clear();
-        CurrentNodeBeam->ImportNBFile(fileName);
-        setWindowTitle(EditorTitle + " - " + QFileInfo(fileName).fileName());
-        LoadRoRMeshesUI();
+        //last 5 vehicles for File > Open Rigs of Rods
+        QStringList recent = AppSettings->appsett->value("ror_recent").toStringList();
+        recent.removeAll(QFileInfo(fileName).absoluteFilePath());
+        recent.prepend(QFileInfo(fileName).absoluteFilePath());
+        while(recent.size() > 5) recent.removeLast();
+        AppSettings->appsett->setValue("ror_recent", recent);
     }
+    AppSettings->appsett->sync();
+    //Open = start from an empty project (the old import mixed the file into the current one)
+    on_actionNew_triggered();
+    CurrentNodeBeam->JBEAM_temp.clear();
+    CurrentNodeBeam->ImportNBFile(fileName, text);
+    setWindowTitle(EditorTitle + " - " + QFileInfo(fileName).fileName());
+    LoadRoRMeshesUI();
 
     MainNodeBeamUpdated();
     JBEAM_AddFromTemp();
-    if(!fileName.isEmpty())
+    RunRoRChecksUI();
+    SetRoRMode(true);
+    ShowRoRPage(0); //Components
+    if(!CurrentNodeBeam->RoRExtra.Wheels.isEmpty()) FillRoRWheelPanel(0); //new wheels like the file's
+    //Widen the left panel so all RoR tabs fit without scroll buttons
+    QTimer::singleShot(0, this, [this]()
     {
-        RunRoRChecksUI();
-        //Show the problems right away
-        int problems = 0;
-        for(int i=0; i<CurrentNodeBeam->RoRIssues.size(); i++) if(CurrentNodeBeam->RoRIssues.at(i).Severity >= 1) problems++;
-        Q_UNUSED(problems); //the count is on the Checks tab
-        SetRoRMode(true);
-        ShowRoRPage(0); //Components
-        if(!CurrentNodeBeam->RoRExtra.Wheels.isEmpty()) FillRoRWheelPanel(0); //new wheels like the file's
-        //Widen the left panel so all RoR tabs fit without scroll buttons
-        QTimer::singleShot(0, this, [this]()
+        QSplitter *splitter = qobject_cast<QSplitter*>(ui->frame->parentWidget());
+        if(!splitter || splitter->count() < 2) return;
+        QTabBar *bar = ui->tabWidget->tabBar();
+        int need = 24;
+        for(int i=0; i<bar->count(); i++) if(bar->isTabVisible(i)) need += bar->tabRect(i).width();
+        QList<int> sizes = splitter->sizes();
+        int total = sizes.at(0) + sizes.at(1);
+        need = qMin(need, total*45/100);
+        if(sizes.at(0) >= need) return;
+        splitter->setSizes(QList<int>() << need << total - need);
+    });
+}
+
+/* File > Open Rigs of Rods: "Browse ..." and the last 5 vehicles */
+void MainWindow::BuildRoRRecentMenu()
+{
+    RoRRecentMenu = new QMenu(tr("Open Rigs of Rods"), this);
+    RoRRecentMenu->setIcon(ui->actionImport_Rigs_of_Rods->icon());
+    ui->menuFile->insertMenu(ui->actionImport_Rigs_of_Rods, RoRRecentMenu);
+    ui->menuFile->removeAction(ui->actionImport_Rigs_of_Rods);
+    ui->actionImport_Rigs_of_Rods->setText(tr("Browse ..."));
+    QObject::connect(RoRRecentMenu, &QMenu::aboutToShow, this, [this]()
+    {
+        RoRRecentMenu->clear();
+        RoRRecentMenu->addAction(ui->actionImport_Rigs_of_Rods);
+        const QStringList recent = AppSettings->appsett->value("ror_recent").toStringList();
+        if(!recent.isEmpty()) RoRRecentMenu->addSeparator();
+        for(int i=0; i<recent.size() && i<5; i++)
         {
-            QSplitter *splitter = qobject_cast<QSplitter*>(ui->frame->parentWidget());
-            if(!splitter || splitter->count() < 2) return;
-            QTabBar *bar = ui->tabWidget->tabBar();
-            int need = 24;
-            for(int i=0; i<bar->count(); i++) if(bar->isTabVisible(i)) need += bar->tabRect(i).width();
-            QList<int> sizes = splitter->sizes();
-            int total = sizes.at(0) + sizes.at(1);
-            need = qMin(need, total*45/100);
-            if(sizes.at(0) >= need) return;
-            splitter->setSizes(QList<int>() << need << total - need);
-        });
-    }
+            const QString path = recent.at(i);
+            QAction *a = RoRRecentMenu->addAction(QString("&%1  %2").arg(i + 1).arg(QFileInfo(path).fileName()));
+            a->setToolTip(path);
+            a->setStatusTip(path);
+            a->setEnabled(QFileInfo::exists(path));
+            QObject::connect(a, &QAction::triggered, this, [this, path]() { OpenRoRFile(path); });
+        }
+        if(!recent.isEmpty())
+        {
+            RoRRecentMenu->addSeparator();
+            QAction *clear = RoRRecentMenu->addAction(tr("Clear list"));
+            QObject::connect(clear, &QAction::triggered, this, [this]()
+            {
+                AppSettings->appsett->setValue("ror_recent", QStringList());
+                AppSettings->appsett->sync();
+            });
+        }
+    });
+    RoRRecentMenu->setToolTipsVisible(true);
 }
 
 /* File menu / Save as BeamNG JBEAM triggered */
@@ -1808,25 +1973,162 @@ void MainWindow::on_pushButton_21_clicked()
     }
 }
 
-/* Open saved vehicle project from XML file */
+/* Open an editor project: RoR project (.rorproj: vehicle text, sections,
+   reference model) or the old XML project (.beamproj) */
 void MainWindow::on_actionOpen_triggered()
 {
-    SetRoRMode(false); //BeamNG/JBEAM or empty project
+    const QString fileName = QFileDialog::getOpenFileName(this, tr("Open project"), AppSettings->appsett->value("last_project_dir").toString(),
+        tr("Editor projects (*.rorproj *.beamproj);;RoR project (*.rorproj);;BeamNG project (*.beamproj);;All files (*.*)"));
+    if(fileName.isEmpty()) return;
+    AppSettings->appsett->setValue("last_project_dir", QFileInfo(fileName).absolutePath());
+    if(fileName.endsWith(".rorproj", Qt::CaseInsensitive)) { OpenRoRProject(fileName); return; }
+
+    SetRoRMode(false); //BeamNG/JBEAM project
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->ClearRoRVisuals();
     UpdateRoRAll();
-    QString fileName = QFileDialog::getOpenFileName(this);
-    if (!fileName.isEmpty()) CurrentNodeBeam->OpenProject(fileName);
-
+    CurrentNodeBeam->OpenProject(fileName);
+    ProjectFile = fileName;
     MainNodeBeamUpdated();
 }
 
-/* Save current vehicle project to XML file */
+/* File > Save project: everything incl. the construction aids */
+void MainWindow::SaveProject()
+{
+    if(ProjectFile.isEmpty()) { on_actionSave_As_triggered(); return; }
+    if(ProjectFile.endsWith(".rorproj", Qt::CaseInsensitive)) SaveRoRProject(ProjectFile);
+    else
+    {
+        CurrentNodeBeam->SaveAs(ProjectFile);
+        ui->statusBar->showMessage(tr("Project saved: %1").arg(QFileInfo(ProjectFile).fileName()), 10000);
+    }
+}
+
+/* File > Save project as: RoR project when a RoR vehicle is open */
 void MainWindow::on_actionSave_As_triggered()
-{   
-    QString fileName = QFileDialog::getSaveFileName(this, "Save As",QDir::currentPath(),"Editor file (*.beamproj);;All files (*.*)",0,QFileDialog::DontUseNativeDialog);
-    if (!fileName.isEmpty())
+{
+    const bool ror = !CurrentNodeBeam->RoRExtra.Info.SourceText.isEmpty();
+    QString start = AppSettings->appsett->value("last_project_dir").toString();
+    if(start.isEmpty() && ror) start = QFileInfo(CurrentNodeBeam->RoRExtra.Info.SourceFile).absolutePath();
+    if(ror && !CurrentNodeBeam->RoRExtra.Info.SourceFile.isEmpty())
+        start += "/" + QFileInfo(CurrentNodeBeam->RoRExtra.Info.SourceFile).completeBaseName() + ".rorproj";
+    QString fileName = QFileDialog::getSaveFileName(this, tr("Save project as"), start,
+        ror ? tr("RoR project (*.rorproj)") : tr("Editor file (*.beamproj);;All files (*.*)"));
+    if(fileName.isEmpty()) return;
+    AppSettings->appsett->setValue("last_project_dir", QFileInfo(fileName).absolutePath());
+    if(ror)
+    {
+        if(!fileName.endsWith(".rorproj", Qt::CaseInsensitive)) fileName += ".rorproj";
+        ProjectFile = fileName;
+        SaveRoRProject(fileName);
+    }
+    else
+    {
         CurrentNodeBeam->SaveAs(fileName);
+        ProjectFile = fileName.endsWith(".beamproj", Qt::CaseInsensitive) ? fileName : fileName + ".beamproj";
+        ui->statusBar->showMessage(tr("Project saved: %1").arg(QFileInfo(ProjectFile).fileName()), 10000);
+    }
+}
+
+/* RoR project (JSON): the vehicle as it is in the editor (like Save As
+   Rigs of Rods would write it), its file name, the sections and the
+   reference model. The RoR file itself is not touched. */
+void MainWindow::SaveRoRProject(const QString &fileName)
+{
+    if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
+    QString text, summary;
+    if(!CurrentNodeBeam->SaveRoRAs(QString(), summary, &text))
+    {
+        QMessageBox::warning(this, tr("Save project"), summary);
+        return;
+    }
+    const RoRInfo &info = CurrentNodeBeam->RoRExtra.Info;
+    QJsonObject o;
+    o["format"] = "NodeBeam Editor RoR project";
+    o["version"] = 1;
+    o["source_file"] = info.SourceFile;
+    o["vehicle"] = text;
+    QJsonArray planes;
+    for(const SectionPlane &sp : Section.Planes)
+    {
+        QJsonObject p;
+        p["name"] = sp.Name; p["on"] = sp.On; p["type"] = sp.Type;
+        p["normal"] = QJsonArray({sp.Normal.x(), sp.Normal.y(), sp.Normal.z()});
+        p["offset"] = sp.Offset; p["thickness"] = sp.Thickness; p["flip"] = sp.Flip;
+        p["box_min"] = QJsonArray({sp.BoxMin.x(), sp.BoxMin.y(), sp.BoxMin.z()});
+        p["box_max"] = QJsonArray({sp.BoxMax.x(), sp.BoxMax.y(), sp.BoxMax.z()});
+        planes.append(p);
+    }
+    QJsonObject sec;
+    sec["planes"] = planes;
+    sec["active"] = Section.Active;
+    sec["handle"] = Section.ShowHandle; sec["cap"] = Section.Cap; sec["hatch"] = Section.Hatch;
+    sec["points"] = Section.Points; sec["ghost"] = Section.Ghost; sec["plane"] = Section.ShowPlane; sec["view2d"] = Section.View2D;
+    sec["cut_meshes"] = Section.CutMeshes; sec["keep_wheels"] = Section.KeepWheels;
+    sec["cap_color"] = Section.CapColor.name(); sec["step"] = Section.Step; sec["measure"] = Section.MeasureText;
+    o["sections"] = sec;
+    if(!RefMeshPath.isEmpty()) o["reference_model"] = RefMeshPath;
+    QSaveFile f(fileName);
+    if(!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(o).toJson()) < 0 || !f.commit())
+    {
+        QMessageBox::warning(this, tr("Save project"), tr("Cannot write %1").arg(fileName));
+        return;
+    }
+    ui->statusBar->showMessage(tr("Project saved: %1 (vehicle, %2 sections%3)").arg(QFileInfo(fileName).fileName())
+        .arg(Section.Planes.size()).arg(RefMeshPath.isEmpty() ? QString() : tr(", reference model")), 10000);
+}
+
+void MainWindow::OpenRoRProject(const QString &fileName)
+{
+    QFile f(fileName);
+    if(!f.open(QIODevice::ReadOnly)) { QMessageBox::warning(this, tr("Open project"), tr("Cannot read %1").arg(fileName)); return; }
+    const QJsonObject o = QJsonDocument::fromJson(f.readAll()).object();
+    if(o.value("format").toString() != "NodeBeam Editor RoR project" || o.value("vehicle").toString().isEmpty())
+    {
+        QMessageBox::warning(this, tr("Open project"), tr("%1 is not a RoR project of the editor").arg(QFileInfo(fileName).fileName()));
+        return;
+    }
+    QString source = o.value("source_file").toString();
+    if(source.isEmpty()) source = QFileInfo(fileName).absolutePath() + "/" + QFileInfo(fileName).completeBaseName() + ".truck";
+    const QString text = o.value("vehicle").toString();
+    OpenRoRFile(source, &text);
+    ProjectFile = fileName;
+    auto vec = [](const QJsonValue &v) { const QJsonArray a = v.toArray(); return QVector3D(a.at(0).toDouble(), a.at(1).toDouble(), a.at(2).toDouble()); };
+    const QJsonObject sec = o.value("sections").toObject();
+    Section.Planes.clear();
+    for(const QJsonValue &v : sec.value("planes").toArray())
+    {
+        const QJsonObject p = v.toObject();
+        SectionPlane sp;
+        sp.Name = p.value("name").toString(); sp.On = p.value("on").toBool(true); sp.Type = p.value("type").toInt();
+        sp.Normal = vec(p.value("normal")); sp.Offset = float(p.value("offset").toDouble());
+        sp.Thickness = float(p.value("thickness").toDouble(0.2)); sp.Flip = p.value("flip").toBool();
+        sp.BoxMin = vec(p.value("box_min")); sp.BoxMax = vec(p.value("box_max"));
+        if(sp.Normal.isNull()) sp.Normal = QVector3D(0, 0, 1);
+        Section.Planes.append(sp);
+    }
+    Section.Active = qMin(sec.value("active").toInt(-1), Section.Planes.size() - 1);
+    Section.ShowHandle = sec.value("handle").toBool(true); Section.Cap = sec.value("cap").toBool(true);
+    Section.Hatch = sec.value("hatch").toBool(); Section.Points = sec.value("points").toBool(true);
+    Section.Ghost = sec.value("ghost").toBool(); Section.ShowPlane = sec.value("plane").toBool(true);
+    Section.View2D = sec.value("view2d").toBool(); Section.CutMeshes = sec.value("cut_meshes").toBool(true);
+    Section.KeepWheels = sec.value("keep_wheels").toBool();
+    if(QColor(sec.value("cap_color").toString()).isValid()) Section.CapColor = QColor(sec.value("cap_color").toString());
+    Section.Step = float(sec.value("step").toDouble(0.05));
+    Section.MeasureText = sec.value("measure").toString();
+    const char *keys[] = {"drag", "cap", "hatch", "points", "ghost", "plane", "view2d"};
+    const bool vals[] = {Section.ShowHandle, Section.Cap, Section.Hatch, Section.Points, Section.Ghost, Section.ShowPlane, Section.View2D};
+    for(int i=0; i<7; i++) if(SectionButtons.contains(keys[i])) { QSignalBlocker b(SectionButtons[keys[i]]); SectionButtons[keys[i]]->setChecked(vals[i]); }
+    const QString ref = o.value("reference_model").toString();
+    if(!ref.isEmpty() && QFileInfo::exists(ref))
+    {
+        RefMeshPath = ref;
+        glWidgetViews[0]->LoadRefMesh(ref);
+    }
+    setWindowTitle(EditorTitle + " - " + QFileInfo(fileName).fileName());
+    UpdateSectionUI();
+    RefreshGLViews();
+    ui->statusBar->showMessage(tr("Project opened: %1").arg(QFileInfo(fileName).fileName()), 10000);
 }
 
 /* Add nodes */
@@ -3263,6 +3565,12 @@ void MainWindow::on_pushButton_2_clicked()
 
 void MainWindow::SettingsUpdated()
 {
+    //Settings > General: vehicle type changed -> RoR or BeamNG menus and tabs
+    if(AppSettings->appsett->value("vehicle_mode").toString() != LastVehicleMode)
+    {
+        LastVehicleMode = AppSettings->appsett->value("vehicle_mode").toString();
+        SetRoRMode(PreferRoR());
+    }
     QVector <float> backgroundcolor;
     backgroundcolor.append((AppSettings->readsetting("bg_color_r").toInt())/255.0f);
     backgroundcolor.append((AppSettings->readsetting("bg_color_g").toInt())/255.0f);
@@ -3956,8 +4264,18 @@ void MainWindow::UpdateRoRTree()
         for(int i=0; i<e.Info.Connections.size(); i++)
         {
             const QPair<QString, QString> &c = e.Info.Connections.at(i);
-            child(cat, QString("%1 %2").arg(e.Info.ConnectionKinds.value(i)).arg(i+1), QString("%1 - %2").arg(c.first, c.second),
-                  QStringList() << c.first << c.second, RoRConnectionKind, i);
+            QString text = QString("%1 - %2").arg(c.first, c.second);
+            const QString kind = e.Info.ConnectionKinds.value(i);
+            int k1 = -1;
+            if(kind == "commands") k1 = 5; else if(kind == "commands2") k1 = 6; else if(kind == "triggers") k1 = 4;
+            if(k1 >= 0)
+            {
+                //keys in RoR for the command numbers
+                const QStringList t = RoRTokenize(CurrentNodeBeam->RoRLine(e.Info.ConnectionLines.value(i, -1))).tok;
+                const QString a = RoRCommandKey(t.value(k1)), b = RoRCommandKey(t.value(k1 + 1));
+                if(!a.isEmpty() || !b.isEmpty()) text += QString("   %1 / %2").arg(a, b);
+            }
+            child(cat, QString("%1 %2").arg(kind).arg(i+1), text, QStringList() << c.first << c.second, RoRConnectionKind, i);
         }
 
     if(RoRTree->topLevelItemCount() == 0)
@@ -4020,7 +4338,7 @@ void MainWindow::ShowRoRPage(int page)
 void MainWindow::UpdateRoRTabsVisible()
 {
     const RoRExtras &e = CurrentNodeBeam->RoRExtra;
-    bool ror = !e.Info.NodeOrder.isEmpty() || !CurrentNodeBeam->RoRCab.isEmpty() || !e.Wheels.isEmpty();
+    bool ror = RoRMode || !e.Info.NodeOrder.isEmpty() || !CurrentNodeBeam->RoRCab.isEmpty() || !e.Wheels.isEmpty();
     bool engine = ror && (!e.Info.Engine.isEmpty() || !e.Info.Brakes.isEmpty() || !e.Info.TorqueCurve.isEmpty()
                           || !e.Propellers.isEmpty() || !e.Turbojets.isEmpty() || !e.Screwprops.isEmpty());
     QWidget *left[] = { RoRTree, RoRChecksPage, RoRInfoView, RoREngineView, RoRVehicleView };
@@ -4194,62 +4512,6 @@ void MainWindow::UpdateRoRInfo()
     if(!info.Engine.isEmpty() || !info.Brakes.isEmpty() || !e.Propellers.isEmpty() || !e.Turbojets.isEmpty())
         html += "<p>" + tr("Engine, gears, brakes and propulsion: see the Engine tab.") + "</p>";
     RoRInfoView->setHtml(html);
-}
-
-struct RoRTokenLine
-{
-    QString lead;          //white space before the first value
-    QStringList tok, sep;  //values and the separators after them
-    QString comment;       //";..." at the end
-};
-
-static RoRTokenLine RoRTokenize(const QString &line)
-{
-    RoRTokenLine t;
-    const int c = line.indexOf(';');
-    const QString data = c >= 0 ? line.left(c) : line;
-    t.comment = c >= 0 ? line.mid(c) : QString();
-    int i = 0;
-    while(i < data.size() && data.at(i).isSpace()) i++;
-    t.lead = data.left(i);
-    QRegularExpressionMatchIterator it = QRegularExpression("([^,\\s]+)([,\\s]*)").globalMatch(data, i);
-    while(it.hasNext())
-    {
-        QRegularExpressionMatch m = it.next();
-        t.tok << m.captured(1);
-        t.sep << m.captured(2);
-    }
-    return t;
-}
-
-static QString RoRJoin(RoRTokenLine t)
-{
-    //no empty values at the end (the rest of the line stays as it was)
-    bool trimmed = false;
-    while(!t.tok.isEmpty() && t.tok.last().isEmpty()) { t.tok.removeLast(); t.sep.removeLast(); trimmed = true; }
-    if(trimmed && !t.sep.isEmpty()) t.sep.last() = t.comment.isEmpty() ? QString() : QString(" ");
-    QString s = t.lead;
-    for(int i=0; i<t.tok.size(); i++) s += t.tok.at(i) + t.sep.at(i);
-    return s + t.comment;
-}
-
-static void RoRSetToken(RoRTokenLine &t, int i, const QString &value)
-{
-    while(t.tok.size() <= i)
-    {
-        if(!t.sep.isEmpty() && !t.sep.last().contains(',')) t.sep.last() = ", ";
-        t.tok << QString();
-        t.sep << QString();
-    }
-    t.tok[i] = value;
-}
-
-/* Number with at least as many decimals as the old value (min. 3) */
-static QString RoRNumber(double v, const QString &old)
-{
-    const int dot = old.indexOf('.');
-    const int decimals = qMax(3, dot >= 0 ? old.size() - dot - 1 : 0);
-    return QString::number(v, 'f', qMin(decimals, 6));
 }
 
 /* Engine tab: engine, engoption, gears, torque curve, brakes, propulsion.
@@ -4878,12 +5140,12 @@ static QVector<RoRFieldDef> RoRSchema(const QString &section)
     else if(section == "commands")
     {
         F("Node 1", 'N', N); F("Node 2", 'N', N); F("Rate", 'n', "Command"); F("Short bound", 'n', "Command");
-        F("Long bound", 'n', "Command"); F("Key short", 'i', "Keys"); F("Key long", 'i', "Keys"); F("Options", 's', "Keys"); F("Description", 's', "Keys");
+        F("Long bound", 'n', "Command"); F("Key short", 'K', "Keys"); F("Key long", 'K', "Keys"); F("Options", 's', "Keys"); F("Description", 's', "Keys");
     }
     else if(section == "commands2")
     {
         F("Node 1", 'N', N); F("Node 2", 'N', N); F("Shorten rate", 'n', "Command"); F("Lengthen rate", 'n', "Command");
-        F("Short bound", 'n', "Command"); F("Long bound", 'n', "Command"); F("Key short", 'i', "Keys"); F("Key long", 'i', "Keys");
+        F("Short bound", 'n', "Command"); F("Long bound", 'n', "Command"); F("Key short", 'K', "Keys"); F("Key long", 'K', "Keys");
         F("Options", 's', "Keys"); F("Description", 's', "Keys");
         F("Start delay", 'n', "Inertia"); F("Stop delay", 'n', "Inertia"); F("Start function", 's', "Inertia"); F("Stop function", 's', "Inertia");
         F("Affect engine", 'n', "Engine"); F("Needs engine", 'i', "Engine");
@@ -4895,7 +5157,14 @@ static QVector<RoRFieldDef> RoRSchema(const QString &section)
     else if(section == "triggers")
     {
         F("Node 1", 'N', N); F("Node 2", 'N', N); F("Contraction limit", 'n', "Trigger"); F("Expansion limit", 'n', "Trigger");
-        F("Key 1", 'i', "Trigger"); F("Key 2", 'i', "Trigger"); F("Options", 's', "Trigger"); F("Boundary timer", 'n', "Trigger");
+        F("Key 1", 'K', "Trigger"); F("Key 2", 'K', "Trigger"); F("Options", 's', "Trigger"); F("Boundary timer", 'n', "Trigger");
+    }
+    else if(section == "rotators" || section == "rotators2")
+    {
+        F("Axis node 1", 'N', N); F("Axis node 2", 'N', N);
+        for(int i=1; i<=4; i++) F(QString("Base node %1").arg(i), 'N', "Base plate");
+        for(int i=1; i<=4; i++) F(QString("Rotating node %1").arg(i), 'N', "Rotating plate");
+        F("Rate", 'n', "Rotator"); F("Key left", 'K', "Rotator"); F("Key right", 'K', "Rotator");
     }
     else if(section == "ropes")
     {
@@ -5011,6 +5280,14 @@ void MainWindow::SetRoRMode(bool on)
     }
     RoRBeamLegend->setVisible(on);
     if(RoRModeChip) RoRModeChip->setVisible(on);
+    //JBEAM text only for BeamNG; RoR mode shows its own tabs on the left
+    ui->actionJBEAM->setVisible(beamng);                   //View > JBEAM
+    if(RoRTree) UpdateRoRTabsVisible();
+    if(LeftStackWidget)
+    {
+        if(on) LeftStackWidget->setCurrentWidget(ui->tabWidget);
+        else if(CurrentNodeBeam->RoRExtra.Info.WorkText.isEmpty()) LeftStackWidget->setCurrentWidget(ui->JBEAM);
+    }
     ui->menuBar->adjustSize();
     ui->menuBar->update();
     if(!on && !RoRAddSection.isEmpty()) StopRoRAdd(QString());
@@ -5263,7 +5540,7 @@ static QVector<QStringList> RoRCreateFields(const QString &tab)
                                      {"turbo_torque", "Turbo torque (Nm)", "430"}, {"turbo_rpm", "Turbo from rpm", "3200"} };
     if(tab == "Hydraulics") return { {"spring", "Spring", "150000"}, {"damp", "Damping", "20000"}, {"short", "Shortbound", "0.3"}, {"long", "Longbound", "0.3"},
                                      {"factor", "Hydro factor", "0.2"}, {"rate", "Command rate", "0.1"}, {"cshort", "Command short", "0.7"}, {"clong", "Command long", "1.3"},
-                                     {"keyS", "Key short (F)", "1"}, {"keyL", "Key long (F)", "2"} };
+                                     {"keyS", "Key short (command)", "1"}, {"keyL", "Key long (command)", "2"} };
     if(tab == "Lights & Sounds") return { {"flaresize", "Flare size", "-1"}, {"sound", "Sound", "tracks/default_diesel"} };
     if(tab == "Hooks & Ropes") return { {"hookrange", "Hook range", "0.4"}, {"tielen", "Tie max length", "1.5"}, {"group", "Ropable group", "-1"} };
     if(tab == "Meshes") return { {"mesh", "Mesh", "MESH.mesh"}, {"material", "Material name", "mymaterial"}, {"texture", "Texture", "mytexture.png"} };
@@ -5431,6 +5708,14 @@ void MainWindow::BuildRoRCreateTabs()
                 e->setMaximumWidth(fields.at(f).at(2).size() > 8 ? 150 : 80);
                 l->addWidget(lab);
                 l->addWidget(e);
+                if(fields.at(f).at(0).startsWith("key"))
+                {
+                    //the keys RoR uses for this command number
+                    QLabel *keys = new QLabel(RoRCommandKey(e->text()));
+                    keys->setStyleSheet("color: #1f5f99;");
+                    QObject::connect(e, &QLineEdit::textChanged, keys, [keys](const QString &t) { keys->setText(RoRCommandKey(t)); });
+                    l->addWidget(keys);
+                }
                 grid->addWidget(box, 1 + f/5, f%5);
                 RoRCreateValues.insert(fields.at(f).at(0), e);
             }
@@ -5451,6 +5736,12 @@ void MainWindow::StartRoRCreate(int spec)
     if(!RoRAddSection.isEmpty() && RoRAddSpec == spec) { StopRoRAdd(tr("Cancelled")); return; }
     if(!RoRMode) return;
     if(!RoRAddSection.isEmpty()) StopRoRAdd(QString());
+    if(CurrentNodeBeam->RoRExtra.Info.WorkText.isEmpty())
+    {
+        for(int i=0; i<RoRCreateButtons.size(); i++) RoRCreateButtons.at(i)->setChecked(false);
+        SetViewsOverlay(tr("Open a Rigs of Rods vehicle first (File > Open Rigs of Rods)"));
+        return;
+    }
     const RoRCreateSpec &s = specs.at(spec);
     RoRAddSection = s.section;
     RoRAddSpec = spec;
@@ -6113,6 +6404,15 @@ void MainWindow::UpdateRoRVehicle()
     QWidget *page = new QWidget;
     QVBoxLayout *v = new QVBoxLayout(page);
     v->setContentsMargins(6, 6, 6, 6);
+    if(nb->RoRExtra.Info.WorkText.isEmpty())
+    {
+        QLabel *empty = new QLabel(tr("No Rigs of Rods vehicle is open.\nFile > Open Rigs of Rods"));
+        empty->setStyleSheet("color: #555;");
+        v->addWidget(empty);
+        v->addStretch();
+        RoRVehicleView->setWidget(page);
+        return;
+    }
     auto heading = [v](const QString &text)
     {
         QLabel *l = new QLabel("<b>" + text.toHtmlEscaped() + "</b>");
@@ -6176,7 +6476,28 @@ void MainWindow::UpdateRoRVehicle()
         f->addRow(tr("Name (first line)"), title);
     }
     int l = nb->RoRFindDirective("guid");
-    f->addRow(tr("GUID"), edit(l, "guid GUID", 1, tok(l, 1), false, 300));
+    {
+        //GUID: field, new GUID right here, link to guidgenerator.com
+        QWidget *row = new QWidget;
+        QHBoxLayout *h = new QHBoxLayout(row);
+        h->setContentsMargins(0, 0, 0, 0);
+        QLineEdit *guid = edit(l, "guid GUID", 1, tok(l, 1), false, 300);
+        h->addWidget(guid);
+        QPushButton *gen = new QPushButton(tr("New"));
+        gen->setToolTip(tr("Create a new GUID"));
+        QObject::connect(gen, &QPushButton::clicked, guid, [guid]()
+        {
+            guid->setText(QUuid::createUuid().toString(QUuid::WithoutBraces));
+            emit guid->editingFinished();
+        });
+        h->addWidget(gen);
+        QLabel *link = new QLabel("<a href=\"https://guidgenerator.com/\">guidgenerator.com</a>");
+        link->setToolTip("https://guidgenerator.com/");
+        link->setOpenExternalLinks(true);
+        h->addWidget(link);
+        h->addStretch();
+        f->addRow(tr("GUID"), row);
+    }
     l = nb->RoRFindDirective("fileinfo");
     f->addRow(tr("fileinfo: UID"), edit(l, "fileinfo UID, -1, 1", 1, tok(l, 1), false));
     f->addRow(tr("Category"), edit(l, "fileinfo UID, -1, 1", 2, tok(l, 2), true));
@@ -6587,6 +6908,26 @@ void MainWindow::OpenRoRElementDialog(int kind, int index)
                     h->addWidget(pick);
                     cl->addLayout(h);
                 }
+                else if(def.type == 'K')
+                {
+                    //command number -> keys in RoR (default input.map)
+                    QHBoxLayout *h = new QHBoxLayout;
+                    h->setSpacing(6);
+                    le->setMinimumWidth(50);
+                    le->setMaximumWidth(60);
+                    h->addWidget(le);
+                    QLabel *keys = new QLabel(RoRCommandKey(value));
+                    keys->setStyleSheet("color: #1f5f99; font-weight: bold;");
+                    keys->setToolTip(tr("Keys in Rigs of Rods for this command number (default input.map: COMMANDS_%1)").arg(value));
+                    QObject::connect(le, &QLineEdit::textChanged, keys, [keys](const QString &t)
+                    {
+                        keys->setText(RoRCommandKey(t));
+                        keys->setToolTip(QObject::tr("Keys in Rigs of Rods for this command number (default input.map: COMMANDS_%1)").arg(t.trimmed()));
+                    });
+                    h->addWidget(keys);
+                    h->addStretch();
+                    cl->addLayout(h);
+                }
                 else cl->addWidget(le);
             }
             QGridLayout *grid = grids.value(def.group);
@@ -6886,6 +7227,7 @@ void MainWindow::on_actionImport_reference_model_from_OBJ_triggered()
     QString fileName = QFileDialog::getOpenFileName(this);
     if (!fileName.isEmpty())
     {
+        RefMeshPath = fileName; //saved with the project
         for(int i=0; i<1; i++)
         {
             glWidgetViews[i]->LoadRefMesh(fileName);

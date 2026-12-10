@@ -43,6 +43,9 @@ private:
     void showEvent(QShowEvent *);
 
 
+    //Vehicle type the editor starts with: Rigs of Rods or BeamNG (menus, tabs)
+    class QRadioButton *VehicleRoR = nullptr, *VehicleBeamNG = nullptr;
+
     //Colors
     QColor bg_color;
     QColor grid_color;

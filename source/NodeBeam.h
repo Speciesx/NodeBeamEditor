@@ -469,7 +469,7 @@ public:
     void clear();
 
     /*File import from Rigs of Rods */
-    void ImportNBFile(const QString &fileName);
+    void ImportNBFile(const QString &fileName, const QString *text = nullptr); //text: use it instead of the file (project)
     void ParseRoRExtra(const QString &line, int ParsingMode);
     void ParseLine(QString line, int ParsingMode);
     /* Parse a whole RoR text. structure = false only rebuilds the RoR
@@ -508,7 +508,7 @@ public:
     /* Save the imported RoR file under a new name: all sections are kept as
        they are, only nodes (positions, deleted, new) and beams (deleted, new)
        are updated. Returns false with an error text on failure. */
-    bool SaveRoRAs(const QString &fileName, QString &summary);
+    bool SaveRoRAs(const QString &fileName, QString &summary, QString *textOnly = nullptr); //textOnly: only build the text
 
     /*File export to BeamNG */
     void ExportBeamNG(const QString &fileName);
