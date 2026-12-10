@@ -6406,27 +6406,34 @@ void MainWindow::BuildSectionTabs()
         SetViewsOverlay(tr("Section exported: %1").arg(QFileInfo(file).fileName()));
     });
     //list
-    QObject::connect(SectionList, &QTreeWidget::itemChanged, this, [this, refresh](QTreeWidgetItem *item, int)
+    /* The list is rebuilt by UpdateSectionUI: never from inside a signal of
+       one of its items (the item would be deleted while Qt still uses it) */
+    QObject::connect(SectionList, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem *item, int)
     {
         const int i = SectionList->indexOfTopLevelItem(item);
         if(i < 0 || i >= Section.Planes.size() || SectionSliderBusy) return;
         const bool on = item->checkState(0) == Qt::Checked;
         if(on == Section.Planes.at(i).On) return;
-        Section.Planes[i].On = on;
-        if(on && Section.Bounds().size() < [&]() { int n = 0; for(const SectionPlane &p : Section.Planes) if(p.On) n += p.Bounds().size(); return n; }())
+        if(on)
         {
-            Section.Planes[i].On = false;
-            SetViewsOverlay(tr("At most 6 clip planes (a box uses 6, a slab 2)"));
+            int used = 0;
+            for(const SectionPlane &p : Section.Planes) if(p.On) used += p.Bounds().size();
+            if(used + Section.Planes.at(i).Bounds().size() > 6)
+            {
+                SetViewsOverlay(tr("At most 6 clip planes are possible (a box uses 6, a slab 2): switch another section off first"));
+                QTimer::singleShot(0, this, [this]() { UpdateSectionUI(); });
+                return;
+            }
         }
-        refresh();
+        Section.Planes[i].On = on;
+        QTimer::singleShot(0, this, [this]() { UpdateSectionUI(); RefreshGLViews(); });
     });
     QObject::connect(SectionList, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem *item)
     {
         const int i = SectionList->indexOfTopLevelItem(item);
-        if(i < 0 || SectionSliderBusy) return;
+        if(i < 0 || i >= Section.Planes.size() || SectionSliderBusy || i == Section.Active) return;
         Section.Active = i;
-        UpdateSectionUI();
-        RefreshGLViews();
+        QTimer::singleShot(0, this, [this]() { UpdateSectionUI(); RefreshGLViews(); });
     });
     QObject::connect(bDel, &QPushButton::clicked, this, [this, refresh]()
     {
@@ -6525,7 +6532,9 @@ void MainWindow::UpdateSectionUI()
 {
     if(!SectionList) return;
     NodeBeam *nb = CurrentNodeBeam;
+    if(Section.Active >= Section.Planes.size()) Section.Active = Section.Planes.size() - 1;
     SectionSliderBusy = true;
+    const QSignalBlocker block(SectionList);
     SectionList->clear();
     for(int i=0; i<Section.Planes.size(); i++)
     {

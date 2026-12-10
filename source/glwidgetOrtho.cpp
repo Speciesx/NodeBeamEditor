@@ -513,10 +513,35 @@ void GLWidgetOrtho::DrawRect()
     //qDebug() << DrawX0 << " X, " << DrawX1;
     //qDebug() << DrawY0 << " Y, " << DrawY1;
 
+    //see-through fill, dark solid line under a light dashed one: visible on any background
+    QVector3D corner[4];
+    {
+        float sx[4] = {Rx0, Rx1, Rx1, Rx0}, sy[4] = {Ry0, Ry0, Ry1, Ry1};
+        for(int k=0; k<4; k++)
+        {
+            XPointer1 = &sx[k]; YPointer1 = &sy[k]; ZPointer1 = &nolla;
+            corner[k] = QVector3D(**XPointer2, **YPointer2, **ZPointer2);
+        }
+    }
+    const GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glColor4f(0.2f, 0.5f, 1.0f, 0.18f);
+    glBegin(GL_QUADS);
+    for(int k=0; k<4; k++) glVertex3f(corner[k].x(), corner[k].y(), corner[k].z());
+    glEnd();
+    glLineWidth(2);
+    glColor4f(0.05f, 0.15f, 0.35f, 0.95f);
+    glBegin(GL_LINE_LOOP);
+    for(int k=0; k<4; k++) glVertex3f(corner[k].x(), corner[k].y(), corner[k].z());
+    glEnd();
+    if(depth) glEnable(GL_DEPTH_TEST);
+
     glLineStipple(1, 0x3F07);
     glEnable(GL_LINE_STIPPLE);
 
-    glColor4f(0.75f,0.75f,0.75f,0.2f);
+    glColor4f(0.92f,0.96f,1.0f,0.95f);
     glLineWidth(1);
     glBegin(GL_LINES);
 

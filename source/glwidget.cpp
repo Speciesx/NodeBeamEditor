@@ -3335,8 +3335,14 @@ void GLWidget::DrawRectSelect()
 
     const float x1 = RectSelect_start.x() + 0.5f, y1 = RectSelect_start.y() + 0.5f;
     const float x2 = RectSelect_end.x() + 0.5f, y2 = RectSelect_end.y() + 0.5f;
-    glColor4f(0.35f, 0.6f, 1.0f, 0.15f);
+    glColor4f(0.2f, 0.5f, 1.0f, 0.18f);
     glBegin(GL_QUADS);
+    glVertex2f(x1, y1); glVertex2f(x2, y1); glVertex2f(x2, y2); glVertex2f(x1, y2);
+    glEnd();
+    //dark solid line under a light dashed one: visible on dark and light backgrounds
+    glLineWidth(1.5f*devicePixelRatioF());
+    glColor4f(0.05f, 0.15f, 0.35f, 0.95f);
+    glBegin(GL_LINE_LOOP);
     glVertex2f(x1, y1); glVertex2f(x2, y1); glVertex2f(x2, y2); glVertex2f(x1, y2);
     glEnd();
     glLineWidth(1.0f*devicePixelRatioF());
