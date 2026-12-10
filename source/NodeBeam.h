@@ -502,6 +502,15 @@ public:
     //selected RoR element (shared by all views)
     int RoRSelectedKind = 0;
     int RoRSelectedIndex = -1;
+    QVector<int> SelectedCinecams;   //several cinecams (rect select, select all)
+    bool CinecamSelected(int i) const
+    { return (RoRSelectedKind == RoRCinecamKind && RoRSelectedIndex == i) || SelectedCinecams.contains(i); }
+    QVector<int> AllSelectedCinecams() const
+    {
+        QVector<int> r;
+        for(int i=0; i<RoRExtra.Cinecams.size(); i++) if(CinecamSelected(i)) r.append(i);
+        return r;
+    }
 
     /* File export to RoR */
     void ExportRoR(const QString &fileName);

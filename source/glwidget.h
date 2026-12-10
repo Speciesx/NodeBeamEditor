@@ -257,7 +257,7 @@ private:
     QVector <QVector3D> MoveStartPos;
     QPoint MouseNow;
     bool CursorPickingPass;
-    QVector3D MoveCinecamStart;
+    QVector<QPair<int, QVector3D>> MoveCinecams; //cinecams moved with the arrows, start positions
     QPoint PressPos;
     bool AxisParamAt(const QPoint &pos, int axis, float &param);
     int MoveElementKind = 0;          //RoR element moved instead of nodes (cinecam)

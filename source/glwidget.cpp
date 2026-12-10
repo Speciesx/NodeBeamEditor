@@ -962,7 +962,7 @@ void GLWidget::paintGL()
     if(MoveAxis > 0)
     {
         const char *names[] = {"", "X", "Y", "Z"};
-        QString t = QString("%1 %2%3 m").arg(QString::fromUtf8("\u0394") + names[MoveAxis])
+        QString t = QString("%1 %2%3 m").arg(QString(QChar(0x0394)) + names[MoveAxis])
                     .arg(MoveDelta >= 0.0f ? "+" : "").arg(MoveDelta, 0, 'f', 3);
         const QFont font("Arial", 11, QFont::Bold);
         const int tw = QFontMetrics(font).horizontalAdvance(t);
@@ -1953,8 +1953,8 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
         if(MovingNodes>0)
         {
             float param = 0.0f;
-            const bool cinecam = NBPointer->RoRSelectedKind == RoRCinecamKind
-                                 && NBPointer->RoRSelectedIndex >= 0 && NBPointer->RoRSelectedIndex < NBPointer->RoRExtra.Cinecams.size();
+            const QVector<int> cams = NBPointer->AllSelectedCinecams();
+            const bool cinecam = !cams.isEmpty();
             if(Moving3D_Mode >= 1 && Moving3D_Mode <= 3 && (!NBPointer->SelectedNodes.isEmpty() || cinecam))
             {
                 MoveStartCenter = GizmoCenter();
@@ -1965,8 +1965,9 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
                     MoveDelta = 0.0f;
                     MoveStartPos.clear();
                     MoveElementKind = cinecam ? RoRCinecamKind : 0;
-                    MoveElementIndex = cinecam ? NBPointer->RoRSelectedIndex : -1;
-                    if(cinecam) MoveCinecamStart = NBPointer->RoRExtra.Cinecams.at(MoveElementIndex).Position;
+                    MoveElementIndex = cinecam ? cams.first() : -1;
+                    MoveCinecams.clear();
+                    for(int c : cams) MoveCinecams.append(qMakePair(c, NBPointer->RoRExtra.Cinecams.at(c).Position));
                         for(int i=0; i<NBPointer->SelectedNodes.size(); i++)
                         {
                             const Node &n = NBPointer->Nodes.at(NBPointer->SelectedNodes.at(i));
@@ -2260,8 +2261,8 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
                 delta = qRound(delta/step)*step;
                 MoveDelta = delta;
                 const QVector3D offset = AxisVector(MoveAxis)*delta;
-                if(MoveElementKind == RoRCinecamKind && MoveElementIndex < NBPointer->RoRExtra.Cinecams.size())
-                    NBPointer->RoRExtra.Cinecams[MoveElementIndex].Position = MoveCinecamStart + offset;
+                for(const QPair<int, QVector3D> &c : MoveCinecams)
+                    if(c.first < NBPointer->RoRExtra.Cinecams.size()) NBPointer->RoRExtra.Cinecams[c.first].Position = c.second + offset;
                 for(int i=0; i<NBPointer->SelectedNodes.size() && i<MoveStartPos.size(); i++)
                 {
                     Node &n = NBPointer->Nodes[NBPointer->SelectedNodes[i]];
@@ -2623,7 +2624,9 @@ void GLWidget::mouseReleaseEvent(QMouseEvent *event)
                 TextOverlay = QString("Moved %1: %2%3 m").arg(names[MoveAxis]).arg(MoveDelta >= 0.0f ? "+" : "").arg(MoveDelta, 0, 'f', 3);
                 MoveAxis = 0;
                 MoveStartPos.clear();
-                if(MoveElementKind && MoveDelta != 0.0f) emit ElementMoved(MoveElementKind, MoveElementIndex);
+                if(MoveElementKind && MoveDelta != 0.0f)
+                    for(const QPair<int, QVector3D> &c : MoveCinecams) emit ElementMoved(RoRCinecamKind, c.first);
+                MoveCinecams.clear();
                 MoveElementKind = 0;
                 MoveElementIndex = -1;
                 updateGL();
@@ -2678,10 +2681,15 @@ void GLWidget::mouseReleaseEvent(QMouseEvent *event)
             {
                 const QRectF r = QRectF(QPointF(RectSelect_start), QPointF(RectSelect_end)).normalized();
                 int cam = -1;
-                for(int i=0; i<NBPointer->RoRExtra.Cinecams.size() && cam < 0; i++)
+                if(!addSel) NBPointer->SelectedCinecams.clear();
+                for(int i=0; i<NBPointer->RoRExtra.Cinecams.size(); i++)
                 {
                     QPointF sp; float z;
-                    if(ProjectToScreen(NBPointer->RoRExtra.Cinecams.at(i).Position, sp, z) && z < 1.0f && r.contains(sp)) cam = i;
+                    if(ProjectToScreen(NBPointer->RoRExtra.Cinecams.at(i).Position, sp, z) && z < 1.0f && r.contains(sp))
+                    {
+                        if(cam < 0) cam = i;
+                        if(!NBPointer->SelectedCinecams.contains(i)) NBPointer->SelectedCinecams.append(i);
+                    }
                 }
                 if(cam >= 0) { NBPointer->RoRSelectedKind = RoRCinecamKind; NBPointer->RoRSelectedIndex = cam; emit CinecamRectSelected(cam); }
                 else if(!addSel && NBPointer->RoRSelectedKind == RoRCinecamKind) { NBPointer->RoRSelectedKind = RoRNone; NBPointer->RoRSelectedIndex = -1; }
@@ -3841,14 +3849,14 @@ void GLWidget::BuildRoRPickables()
 void GLWidget::DrawRoRHighlights()
 {
     const int selKind = NBPointer->RoRSelectedKind, selIndex = NBPointer->RoRSelectedIndex;
-    if(!selKind && !HighlightKind) return;
+    if(!selKind && !HighlightKind && NBPointer->SelectedCinecams.isEmpty()) return;
     BuildRoRPickables();
     glDisable(GL_DEPTH_TEST);
     for(int pass=0; pass<2; pass++)
     {
         const int k = pass == 0 ? selKind : HighlightKind;
         const int idx = pass == 0 ? selIndex : HighlightIndex;
-        if(!k) continue;
+        if(!k && !(pass == 0 && !NBPointer->SelectedCinecams.isEmpty())) continue;
         if(pass == 0) glColor4f(1.0f, 0.55f, 0.0f, 1.0f);
         else glColor4f(1.0f, 1.0f, 0.2f, 1.0f);
         glLineWidth(4.0f*devicePixelRatioF());
@@ -3856,7 +3864,8 @@ void GLWidget::DrawRoRHighlights()
         for(int i=0; i<RoRPickables.size(); i++)
         {
             const RoRPickPrim &pr = RoRPickables.at(i);
-            if(pr.kind != k || pr.index != idx) continue;
+            const bool cam = pass == 0 && pr.kind == RoRCinecamKind && NBPointer->CinecamSelected(pr.index);
+            if(!cam && (pr.kind != k || pr.index != idx)) continue;
             if(pr.point) { glBegin(GL_POINTS); RoRVertex(pr.a); glEnd(); }
             else { glBegin(GL_LINES); RoRVertex(pr.a); RoRVertex(pr.b); glEnd(); }
         }
@@ -3914,9 +3923,16 @@ void GLWidget::DrawRoRHighlights()
 QVector3D GLWidget::GizmoCenter() const
 {
     if(MoveAxis > 0) return MoveStartCenter + AxisVector(MoveAxis)*MoveDelta;
-    if(NBPointer->SelectedNodes.isEmpty() && NBPointer->RoRSelectedKind == RoRCinecamKind
-       && NBPointer->RoRSelectedIndex >= 0 && NBPointer->RoRSelectedIndex < NBPointer->RoRExtra.Cinecams.size())
-        return NBPointer->RoRExtra.Cinecams.at(NBPointer->RoRSelectedIndex).Position;
+    if(NBPointer->SelectedNodes.isEmpty())
+    {
+        const QVector<int> cams = NBPointer->AllSelectedCinecams();
+        if(!cams.isEmpty())
+        {
+            QVector3D c;
+            for(int i : cams) c += NBPointer->RoRExtra.Cinecams.at(i).Position;
+            return c/float(cams.size());
+        }
+    }
     return NBPointer->SelectionCenterPos;
 }
 
@@ -4423,7 +4439,7 @@ void GLWidget::DrawSections()
         QString axis = "d";
         if(qAbs(n.x()) > 0.999f) axis = "X"; else if(qAbs(n.y()) > 0.999f) axis = "Y"; else if(qAbs(n.z()) > 0.999f) axis = "Z";
         QString t = QString("%1 = %2 m").arg(axis).arg(sp.Offset, 0, 'f', 3);
-        if(SectionDragging) t += QString("  (%1%2)").arg(QString::fromUtf8("Δ ")).arg(sp.Offset - SectionDragOffset, 0, 'f', 3);
+        if(SectionDragging) t += QString("  (%1%2)").arg(QString(QChar(0x0394)) + " ").arg(sp.Offset - SectionDragOffset, 0, 'f', 3);
         glColor3f(0.85f, 0.92f, 1.0f);
         renderText(int(ht.x()) + 10, int(ht.y()) - 6, t, QFont("Arial", 10, QFont::Bold));
         glEnable(GL_DEPTH_TEST);

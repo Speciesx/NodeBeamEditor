@@ -948,10 +948,15 @@ void GLWidgetOrtho::mouseReleaseEvent(QMouseEvent *event)
             const QVector3D lo(qMin(correctedX0, correctedX1), qMin(correctedY0, correctedY1), qMin(correctedZ0, correctedZ1));
             const QVector3D hi(qMax(correctedX0, correctedX1), qMax(correctedY0, correctedY1), qMax(correctedZ0, correctedZ1));
             int cam = -1;
-            for(int i=0; i<NBPointer->RoRExtra.Cinecams.size() && cam < 0; i++)
+            NBPointer->SelectedCinecams.clear();
+            for(int i=0; i<NBPointer->RoRExtra.Cinecams.size(); i++)
             {
                 const QVector3D p = NBPointer->RoRExtra.Cinecams.at(i).Position;
-                if(p.x() >= lo.x() && p.x() <= hi.x() && p.y() >= lo.y() && p.y() <= hi.y() && p.z() >= lo.z() && p.z() <= hi.z()) cam = i;
+                if(p.x() >= lo.x() && p.x() <= hi.x() && p.y() >= lo.y() && p.y() <= hi.y() && p.z() >= lo.z() && p.z() <= hi.z())
+                {
+                    if(cam < 0) cam = i;
+                    NBPointer->SelectedCinecams.append(i);
+                }
             }
             if(cam >= 0) { NBPointer->RoRSelectedKind = RoRCinecamKind; NBPointer->RoRSelectedIndex = cam; emit CinecamRectSelected(cam); }
             else if(NBPointer->RoRSelectedKind == RoRCinecamKind) { NBPointer->RoRSelectedKind = RoRNone; NBPointer->RoRSelectedIndex = -1; }

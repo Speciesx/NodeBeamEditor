@@ -543,6 +543,34 @@ MainWindow::MainWindow(QWidget *parent) :
         ui->menuEdit->insertAction(first, RedoAction);
         ui->menuEdit->insertSeparator(first);
     }
+    /* Edit > Select all: every node and every cinecam */
+    {
+        QAction *all = new QAction(tr("Select all"), this);
+        all->setShortcut(QKeySequence::SelectAll);
+        all->setShortcutContext(Qt::WindowShortcut);
+        ui->menuEdit->insertAction(nullptr, all);
+        QObject::connect(all, &QAction::triggered, this, [this]()
+        {
+            //a text field keeps its own Ctrl+A
+            if(qobject_cast<QLineEdit*>(QApplication::focusWidget()) || qobject_cast<QPlainTextEdit*>(QApplication::focusWidget())
+               || qobject_cast<QTextEdit*>(QApplication::focusWidget()))
+            {
+                QMetaObject::invokeMethod(QApplication::focusWidget(), "selectAll");
+                return;
+            }
+            NodeBeam *nb = CurrentNodeBeam;
+            nb->SelectedNodes.clear();
+            for(int i=0; i<nb->Nodes.size(); i++) nb->SelectedNodes.append(nb->Nodes.at(i).GlobalID);
+            nb->SelectedNodes2 = nb->SelectedNodes;
+            nb->SelectedCinecams.clear();
+            for(int i=0; i<nb->RoRExtra.Cinecams.size(); i++) nb->SelectedCinecams.append(i);
+            if(!nb->SelectedCinecams.isEmpty()) CinecamRectSelected(0);
+            else { nb->RoRSelectedKind = RoRNone; nb->RoRSelectedIndex = -1; }
+            nb->Editing3D_CalculateSelectionCenter();
+            ui->statusBar->showMessage(tr("Selected: %1 nodes, %2 cinecams").arg(nb->SelectedNodes.size()).arg(nb->SelectedCinecams.size()));
+            RefreshGLViews();
+        });
+    }
     QObject::connect(ui->menuBar, &QMenuBar::triggered, this, [this](QAction *a)
     {
         if(a != UndoAction && a != RedoAction) UndoTimer->start();
@@ -3114,6 +3142,7 @@ void MainWindow::Picked3D(int node, int beam, int kind, int index, int mode)
     {
         nb->SelectedNodes.clear();
         nb->SelectedBeams.clear();
+        nb->SelectedCinecams.clear();
     }
 
     if(node >= 0 && node < nb->Nodes.size())
@@ -6577,7 +6606,7 @@ void MainWindow::UpdateSectionUI()
         const QVector3D n = sp.Normal.normalized();
         QString axis = "n";
         if(qAbs(n.x()) > 0.999f) axis = "X"; else if(qAbs(n.y()) > 0.999f) axis = "Y"; else if(qAbs(n.z()) > 0.999f) axis = "Z";
-        QString plane = sp.Type == 2 ? tr("box") : sp.Type == 1 ? QString("%1 %2 %3%4").arg(axis).arg(sp.Offset, 0, 'f', 3).arg(QString::fromUtf8("±")).arg(sp.Thickness*0.5f, 0, 'f', 2)
+        QString plane = sp.Type == 2 ? tr("box") : sp.Type == 1 ? QString("%1 %2 %3%4").arg(axis).arg(sp.Offset, 0, 'f', 3).arg(QString(QChar(0x00B1))).arg(sp.Thickness*0.5f, 0, 'f', 2)
                                                          : QString("%1 %2").arg(axis).arg(sp.Offset, 0, 'f', 3);
         QTreeWidgetItem *it = new QTreeWidgetItem(QStringList() << sp.Name << plane << (sp.Type == 0 ? (sp.Flip ? "+" : "-") : tr("inside")));
         it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
@@ -6621,7 +6650,7 @@ void MainWindow::UpdateSectionUI()
         "<tr><td>%5</td><td align=right><b>%6 / %7</b></td></tr>"
         "<tr><td>%8</td><td align=right><b>%9</b></td></tr></table>")
         .arg(tr("Cut beams")).arg(cut)
-        .arg(tr("Nodes in the plane (%1 1 cm)").arg(QString::fromUtf8("±"))).arg(inPlane)
+        .arg(tr("Nodes in the plane (%1 1 cm)").arg(QString(QChar(0x00B1)))).arg(inPlane)
         .arg(tr("Visible nodes")).arg(visible).arg(nb->Nodes.size())
         .arg(tr("Cut meshes")).arg(bounds.isEmpty() ? 0 : Section.CutMeshCount));
 }
@@ -6841,6 +6870,8 @@ void MainWindow::SelectRoRElement(int kind, int index, bool fromTree)
     if(index < 0 || index >= nb->RoRElementCount(kind)) return;
     nb->RoRSelectedKind = kind;
     nb->RoRSelectedIndex = index;
+    nb->SelectedCinecams.clear();
+    if(kind == RoRCinecamKind) nb->SelectedCinecams.append(index);
     nb->SelectedNodes.clear();
     if(kind != RoRCinecamKind)
     {
@@ -6882,7 +6913,9 @@ void MainWindow::CinecamRectSelected(int index)
 {
     NodeBeam *nb = CurrentNodeBeam;
     const QVector<int> nodes = nb->SelectedNodes;
+    const QVector<int> cams = nb->SelectedCinecams;
     SelectRoRElement(RoRCinecamKind, index, false);
+    nb->SelectedCinecams = cams;
     nb->SelectedNodes = nodes;
     nb->SelectedNodes2 = nodes;
     nb->Editing3D_CalculateSelectionCenter();
@@ -6904,7 +6937,9 @@ void MainWindow::RoRElementMoved(int kind, int index)
     UpdateRoRAll();
     //nodes moved together with the cinecam stay selected
     const QVector<int> nodes = nb->SelectedNodes;
+    const QVector<int> cams = nb->SelectedCinecams;
     SelectRoRElement(kind, index, false);
+    nb->SelectedCinecams = cams;
     if(!nodes.isEmpty()) { nb->SelectedNodes = nodes; nb->SelectedNodes2 = nodes; nb->Editing3D_CalculateSelectionCenter(); }
     UndoCheckpoint();
 }
@@ -6954,7 +6989,7 @@ void MainWindow::BuildRoRAxleEditor(QDialog *d, QVBoxLayout *main, const QString
             edits[k] = new QLineEdit(wm[w].hasMatch() ? wm[w].captured(k + 1) : QString());
             edits[k]->setMaximumWidth(90);
             QToolButton *pick = new QToolButton;
-            pick->setText(QString::fromUtf8("◎"));
+            pick->setText(QString(QChar(0x25CE)));
             pick->setToolTip(tr("Pick the node in the 3D view"));
             QPointer<QLineEdit> target = edits[k];
             const QString label = tr("Wheel %1, axis node %2").arg(w + 1).arg(k + 1);
@@ -7141,7 +7176,7 @@ void MainWindow::OpenRoRElementDialog(int kind, int index)
                     h->setSpacing(2);
                     h->addWidget(le);
                     QToolButton *pick = new QToolButton;
-                    pick->setText(QString::fromUtf8("◎"));
+                    pick->setText(QString(QChar(0x25CE)));
                     pick->setToolTip(tr("Pick the node in the 3D view"));
                     QPointer<QLineEdit> target = le;
                     const QString label = def.label;

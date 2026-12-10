@@ -109,6 +109,7 @@ void NodeBeam::ImportNBFile(const QString &fileName, const QString *text)
     ClearRoRVisuals();
     RoRSelectedKind = RoRNone;
     RoRSelectedIndex = -1;
+    SelectedCinecams.clear();
     RoRExtra.Info.SourceFile = fileName;
     RoRExtra.Info.SourceText = SourceText;
     RoRExtra.Info.WorkText = SourceText;
@@ -356,6 +357,8 @@ void NodeBeam::ReparseRoRElements()
     i.SkippedBeams = keep.SkippedBeams;
     EditorMode = mode;
     if(RoRSelectedIndex >= RoRElementCount(RoRSelectedKind)) { RoRSelectedKind = RoRNone; RoRSelectedIndex = -1; }
+    for(int i=SelectedCinecams.size()-1; i>=0; i--)
+        if(SelectedCinecams.at(i) >= RoRExtra.Cinecams.size()) SelectedCinecams.remove(i);
 }
 
 QString NodeBeam::RoRLine(int line) const
