@@ -4744,7 +4744,7 @@ void GLWidget::DrawPhysicsOverlay()
     {
         glBegin(GL_QUADS); glVertex2f(x, y); glVertex2f(x + w, y); glVertex2f(x + w, y + h); glVertex2f(x, y + h); glEnd();
     };
-    const QFont small("Arial", 9), bold("Arial", 9, QFont::Bold);
+    const QFont fontSmall("Arial", 9), fontBold("Arial", 9, QFont::Bold);
 
     /* Shock gauges: fill = used compression travel, red line = bump stop */
     if(s.ShowTravel)
@@ -4763,14 +4763,14 @@ void GLWidget::DrawPhysicsOverlay()
             glLineWidth(2);
             glBegin(GL_LINES); glVertex2f(x - 3, y + h*0.1f); glVertex2f(x + 12, y + h*0.1f); glEnd();
             glColor4f(0.81f, 0.89f, 0.93f, 1.0f);
-            renderText(int(x + 14), int(y + h - 2), QString("%1 %").arg(qRound(sh.Ratio*100.0f)), small);
+            renderText(int(x + 14), int(y + h - 2), QString("%1 %").arg(qRound(sh.Ratio*100.0f)), fontSmall);
         }
 
     /* Status line */
     glColor4f(0, 0, 0, 0.4f);
-    rect(8, 8, QFontMetrics(bold).horizontalAdvance(s.Status) + 16, 20);
+    rect(8, 8, QFontMetrics(fontBold).horizontalAdvance(s.Status) + 16, 20);
     glColor4f(0.81f, 0.89f, 0.93f, 1.0f);
-    renderText(16, 23, s.Status, bold);
+    renderText(16, 23, s.Status, fontBold);
 
     /* Stress legend */
     if(s.ShowStress)
@@ -4787,10 +4787,10 @@ void GLWidget::DrawPhysicsOverlay()
         glEnd();
         glColor4f(1.0f, 0.82f, 0.23f, 1.0f); rect(x + 8, y + 50, 18, 4);
         glColor4f(0.81f, 0.89f, 0.93f, 1.0f);
-        renderText(int(x + 8), int(y + 16), tr("Beam stress (force / break)"), bold);
-        renderText(int(x + 8), int(y + 45), tr("tension"), small);
-        renderText(int(x + 222 - QFontMetrics(small).horizontalAdvance(tr("compression"))), int(y + 45), tr("compression"), small);
-        renderText(int(x + 32), int(y + 57), tr("deformed (stays)"), small);
+        renderText(int(x + 8), int(y + 16), tr("Beam stress (force / break)"), fontBold);
+        renderText(int(x + 8), int(y + 45), tr("tension"), fontSmall);
+        renderText(int(x + 222 - QFontMetrics(fontSmall).horizontalAdvance(tr("compression"))), int(y + 45), tr("compression"), fontSmall);
+        renderText(int(x + 32), int(y + 57), tr("deformed (stays)"), fontSmall);
     }
 
     /* Travel over time */
@@ -4820,16 +4820,16 @@ void GLWidget::DrawPhysicsOverlay()
             glEnd();
         }
         glColor4f(0.81f, 0.89f, 0.93f, 1.0f);
-        renderText(int(gx + 8), int(gy + 14), tr("Shock travel over the last 6 s"), bold);
-        renderText(int(gx + 4), int(ymap(1.0f) + 4), "100%", small);
-        renderText(int(gx + 14), int(ymap(0.0f) + 4), "0%", small);
+        renderText(int(gx + 8), int(gy + 14), tr("Shock travel over the last 6 s"), fontBold);
+        renderText(int(gx + 4), int(ymap(1.0f) + 4), "100%", fontSmall);
+        renderText(int(gx + 14), int(ymap(0.0f) + 4), "0%", fontSmall);
         int lx = int(gx + 210);
         for(int i=0; i<s.S.size() && i<6; i++)
         {
             glColor3fv(colors[i]);
             const QString t = s.S.at(i).Name;
-            renderText(lx, int(gy + 14), t, small);
-            lx += QFontMetrics(small).horizontalAdvance(t) + 14;
+            renderText(lx, int(gy + 14), t, fontSmall);
+            lx += QFontMetrics(fontSmall).horizontalAdvance(t) + 14;
         }
     }
 
