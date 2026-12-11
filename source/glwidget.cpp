@@ -4817,7 +4817,7 @@ void GLWidget::DrawPhysics()
         glColor4f(0.35f, 0.85f, 0.45f, 1.0f);
         glBegin(GL_LINES);
         for(const PhysNode &n : s.N)
-            if(n.Ground > 1.0f) { vtx(n.P); vtx(n.P + s.Up*qMin(3.0f, n.Ground*scale)); }
+            if(n.GroundAvg > 1.0f) { vtx(n.P); vtx(n.P + s.Up*qMin(3.0f, n.GroundAvg*scale)); }
         glEnd();
     }
 

@@ -7688,7 +7688,8 @@ bool MainWindow::PhysicsBuild()
     Physics->Shown = keep.Shown;
     Physics->ShowTravel = keep.ShowTravel; Physics->ShowStress = keep.ShowStress; Physics->ShowLoad = keep.ShowLoad;
     Physics->ShowGhost = keep.ShowGhost; Physics->ShowForces = keep.ShowForces; Physics->ShowGraph = keep.ShowGraph;
-    Physics->Gravity = keep.Gravity; Physics->MuStatic = keep.MuStatic; Physics->MuKinetic = keep.MuKinetic;
+    Physics->Gravity = keep.Gravity;
+    Physics->GmMs = keep.GmMs; Physics->GmMc = keep.GmMc; Physics->GmVa = keep.GmVa; Physics->GmVs = keep.GmVs; Physics->GmT2 = keep.GmT2;
     Physics->LiftHeight = keep.LiftHeight; Physics->RopeK = keep.RopeK;
     Physics->HandMode = keep.HandMode;
     for(int p=0; p<RoRPhysicsSim::PartCount; p++)
@@ -7840,12 +7841,15 @@ void MainWindow::BuildPhysicsTabs()
 
     head(tr("Environment"));
     QGridLayout *env = new QGridLayout;
-    QLineEdit *gravity = new QLineEdit("-9.81");
+    QLineEdit *gravity = new QLineEdit("-9.807");
     QComboBox *ground = new QComboBox;
-    ground->addItem(tr("Concrete / asphalt (friction 1.0 / 0.8)"), QPointF(1.0, 0.8));
-    ground->addItem(tr("Gravel (0.7 / 0.6)"), QPointF(0.7, 0.6));
-    ground->addItem(tr("Grass (0.5 / 0.4)"), QPointF(0.5, 0.4));
-    ground->addItem(tr("Ice (0.1 / 0.05)"), QPointF(0.1, 0.05));
+    //ground models of RoR (skeleton/config/ground_models.cfg): ms, mc, va, vs, t2; terrain default gravel
+    struct Gm { const char *name; float ms, mc, va, vs, t2; };
+    const Gm gms[] = { {"gravel (RoR terrain default)", 0.85f, 0.6f, 3, 3, 0.006f}, {"concrete / asphalt", 1.2f, 0.75f, 3, 6, 0.01f},
+                       {"rock", 0.95f, 0.7f, 3, 8, 0.007f}, {"grass", 0.8f, 0.55f, 3, 7, 0.005f}, {"sand", 0.7f, 0.55f, 3, 9, 0.0001f},
+                       {"snow", 0.65f, 0.4f, 2, 6, 0.004f}, {"metal", 0.7f, 0.4f, 3, 3, 0.001f}, {"ice", 0.3f, 0.2f, 1, 3, 0.0001f} };
+    for(const Gm &g : gms)
+        ground->addItem(QString("%1 (%2 / %3)").arg(tr(g.name)).arg(g.ms).arg(g.mc), QVariantList() << g.ms << g.mc << g.va << g.vs << g.t2);
     QLineEdit *gap = new QLineEdit("0.05");
     QLineEdit *quiet = new QLineEdit("5");
     env->addWidget(new QLabel(tr("Gravity")), 0, 0); env->addWidget(gravity, 0, 1); env->addWidget(new QLabel("m/s²"), 0, 2);
@@ -7938,9 +7942,12 @@ void MainWindow::BuildPhysicsTabs()
     {
         if(!Physics) return;
         Physics->Gravity = qBound(-50.0f, gravity->text().toFloat(), 0.0f);
-        const QPointF mu = ground->currentData().toPointF();
-        Physics->MuStatic = float(mu.x());
-        Physics->MuKinetic = float(mu.y());
+        const QVariantList gm = ground->currentData().toList();   //ms, mc, va, vs, t2 of ground_models.cfg
+        if(gm.size() == 5)
+        {
+            Physics->GmMs = gm.at(0).toFloat(); Physics->GmMc = gm.at(1).toFloat(); Physics->GmVa = gm.at(2).toFloat();
+            Physics->GmVs = gm.at(3).toFloat(); Physics->GmT2 = gm.at(4).toFloat();
+        }
         Physics->LiftHeight = qBound(0.0f, height->text().toFloat(), 20.0f);
         Physics->RopeK = float(rope->currentData().toDouble());
     };
@@ -8067,7 +8074,7 @@ void MainWindow::BuildPhysicsTabs()
         if(s->LiftMode == 1) lift = tr(" - vehicle held at %1 m").arg(s->LiftNow, 0, 'f', 2);
         else if(s->LiftMode == 2) lift = tr(" - crane at %1, %2 m").arg(s->N.at(s->CraneNode).Name).arg(s->LiftNow, 0, 'f', 2);
         if(s->Unstable) s->Status = tr("Simulation unstable (too stiff or too light nodes for the time step) - press Reset");
-        else if(PhysicsRun == 2) s->Status = tr("Settling ... t = %1 s - fastest node %2 mm/s").arg(s->Time, 0, 'f', 2).arg(s->MaxSpeed()*1000.0f, 0, 'f', 1);
+        else if(PhysicsRun == 2) s->Status = tr("Settling ... t = %1 s - fastest node %2 mm/s").arg(s->Time, 0, 'f', 2).arg(s->MaxSpeedAvg()*1000.0f, 0, 'f', 1);
         else if(PhysicsRun == 1) s->Status = tr("Running - %1x - t = %2 s").arg(speed->value()/100.0, 0, 'f', 2).arg(s->Time, 0, 'f', 2) + lift;
         else if(s->SettledAt >= 0.0 && s->ReleaseTime < 0.0 && !s->LiftMode)
             s->Status = tr("Rest position after %1 s simulated time - %2 steps").arg(s->SettledAt, 0, 'f', 2).arg(qRound(s->Time/s->Dt))

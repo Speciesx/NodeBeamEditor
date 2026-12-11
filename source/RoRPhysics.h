@@ -24,7 +24,9 @@ struct PhysNode
 {
     QVector3D P, V, F, P0;     //position, velocity, force, start position
     float M = 1.0f;
-    bool Tyre = false, Loaded = false, Override = false, Contact = true;
+    bool Tyre = false, Rim = false, Loaded = false, Override = false, Contact = true;
+    float Friction = 1.0f;     //node friction_coef (RoR: node defaults, wheels2 tyres 2)
+    float FixedMass = -1.0f;   //cinecam node_mass / rope end 100 kg (set after the dry mass)
     float MinMass = 50.0f;
     int Editor = -1;           //index in NodeBeam::Nodes, -1 = generated
     int Wheel = -1;            //wheel of a tyre node
@@ -33,6 +35,8 @@ struct PhysNode
     QString Name;
     float Load = 0.0f;         //sum of the beam forces at the node (N)
     float Ground = 0.0f;       //ground reaction (N)
+    float GroundAvg = 0.0f;    //ground reaction, smoothed (the contact model of RoR jitters a little)
+    QVector3D VAvg;            //velocity, smoothed (for "at rest")
 };
 
 struct PhysBeam
@@ -43,6 +47,8 @@ struct PhysBeam
     float MaxPos = 400000.0f, MaxNeg = -400000.0f, Strength = 1000000.0f, Plastic = 0.0f;
     float Short = 0.0f, Long = 0.0f;
     int Type = 0;                       //0 beam, 1 rope, 2 support, 3 shock, 4 shock2, 5 shock3, 6 hydro/command, 7 wheel
+    bool Deformable = false;            //BEAM_NORMAL in RoR: plastic deformation
+    bool SoftBump = false;              //shocks2 option s
     bool Bounded = false;               //wheel spokes: SHOCK1 bounds
     bool Virtual = false;               //no mass, not drawn
     float P[10] = {0};                  //shock2/3 parameters
@@ -73,8 +79,11 @@ struct RoRPhysicsSim
     QVector<PhysBeam> B;
     QVector<PhysShock> S;
     QVector3D Up = QVector3D(0, 0, 1), Long = QVector3D(0, 1, 0);
-    float Gravity = -9.81f, Ground = 0.0f, Gap = 0.05f;
-    float MuStatic = 1.0f, MuKinetic = 0.8f;
+    float Gravity = -9.807f, Ground = 0.0f, Gap = 0.05f;      //DEFAULT_GRAVITY of RoR
+    /* Ground model like ground_models.cfg: ms static, mc sliding, va adhesion
+       velocity, vs stribeck velocity, t2 hydrodynamic friction; default gravel
+       (RoR's default for terrain ground) */
+    float GmMs = 0.85f, GmMc = 0.6f, GmVa = 3.0f, GmVs = 3.0f, GmT2 = 0.006f, GmAlpha = 2.0f, GmStrength = 1.0f;
     double Time = 0.0;
     float Dt = 0.0005f;
     bool Valid = false;
@@ -137,6 +146,8 @@ struct RoRPhysicsSim
         bool advanced = false;
         float nodeLoad = -1.0f;
         QString nodeOptions;
+        float nodeFriction = 1.0f, defaultMinMass = -1.0f;
+        QVector<QStringList> cinecams;
         QString section;
         bool skip = false;
         struct Pending { QStringList t; QString section; float spring, damp, deform, brk, plastic; };
@@ -178,6 +189,7 @@ struct RoRPhysicsSim
             if(first == "set_node_defaults")
             {
                 nodeLoad = Num(t, 1, -1);
+                nodeFriction = Num(t, 2, -1) < 0 ? 1.0f : Num(t, 2, 1);
                 nodeOptions = t.size() > 5 ? t.at(5) : QString();
                 continue;
             }
@@ -187,6 +199,8 @@ struct RoRPhysicsSim
                 continue;
             }
             if(section == "minimass") { MinMassGlobal = Num(t, 0, 50.0f); continue; }
+            if(first == "set_default_minimass") { defaultMinMass = Num(t, 1, -1.0f); continue; }
+            if(section == "cinecam" && t.size() >= 11) { cinecams.append(t); continue; }
             if(section == "nodes" || section == "nodes2")
             {
                 if(t.size() < 4) continue;
@@ -195,7 +209,8 @@ struct RoRPhysicsSim
                 n.P = n.P0 = fromFile(QVector3D(Num(t, 1), Num(t, 2), Num(t, 3)));
                 n.Editor = editorNode.value(n.Name, -1);
                 if(n.Editor >= 0) n.Group = nb->Nodes.at(n.Editor).GroupID;
-                n.MinMass = MinMassGlobal;
+                n.MinMass = defaultMinMass >= 0.0f ? defaultMinMass : -1.0f;   //-1: the global minimass (set below)
+                n.Friction = nodeFriction;
                 const QString opt = (t.size() > 4 ? t.at(4) : QString()) + nodeOptions;
                 if(nodeLoad >= 0.0f) { n.Loaded = true; n.Override = true; n.M = nodeLoad; }
                 if(opt.contains('l'))
@@ -235,11 +250,15 @@ struct RoRPhysicsSim
                 const int type = opt.contains('r') ? 1 : opt.contains('s') ? 2 : 0;
                 const int i = addBeam(a, b, p.spring, p.damp, p.deform, p.brk, type);
                 B[i].Plastic = p.plastic;
+                B[i].Deformable = true;                                  //BEAM_NORMAL
                 const QString key = N.at(a).Name < N.at(b).Name ? N.at(a).Name + "\n" + N.at(b).Name : N.at(b).Name + "\n" + N.at(a).Name;
                 B[i].Editor = editorBeam.value(key, -1);
             }
             else if(p.section == "ropes")
-                addBeam(a, b, p.spring, p.damp, p.deform, p.brk, 1);
+            {
+                B[addBeam(a, b, p.spring, p.damp, p.deform, p.brk, 1)].Deformable = true;
+                N[b].FixedMass = 100.0f;                                 //RoR: rope end node 100 kg
+            }
             else if(p.section == "hydros" || p.section == "commands" || p.section == "commands2")
                 addBeam(a, b, p.spring, p.damp, p.deform, p.brk, 6);
             else
@@ -267,10 +286,17 @@ struct RoRPhysicsSim
                     pb.K = pb.P[0]; pb.D = pb.P[1]; pb.Short = Num(t, 12); pb.Long = Num(t, 13); precomp = Num(t, 14, 1);
                     opt = t.value(15);
                 }
-                if(opt.contains('m') && pb.L0 > 0.0f) { pb.Short /= pb.L0; pb.Long /= pb.L0; }
+                if(opt.contains('M') && type == 4 && pb.L0 > 0.0f)
+                {
+                    pb.Short = qMin(1.0f, (pb.L0 - pb.Short)/pb.L0);
+                    pb.Long = qMax(0.0f, (pb.Long - pb.L0)/pb.L0);
+                }
+                else if(opt.contains('m') && pb.L0 > 0.0f) { pb.Short /= pb.L0; pb.Long /= pb.L0; }
+                if(type == 4 && opt.contains('s')) pb.SoftBump = true;
                 if(precomp <= 0.0f) precomp = 1.0f;
                 pb.L = pb.L0*precomp;
                 pb.BumpK = p.spring; pb.BumpD = p.damp;
+                if(type == 4) { pb.K = pb.P[0]; pb.D = pb.P[1]; }
                 PhysShock s;
                 s.Beam = i;
                 s.Kind = p.section;
@@ -285,7 +311,27 @@ struct RoRPhysicsSim
             }
         }
 
-        //wheels: the generated ring nodes (positions like RoR) and the tyre beams
+        //cinecams: a node (no ground contact, node_mass) held by 8 beams (BEAM_NORMAL)
+        for(const QStringList &t : cinecams)
+        {
+            PhysNode n;
+            n.Name = QString("cinecam %1").arg(Notes.size() + 1);
+            n.P = n.P0 = fromFile(QVector3D(Num(t, 0), Num(t, 1), Num(t, 2)));
+            n.Contact = false;
+            n.FixedMass = Num(t, 13, 20.0f);
+            const int c = N.size();
+            N.append(n);
+            const float k = Num(t, 11, 8000.0f), d = Num(t, 12, 800.0f);
+            for(int j=3; j<11; j++)
+            {
+                const int o = node.value(t.at(j), -1);
+                if(o >= 0) B[addBeam(c, o, k, d, bDeform, bBreak, 0)].Deformable = true;
+            }
+        }
+
+        /* Wheels like ActorSpawner (BuildWheelBeams, ProcessWheel2,
+           ProcessFlexBodyWheel): the nodes at the positions the editor
+           generates (rim ring first, then tyre ring), the beams like RoR */
         QHash<int, QHash<int, QString>> generated;
         for(auto it = nb->RoRExtra.GeneratedNodes.constBegin(); it != nb->RoRExtra.GeneratedNodes.constEnd(); ++it)
             if(it.value().first >= 0) generated[it.value().first].insert(it.value().second, it.key());
@@ -296,60 +342,143 @@ struct RoRPhysicsSim
             out = N.at(i).P;
             return true;
         };
+        const QStringList work = nb->RoRExtra.Info.WorkText.split('\n');
         for(int w=0; w<nb->RoRExtra.Wheels.size(); w++)
         {
             const RoRWheel &wh = nb->RoRExtra.Wheels.at(w);
             int a0 = node.value(wh.Node1, -1), a1 = node.value(wh.Node2, -1);
-            if(a0 < 0 || a1 < 0 || wh.Rays <= 0 || wh.Line < 0) continue;
-            //the line of the wheel: mass and tyre spring/damping
-            QString wl;
-            {
-                const QStringList work = nb->RoRExtra.Info.WorkText.split('\n');
-                if(wh.Line < work.size()) wl = work.at(wh.Line).section(';', 0, 0).trimmed();
-            }
-            const QStringList t = wl.split(sep, Qt::SkipEmptyParts);
-            float mass = 0, k = 0, d = 0;
-            if(wh.Kind == "wheels") { mass = Num(t, 9); k = Num(t, 10); d = Num(t, 11); }
-            else if(wh.Kind == "wheels2") { mass = Num(t, 10); k = Num(t, 13); d = Num(t, 14); }
-            else { mass = Num(t, 10); k = Num(t, 11); d = Num(t, 12); }   //meshwheels(2), flexbodywheels
-            if(k <= 0) k = 800000.0f;
+            if(a0 < 0 || a1 < 0 || a0 == a1 || wh.Rays <= 0 || wh.Line < 0 || wh.Line >= work.size()) continue;
+            const QStringList t = work.at(wh.Line).section(';', 0, 0).trimmed().split(sep, Qt::SkipEmptyParts);
+            const QString kind = wh.Kind;
+            const bool w1 = kind == "wheels", w2 = kind == "wheels2", fb = kind == "flexbodywheels";
+            const bool mw2 = kind == "meshwheels2";
             const int rays = wh.Rays, ring = 2*rays;
+            const float mass = Num(t, w1 ? 9 : 10);
+            float tyreK, tyreD, rimK, rimD;
+            if(w1) { tyreK = rimK = Num(t, 10); tyreD = rimD = Num(t, 11); }
+            else if(w2) { rimK = Num(t, 11); rimD = Num(t, 12); tyreK = Num(t, 13); tyreD = Num(t, 14); }
+            else if(fb) { tyreK = Num(t, 11); tyreD = Num(t, 12); rimK = Num(t, 13); rimD = Num(t, 14); }
+            else { tyreK = rimK = Num(t, 11); tyreD = rimD = Num(t, 12); }                  //meshwheels(2)
+            if(mw2) { rimK = bSpring; rimD = bDamp; }                                       //tread from set_beam_defaults
+            const QString snodeName = t.value(w1 ? 5 : 6);
+            const int snode = (snodeName == "9999" || snodeName == "-1") ? -1 : node.value(snodeName, -1);
+            if(toFile(N.at(a0).P).z() > toFile(N.at(a1).P).z()) qSwap(a0, a1);           //second axis node: larger z
+            //the generated nodes
             const QHash<int, QString> &g = generated.value(w);
-            const int base = g.size() >= 2*ring ? ring : 0;            //wheels2/flexbodywheels: the tyre ring follows the rim ring
-            //axis node order like RoR: outer ring at the node with the smaller file z
-            if(toFile(N.at(a0).P).z() > toFile(N.at(a1).P).z()) qSwap(a0, a1);
-            QVector<int> ringNodes;
-            for(int j=0; j<ring; j++)
+            const bool twoRings = (w2 || fb);
+            if(twoRings && g.size() < 2*ring) { Notes << QString("Wheel %1: rim/tyre nodes not found, wheel left out").arg(w + 1); continue; }
+            QVector<int> rim, tyre;
+            bool ok = true;
+            for(int j=0; j<(twoRings ? 2*ring : ring) && ok; j++)
             {
-                const QString name = g.value(base + j);
+                const QString name = g.value(j);
                 QVector3D p;
-                if(name.isEmpty() || !nb->RoRGeneratedNodePos(name, nodePos, p)) { ringNodes.clear(); break; }
+                if(name.isEmpty() || !nb->RoRGeneratedNodePos(name, nodePos, p)) { ok = false; break; }
                 PhysNode n;
                 n.Name = name;
                 n.P = n.P0 = p;
-                n.Tyre = true;
                 n.Wheel = w;
-                n.M = qMax(0.01f, mass/float(ring));
+                const bool isRim = twoRings && j < ring;
+                if(isRim) { n.Rim = true; n.M = mass/(4.0f*rays); n.MinMass = MinMassGlobal; }
+                else
+                {
+                    n.Tyre = true;
+                    if(w2) n.M = ((j % 2) == 0 ? 0.67f : 0.33f)*mass/(2.0f*rays);
+                    else if(fb) n.M = mass/(4.0f*rays);
+                    else n.M = mass/(2.0f*rays);
+                    if(w2) n.Friction = 2.0f;                      //wh_width (1 after normalise) * WHEEL_FRICTION_COEF
+                }
                 node.insert(name, N.size());
-                ringNodes.append(N.size());
+                (isRim ? rim : tyre).append(N.size());
                 N.append(n);
             }
-            if(ringNodes.size() != ring) { Notes << QString("Wheel %1: ring nodes not found, wheel left out").arg(w + 1); continue; }
+            if(!ok || tyre.size() != ring) { Notes << QString("Wheel %1: ring nodes not found, wheel left out").arg(w + 1); continue; }
             Wheels++;
             WheelMass += mass;
-            for(int i=0; i<rays; i++)
+            auto wb = [&](int a, int b, float k, float d, int part, bool deformable = false) -> int   //AddWheelBeam
             {
-                const int o = ringNodes.at(2*i), in = ringNodes.at(2*i + 1);
-                const int no = ringNodes.at((2*(i + 1)) % ring), ni = ringNodes.at((2*(i + 1) + 1) % ring);
-                int s1 = addBeam(a0, o, k, d, bDeform, bBreak, 7); B[s1].Bounded = true; B[s1].Short = 0.66f;
-                int s2 = addBeam(a1, in, k, d, bDeform, bBreak, 7); B[s2].Bounded = true; B[s2].Short = 0.66f;
-                B[addBeam(a1, o, k, d, bDeform, bBreak, 7)].Part = PartSpokes;
-                B[addBeam(a0, in, k, d, bDeform, bBreak, 7)].Part = PartSpokes;
-                B[s1].Part = B[s2].Part = PartSpokes;
-                B[addBeam(o, in, k, d, bDeform, bBreak, 7)].Part = PartTyres;
-                B[addBeam(o, no, k, d, bDeform, bBreak, 7)].Part = PartTyres;
-                B[addBeam(in, ni, k, d, bDeform, bBreak, 7)].Part = PartTyres;
-                B[addBeam(in, no, k, d, bDeform, bBreak, 7)].Part = PartTyres;
+                const int i = addBeam(a, b, k, d, bDeform, bBreak, deformable ? 0 : 7);
+                B[i].Part = part;
+                B[i].Deformable = deformable;
+                return i;
+            };
+            auto bounded = [&](int i, float shortb, float longb) { B[i].Bounded = true; B[i].Short = shortb; B[i].Long = longb; B[i].Type = 7; };
+            auto virt = [&](int i) { B[i].Virtual = true; };
+            auto R = [&](const QVector<int> &v, int k) { return v.at(((k % ring) + ring) % ring); };
+            if(!twoRings)
+            {
+                //BuildWheelBeams
+                const float maxExt = mw2 ? 0.15f : 0.0f;
+                bool side1 = false;
+                if(snode >= 0) side1 = (N.at(snode).P - N.at(a0).P).length() < (N.at(snode).P - N.at(a1).P).length();
+                for(int i=0; i<rays; i++)
+                {
+                    const int o = R(tyre, 2*i), in = R(tyre, 2*i + 1), no = R(tyre, 2*i + 2), ni = R(tyre, 2*i + 3);
+                    bounded(wb(a0, o, tyreK, tyreD, PartSpokes), 0.66f, maxExt);
+                    bounded(wb(a1, in, tyreK, tyreD, PartSpokes), 0.66f, maxExt);
+                    wb(a1, o, tyreK, tyreD, PartSpokes);
+                    wb(a0, in, tyreK, tyreD, PartSpokes);
+                    wb(o, in, rimK, rimD, PartTyres);
+                    wb(o, no, rimK, rimD, PartTyres);
+                    wb(in, ni, rimK, rimD, PartTyres);
+                    wb(in, no, rimK, rimD, PartTyres);
+                    if(snode >= 0) virt(wb(snode, side1 ? o : in, tyreK, tyreD, PartSpokes));
+                }
+            }
+            else if(w2)
+            {
+                //ProcessWheel2: all beams BEAM_NORMAL
+                bool side1 = false;
+                if(snode >= 0) side1 = (N.at(snode).P - N.at(a0).P).length() < (N.at(snode).P - N.at(a1).P).length();
+                for(int i=0; i<rays; i++)
+                {
+                    const int ro = R(rim, 2*i), ri = R(rim, 2*i + 1), rno = R(rim, 2*i + 2), rni = R(rim, 2*i + 3);
+                    const int to = R(tyre, 2*i), ti = R(tyre, 2*i + 1), tno = R(tyre, 2*i + 2), tni = R(tyre, 2*i + 3);
+                    for(const QPair<int,int> &e : QVector<QPair<int,int>>{{a0, ro}, {a1, ri}, {a1, ro}, {a0, ri}, {a0, ro}, {ro, ri}, {ro, rno}, {ri, rni}, {ro, rni}, {ri, rno}})
+                        wb(e.first, e.second, rimK, rimD, PartSpokes, true);
+                    if(snode >= 0) virt(wb(snode, side1 ? ro : ri, rimK, rimD, PartSpokes, true));
+                    for(const QPair<int,int> &e : QVector<QPair<int,int>>{{to, tno}, {to, tni}, {ti, tno}, {ti, tni}, {to, ro}, {to, rno}, {ti, ri}, {ti, rni},
+                                                                          {to, ri}, {to, rni}, {ti, ro}, {ti, rno}, {a0, to}, {a1, ti}})
+                        wb(e.first, e.second, tyreK, tyreD, PartTyres, true);
+                }
+            }
+            else
+            {
+                //ProcessFlexBodyWheel
+                for(int i=0; i<rays; i++)
+                {
+                    const int ro = R(rim, 2*i), ri = R(rim, 2*i + 1), rno = R(rim, 2*i + 2), rni = R(rim, 2*i + 3);
+                    for(const QPair<int,int> &e : QVector<QPair<int,int>>{{a0, ro}, {a1, ri}, {a1, ro}, {a0, ri}, {ro, ri}, {ro, rno}, {ri, rni}, {ri, rno}})
+                        wb(e.first, e.second, rimK, rimD, PartSpokes);
+                }
+                int closest = -1;
+                if(snode >= 0) closest = (N.at(snode).P - N.at(a0).P).length() < (N.at(snode).P - N.at(a1).P).length() ? a0 : a1;
+                for(int i=0; i<rays; i++)
+                {
+                    const int rn = R(rim, 2*i), nrn = R(rim, 2*i + 1);
+                    wb(rn, R(tyre, 2*i), tyreK/2.0f, tyreD, PartTyres);
+                    wb(rn, R(tyre, 2*i - 1), tyreK/2.0f, tyreD, PartTyres);
+                    wb(rn, R(tyre, 2*i - 2), tyreK/2.0f, tyreD, PartTyres);
+                    wb(nrn, R(tyre, 2*i), tyreK/2.0f, tyreD, PartTyres);
+                    wb(nrn, R(tyre, 2*i + 1), tyreK/2.0f, tyreD, PartTyres);
+                    wb(nrn, R(tyre, 2*i - 1), tyreK/2.0f, tyreD, PartTyres);
+                    wb(R(tyre, 2*i), R(tyre, 2*i + 1), bSpring, bDamp, PartTyres);          //tread: set_beam_defaults
+                    wb(R(tyre, 2*i), R(tyre, 2*i + 2), bSpring, bDamp, PartTyres);
+                    wb(R(tyre, 2*i + 1), R(tyre, 2*i + 3), bSpring, bDamp, PartTyres);
+                    wb(R(tyre, 2*i + 1), R(tyre, 2*i + 2), bSpring, bDamp, PartTyres);
+                    if(closest >= 0)
+                    {
+                        if(closest == a0) closest = R(tyre, 2*i); else closest = R(tyre, 2*i + 1);   //like RoR (the variable is reused)
+                        virt(wb(snode, closest, tyreK, tyreD, PartSpokes));
+                    }
+                }
+                const float rimR = Num(t, 1), tyreR = Num(t, 0);
+                const float sb = tyreR > 0.0f ? 1.0f - (rimR/tyreR)*0.95f : 0.66f;
+                for(int i=0; i<rays; i++)
+                {
+                    bounded(wb(a0, R(tyre, 2*i), tyreK/2.0f, tyreD, PartSpokes), sb, 0.0f);
+                    bounded(wb(a1, R(tyre, 2*i + 1), tyreK/2.0f, tyreD, PartSpokes), sb, 0.0f);
+                }
             }
         }
 
@@ -377,9 +506,11 @@ struct RoRPhysicsSim
                 if(!N.at(b.A).Tyre) N[b.A].M += half;
                 if(!N.at(b.B).Tyre) N[b.B].M += half;
             }
+        for(PhysNode &n : N) if(n.FixedMass >= 0.0f) n.M = n.FixedMass;                     //ropes, cinecams
         for(PhysNode &n : N)
         {
-            if(!n.Tyre && n.M < MinMassGlobal) n.M = MinMassGlobal;
+            const float mm = n.MinMass >= 0.0f ? n.MinMass : MinMassGlobal;
+            if(!n.Tyre && n.M < mm) n.M = mm;
             n.M = qMax(n.M, 0.01f);
             TotalMass += n.M;
         }
@@ -391,8 +522,8 @@ struct RoRPhysicsSim
         {
             const float m1 = N.at(b.A).M, m2 = N.at(b.B).M;
             const float mu = m1*m2/qMax(1e-6f, m1 + m2);
-            b.KMax = 3.0f*mu/(Dt*Dt);
-            b.DMax = 0.9f*mu/Dt;
+            b.KMax = 3.9f*mu/(Dt*Dt);      //beyond this the step explodes (RoR would reset the actor)
+            b.DMax = 1.9f*mu/Dt;
         }
 
         //start just above the ground
@@ -490,15 +621,24 @@ struct RoRPhysicsSim
         for(const PhysNode &n : N) m = qMax(m, n.V.lengthSquared());
         return std::sqrt(m);
     }
+    /* Smoothed: the ground contact of RoR lets resting nodes jitter by a few cm/s */
+    float MaxSpeedAvg() const
+    {
+        float m = 0.0f;
+        for(const PhysNode &n : N) m = qMax(m, n.VAvg.lengthSquared());
+        return std::sqrt(m);
+    }
 
-    /* One RoR step of Dt */
+    /* One RoR step of Dt (Actor::CalcBeams, CalcShocks2/3, CalcNodes with
+       primitiveCollision) */
     void Step()
     {
         const int nn = N.size();
         for(int i=0; i<nn; i++)
         {
             PhysNode &n = N[i];
-            n.F = Up*(Gravity*n.M);
+            const float speed = n.V.length();
+            n.F = Up*(Gravity*n.M) - n.V*(0.05f*speed);                     //gravity + DEFAULT_DRAG (no turbulence)
             n.Load = 0.0f;
         }
         for(int i=0; i<B.size(); i++)
@@ -511,83 +651,117 @@ struct RoRPhysicsSim
             const float dislen = qMax(1e-6f, dis.length());
             const float inv = 1.0f/dislen;
             const float diff = dislen - b.L;
-            const float vrel = QVector3D::dotProduct(p1.V - p2.V, dis)*inv;   //lengthening speed
+            const float v = QVector3D::dotProduct(p1.V - p2.V, dis)*inv;      //lengthening speed
             float k = b.K, d = b.D;
             switch(b.Type)
             {
-            case 1: if(diff < 0.0f) { k = 0.0f; d *= 0.1f; } break;          //rope
-            case 2: if(diff > 0.0f) { k = 0.0f; d *= 0.1f; } break;          //support
+            case 1: if(diff < 0.0f) { k = 0.0f; d *= 0.1f; } break;                  //ROPE
+            case 2: if(diff > 0.0f) { k = 0.0f; d *= 0.1f; } break;                  //SUPPORTBEAM
             case 3: case 7:
-                if(b.Type == 3 || b.Bounded)
+                if(b.Type == 3 || b.Bounded)                                          //SHOCK1
                 {
-                    float over = 0.0f;                                           //SHOCK1: hard bump stop
-                    if(diff > b.Long*b.L) over = diff - b.Long*b.L;               //wheel spokes: long bound 0 like RoR
-                    else if(diff < -b.Short*b.L) over = -diff - b.Short*b.L;
-                    if(over != 0.0f)
+                    float interp = 0.0f;
+                    if(diff > b.Long*b.L) interp = diff - b.Long*b.L;
+                    else if(diff < -b.Short*b.L) interp = -diff - b.Short*b.L;
+                    if(interp != 0.0f)
                     {
                         const float tk = b.Type == 3 ? b.BumpK : 9000000.0f, td = b.Type == 3 ? b.BumpD : 12000.0f;
-                        k += (tk - k)*qMin(1.0f, over);
-                        d += (td - d)*qMin(1.0f, over);
+                        k += (tk - k)*interp;
+                        d += (td - d)*interp;
                     }
                 }
                 break;
-            case 4:
+            case 4:                                                                    //SHOCK2 (Actor::CalcShocks2)
             {
-                //shocks2: progressive spring and damping, hard stop beyond the bounds
-                if(diff > 0.0f)
+                const float L = b.L;
+                auto prog = [&](bool out)
                 {
-                    k = b.P[4]; d = b.P[5];
-                    float f = b.Long != 0.0f ? diff/(b.Long*b.L) : 1.0f;
-                    f = qMin(f*f, 1.0f);
-                    k += b.P[6]*k*f; d += b.P[7]*d*f;
-                }
-                else
+                    float f = 1.0f;
+                    const float bound = out ? b.Long : b.Short;
+                    if(bound != 0.0f) { f = diff/(bound*L); f = qMin(f*f, 1.0f); }
+                    if(out) { k = b.P[4]; d = b.P[5]; k += b.P[6]*k*f; d += b.P[7]*d*f; }
+                    else { k = b.P[0]; d = b.P[1]; k += b.P[2]*k*f; d += b.P[3]*d*f; }
+                };
+                prog(v > 0.0f);
+                if(b.SoftBump)
                 {
-                    k = b.P[0]; d = b.P[1];
-                    float f = b.Short != 0.0f ? diff/(b.Short*b.L) : 1.0f;
-                    f = qMin(f*f, 1.0f);
-                    k += b.P[2]*k*f; d += b.P[3]*d*f;
+                    const float lep = L*0.8f, longPre = b.Long*lep, shortPre = -b.Short*lep;
+                    if(diff > longPre)
+                    {
+                        prog(true);
+                        float f = 1.0f;
+                        if(b.Long != 0.0f) { f = ((diff - longPre)*5.0f)/(b.Long*L); f = qMin(f*f, 1.0f); }
+                        k += (k + 100.0f)*b.P[6]*f; d += (d + 100.0f)*b.P[7]*f;
+                        if(v < 0.0f) { k = b.P[0]; d = b.P[1]; }
+                    }
+                    else if(diff < shortPre)
+                    {
+                        prog(false);
+                        float f = 1.0f;
+                        if(b.Short != 0.0f) { f = ((diff - shortPre)*5.0f)/(b.Short*L); f = qMin(f*f, 1.0f); }
+                        k += (k + 100.0f)*b.P[6]*f; d += (d + 100.0f)*b.P[7]*f;
+                        if(v > 0.0f) { k = b.P[4]; d = b.P[5]; }
+                    }
+                    if(diff > b.Long*L || diff < -b.Short*L) { k = qMax(k, b.BumpK); d = qMax(d, b.BumpD); }
                 }
-                if(diff > b.Long*b.L || diff < -b.Short*b.L) { k = b.BumpK; d = b.BumpD; }
+                else if(diff > b.Long*L || diff < -b.Short*L) { k = b.BumpK; d = b.BumpD; }
                 break;
             }
-            case 5:
+            case 5:                                                                    //SHOCK3 (Actor::CalcShocks3)
             {
-                //shocks3: spring in/out, slow/fast damping split by speed
-                if(diff > 0.0f) { k = b.P[5]; d = qAbs(vrel) < b.P[8] ? b.P[7] : b.P[9]; if(d <= 0.0f) d = b.P[6]; }
-                else { k = b.P[0]; d = qAbs(vrel) < b.P[3] ? b.P[2] : b.P[4]; if(d <= 0.0f) d = b.P[1]; }
-                if(diff > b.Long*b.L || diff < -b.Short*b.L) { k = b.BumpK; d = b.BumpD; }
+                const float L = b.L;
+                if(diff > b.Long*L) { const float r = diff - b.Long*L; k += (b.BumpK - k)*r; d += (b.BumpD - d)*r; }
+                else if(diff < -b.Short*L) { const float r = -diff - b.Short*L; k += (b.BumpK - k)*r; d += (b.BumpD - d)*r; }
+                else if(v > 0.0f)
+                {
+                    const float vv = qBound(0.15f, qAbs(v), 20.0f);
+                    k = b.P[5];
+                    d = (b.P[6]*b.P[7]*qMin(vv, b.P[8]) + b.P[6]*b.P[9]*qMax(0.0f, vv - b.P[8]))/vv;
+                }
+                else if(v < 0.0f)
+                {
+                    const float vv = qBound(0.15f, qAbs(v), 20.0f);
+                    k = b.P[0];
+                    d = (b.P[1]*b.P[2]*qMin(vv, b.P[3]) + b.P[1]*b.P[4]*qMax(0.0f, vv - b.P[3]))/vv;
+                }
                 break;
             }
             default: break;
             }
             k = qMin(k, b.KMax);
             d = qMin(d, b.DMax);
-            float slen = -k*diff - d*vrel;                                       //> 0: compression
-            //plastic deformation and breaking (normal beams, like Actor::CalcBeams)
-            if(b.Type <= 2)
+            float slen = -k*diff - d*v;                                                //> 0: compression
+            float len = qAbs(slen);
+            //deformation (BEAM_NORMAL, not SHOCK1) and breaking, like Actor::CalcBeams
+            if(len > qMin(qMin(b.MaxPos, -b.MaxNeg), b.Strength))
             {
-                if(slen > b.MaxPos && diff < 0.0f)
+                if(b.Deformable && !(b.Type == 7 && b.Bounded) && b.Type != 3 && k != 0.0f)
                 {
-                    const float yield = b.MaxPos/qMax(1.0f, k);
-                    const float deform = diff + yield*(1.0f - b.Plastic);
-                    const float Lold = b.L;
-                    b.L = qMax(0.001f, b.L + deform);
-                    slen = slen - (slen - b.MaxPos)*0.5f;
-                    if(b.L > 0.0f && Lold > b.L) b.MaxPos *= Lold/b.L;
-                    if(!b.Deformed) { b.Deformed = true; DeformedCount++; }
+                    if(slen > b.MaxPos && diff < 0.0f)
+                    {
+                        const float yield = b.MaxPos/k;
+                        const float deform = diff + yield*(1.0f - b.Plastic);
+                        const float Lold = b.L;
+                        b.L = qMax(0.001f, b.L + deform);
+                        slen = slen - (slen - b.MaxPos)*0.5f;
+                        len = slen;
+                        if(b.L > 0.0f && Lold > b.L) b.MaxPos *= Lold/b.L;
+                        if(!b.Deformed) { b.Deformed = true; DeformedCount++; }
+                    }
+                    else if(slen < b.MaxNeg && diff > 0.0f)
+                    {
+                        const float yield = b.MaxNeg/k;
+                        const float deform = diff + yield*(1.0f - b.Plastic);
+                        const float Lold = b.L;
+                        b.L += deform;
+                        slen = slen - (slen - b.MaxNeg)*0.5f;
+                        len = -slen;
+                        if(Lold > 0.0f && b.L > Lold) b.MaxNeg *= b.L/Lold;
+                        b.Strength -= deform*k;
+                        if(!b.Deformed) { b.Deformed = true; DeformedCount++; }
+                    }
                 }
-                else if(slen < b.MaxNeg && diff > 0.0f)
-                {
-                    const float yield = b.MaxNeg/qMax(1.0f, k);
-                    const float deform = diff + yield*(1.0f - b.Plastic);
-                    const float Lold = b.L;
-                    b.L += deform;
-                    slen = slen - (slen - b.MaxNeg)*0.5f;
-                    if(Lold > 0.0f && b.L > Lold) b.MaxNeg *= b.L/Lold;
-                    if(!b.Deformed) { b.Deformed = true; DeformedCount++; }
-                }
-                if(qAbs(slen) > b.Strength) { b.Broken = true; BrokenCount++; continue; }
+                if(len > b.Strength) { b.Broken = true; BrokenCount++; b.Force = 0.0f; continue; }
             }
             b.Force = slen;
             b.Stress = b.Strength > 0.0f ? slen/b.Strength : 0.0f;
@@ -595,9 +769,8 @@ struct RoRPhysicsSim
             const QVector3D f = dis*(slen*inv);
             p1.F += f;
             p2.F -= f;
-            const float af = qAbs(slen);
-            p1.Load += af;
-            p2.Load += af;
+            p1.Load += len;
+            p2.Load += len;
         }
 
         //lifting
@@ -636,39 +809,44 @@ struct RoRPhysicsSim
             n.F += (GrabTarget - n.P)*k - n.V*c;
         }
 
-        //ground contact with Coulomb friction, then integration
+        //ground: RoR::primitiveCollision (flat, solid), then the integration of CalcNodes
         for(int i=0; i<nn; i++)
         {
             PhysNode &n = N[i];
             n.Ground = 0.0f;
-            const float h = QVector3D::dotProduct(n.P, Up) - Ground;
-            if(n.Contact && h < 0.0001f)                                        //0.1 mm skin: resting nodes stay in contact
+            const float penetration = Ground - QVector3D::dotProduct(n.P, Up);
+            if(n.Contact && penetration >= 0.0f)
             {
-                if(h < 0.0f) n.P -= Up*h;
-                const float vn = QVector3D::dotProduct(n.V, Up);
-                if(vn < 0.0f) n.V -= Up*vn;
-                const float fn = QVector3D::dotProduct(n.F, Up);
-                const float press = qMax(0.0f, -fn) + (vn < 0.0f ? -vn*n.M/Dt : 0.0f);
-                n.Ground = press;
-                if(fn < 0.0f) n.F -= Up*fn;
-                const QVector3D vt = n.V - Up*QVector3D::dotProduct(n.V, Up);
-                const QVector3D ft = n.F - Up*QVector3D::dotProduct(n.F, Up);
-                const float vtl = vt.length();
-                if(vtl < 0.01f && ft.length() <= MuStatic*press)
+                const float Vn = QVector3D::dotProduct(n.V, Up);
+                const float Fn = QVector3D::dotProduct(n.F, Up);
+                float Freaction = -Fn;                                                //steady force
+                if(Vn < 0.0f) Freaction -= (0.8f*Vn + 0.2f*(-penetration)/Dt)*n.M/Dt; //impact
+                if(Freaction > 0.0f)
                 {
-                    n.F -= ft;
-                    n.V -= vt;
-                }
-                else if(vtl > 1e-6f)
-                {
-                    float fr = MuKinetic*press;
-                    const float stop = vtl*n.M/Dt;                               //never push it backwards
-                    if(fr > stop) fr = stop;
-                    n.F -= vt*(fr/vtl);
+                    const QVector3D slipf = n.F - Up*Fn;
+                    QVector3D slip = n.V - Up*Vn;
+                    const float slipv = slip.length();
+                    if(slipv > 1e-9f) slip /= slipv;
+                    const float G = Freaction*GmStrength*n.Friction;
+                    const float msG = GmMs*G;
+                    if(slipv < GmVa && G > 0.0f && slipf.lengthSquared() <= msG*msG)
+                    {
+                        const float ff = -msG*(1.0f - std::exp(-slipv/GmVa));          //static friction, smoothed
+                        n.F += Up*Freaction + slip*ff - slipf;
+                    }
+                    else
+                    {
+                        const float g = GmMc + (GmMs - GmMc)*std::exp(-std::pow(slipv/GmVs, GmAlpha));  //Stribeck
+                        const float ff = -(g + qMin(GmT2*slipv, 5.0f))*G;
+                        n.F += Up*Freaction + slip*ff;
+                    }
+                    n.Ground = Freaction;
                 }
             }
             n.V += n.F*(Dt/n.M);
             n.P += n.V*Dt;
+            n.GroundAvg += (n.Ground - n.GroundAvg)*0.005f;
+            n.VAvg += (n.V - n.VAvg)*0.02f;
         }
 
         //shocks: travel, bump stops, history
@@ -705,7 +883,7 @@ struct RoRPhysicsSim
             {
                 const float v = MaxSpeed();
                 if(!std::isfinite(v) || v > 500.0f) { Unstable = true; return true; }
-                if(v > quietSpeed || LiftMode) QuietSince = Time;
+                if(MaxSpeedAvg() > quietSpeed || LiftMode || GrabNode >= 0) QuietSince = Time;
                 else if(Time - QuietSince > 0.25 && SettledAt < 0.0) SettledAt = Time;
             }
         }
@@ -743,7 +921,7 @@ struct RoRPhysicsSim
     QVector<float> WheelLoads(int wheels) const
     {
         QVector<float> l(wheels, 0.0f);
-        for(const PhysNode &n : N) if(n.Wheel >= 0 && n.Wheel < wheels) l[n.Wheel] += n.Ground/(-Gravity);
+        for(const PhysNode &n : N) if(n.Wheel >= 0 && n.Wheel < wheels) l[n.Wheel] += n.GroundAvg/(-Gravity);
         return l;
     }
 };
