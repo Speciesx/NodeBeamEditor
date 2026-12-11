@@ -47,6 +47,7 @@ struct PhysBeam
     float BumpK = 9000000.0f, BumpD = 12000.0f;
     bool Broken = false, Deformed = false;
     float Stress = 0.0f;                //force / strength, + compression, - tension
+    float Force = 0.0f;                 //beam force (N) like RoR beam.stress: + compression
     int Shock = -1;
     int Editor = -1;                    //beam in NodeBeam::Beams
     float KMax = 1e30f, DMax = 1e30f;   //limits for a stable explicit step (from the node masses)
@@ -80,7 +81,7 @@ struct RoRPhysicsSim
     int Wheels = 0;
 
     //view switches (set by the Physics tab)
-    bool Shown = false, ShowTravel = true, ShowStress = true, ShowLoad = false, ShowGhost = true, ShowForces = false, ShowGraph = true;
+    bool Shown = false, ShowTravel = true, ShowStress = true, ShowLoad = false, ShowGhost = false, ShowForces = false, ShowGraph = true;
     QString Status;
 
     //lifting: 0 none, 1 whole vehicle, 2 crane at one node
@@ -419,6 +420,22 @@ struct RoRPhysicsSim
     }
     QVector3D HookPoint() const { return HookBase + Up*LiftNow; }
 
+    /* Hand: grab a node with the mouse and pull it (spring to the mouse point) */
+    bool HandMode = false;
+    bool PickNode = false;              //next click in the 3D view chooses a node (crane)
+    int GrabNode = -1;
+    QVector3D GrabTarget;
+
+    /* Drop from LiftHeight without lifting first: the vehicle is put up in
+       the air at rest and falls */
+    void DropFromHeight()
+    {
+        for(PhysNode &n : N) { n.P += Up*LiftHeight; n.V = QVector3D(); }
+        LiftMode = 0;
+        ReleaseTime = Time;
+        ResetResult();
+    }
+
     float MaxSpeed() const
     {
         float m = 0.0f;
@@ -524,6 +541,7 @@ struct RoRPhysicsSim
                 }
                 if(qAbs(slen) > b.Strength) { b.Broken = true; BrokenCount++; continue; }
             }
+            b.Force = slen;
             b.Stress = b.Strength > 0.0f ? slen/b.Strength : 0.0f;
             if(qAbs(b.Stress) > MaxStress && b.Type != 7) { MaxStress = qAbs(b.Stress); MaxStressBeam = i; }
             const QVector3D f = dis*(slen*inv);
@@ -559,6 +577,15 @@ struct RoRPhysicsSim
                     if(f > 0.0f) n.F += dir*f;                                   //a rope only pulls
                 }
             }
+        }
+
+        //hand: spring from the grabbed node to the mouse point
+        if(GrabNode >= 0 && GrabNode < nn)
+        {
+            PhysNode &n = N[GrabNode];
+            const float k = qMin(500000.0f, 0.3f*n.M/(Dt*Dt));
+            const float c = qMin(std::sqrt(k*n.M), 0.4f*n.M/Dt);
+            n.F += (GrabTarget - n.P)*k - n.V*c;
         }
 
         //ground contact with Coulomb friction, then integration

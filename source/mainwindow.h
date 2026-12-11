@@ -376,9 +376,8 @@ private:
     QWidget *PhysicsTopPage = nullptr, *PhysicsLeftPage = nullptr;
     class QTimer *PhysicsTimer = nullptr;
     int PhysicsRun = 0;                       //0 paused, 1 running, 2 settling (fast)
-    bool PhysicsPickCrane = false;
+    bool PhysicsLiftAfterPick = false;
     std::function<void()> PhysicsUpdateUI;
-    std::function<void(int)> PhysicsCranePicked;
     void BuildPhysicsTabs();
     bool PhysicsBuild();
     QWidget *SectionTopPage = nullptr, *SectionLeftPage = nullptr;

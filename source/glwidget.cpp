@@ -1778,6 +1778,30 @@ void GLWidget::resizeGL(int width, int height)
 
 void GLWidget::mousePressEvent(QMouseEvent *event)
 {
+    //Physics: choose a node of the simulated vehicle (crane)
+    if(Physics && Physics->Shown && Physics->Valid && Physics->PickNode && (event->buttons() & Qt::LeftButton))
+    {
+        const int grab = Physics->GrabNode;
+        if(PhysicsGrabAt(event->pos()))
+        {
+            const int picked = Physics->GrabNode;
+            Physics->GrabNode = grab;
+            Physics->PickNode = false;
+            emit PhysicsNodePicked(picked);
+        }
+        return;
+    }
+    //Physics hand: grab a node of the simulated vehicle and pull it
+    if(Physics && Physics->Shown && Physics->Valid && Physics->HandMode && (event->buttons() & Qt::LeftButton))
+    {
+        if(PhysicsGrabAt(event->pos()))
+        {
+            setCursor(Qt::ClosedHandCursor);
+            emit PhysicsGrabbed();
+            updateGL();
+            return;
+        }
+    }
     //Section handle: drag the active section along its normal
     if(Sections && (event->buttons() & Qt::LeftButton))
     {
@@ -2200,6 +2224,15 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
 {
     //Set keyboard focus to this widget, if mouse moves on the widget
     this->setFocus();
+    if(Physics && Physics->GrabNode >= 0)
+    {
+        Physics->GrabTarget = PhysicsUnproject(event->pos(), PhysicsGrabDepth);
+        lastPos = event->pos();
+        updateGL();
+        return;
+    }
+    if(Physics && Physics->Shown && Physics->Valid && Physics->HandMode) setCursor(Qt::OpenHandCursor);
+    else if(cursor().shape() == Qt::OpenHandCursor || cursor().shape() == Qt::ClosedHandCursor) unsetCursor();
     if(SectionDragging && Sections && Sections->Active >= 0 && Sections->Active < Sections->Planes.size())
     {
         //mouse movement along the handle on screen = movement along the normal
@@ -2622,6 +2655,13 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
 
 void GLWidget::mouseReleaseEvent(QMouseEvent *event)
 {
+    if(Physics && Physics->GrabNode >= 0)
+    {
+        Physics->GrabNode = -1;
+        setCursor(Qt::OpenHandCursor);
+        updateGL();
+        return;
+    }
     if(SectionDragging)
     {
         SectionDragging = 0;
@@ -4577,13 +4617,52 @@ QVector3D GLWidget::ViewDirection()
 
 /* ---------------- Physics test (tab "Physics") ---------------- */
 
-static void PhysStressColor(float r, float alpha = 1.0f)
+/* Colours of the RoR debug view (GfxActor, skeleton): beams dark green,
+   red for compression and blue for tension relative to the deform limit,
+   hydros/shocks orange, broken beams red-orange, nodes yellow */
+static void PhysRoRBeamColor(const PhysBeam &b, float alpha = 1.0f)
 {
-    //grey at rest, red for compression, blue for tension (r = force / break)
-    const float t = qMin(1.0f, std::sqrt(qAbs(r)*2.0f));
-    const float g[3] = {0.62f, 0.66f, 0.68f};
-    const float c[3] = {r > 0 ? 0.90f : 0.16f, r > 0 ? 0.16f : 0.44f, r > 0 ? 0.16f : 0.86f};
-    glColor4f(g[0] + (c[0] - g[0])*t, g[1] + (c[1] - g[1])*t, g[2] + (c[2] - g[2])*t, alpha);
+    float r = 0.2f, g = 0.4f, bl = 0.33f;
+    if(b.Force > 0.0f && b.MaxPos > 0.0f)
+    {
+        const float s = qMin(std::pow(b.Force/b.MaxPos, 2.0f), 1.0f);
+        r = 0.2f*(1.0f + 2.0f*s); g = 0.4f*(1.0f - s);
+    }
+    else if(b.Force < 0.0f && b.MaxNeg < 0.0f)
+    {
+        const float s = qMin(std::pow(b.Force/b.MaxNeg, 2.0f), 1.0f);
+        g = 0.4f*(1.0f - s); bl = 0.33f*(1.0f + s);
+    }
+    glColor4f(r, g, bl, alpha);
+}
+
+bool GLWidget::PhysicsGrabAt(const QPoint &pos)
+{
+    RoRPhysicsSim &s = *Physics;
+    int best = -1;
+    float bestD = 15.0f, bestZ = 0.0f;
+    for(int i=0; i<s.N.size(); i++)
+    {
+        QPointF sp; float z;
+        if(!ProjectToScreen(s.N.at(i).P, sp, z) || z >= 1.0f) continue;
+        const float d = QLineF(sp, QPointF(pos)).length();
+        if(d < bestD) { bestD = d; best = i; bestZ = z; }
+    }
+    if(best < 0) return false;
+    s.GrabNode = best;
+    s.GrabTarget = s.N.at(best).P;
+    PhysicsGrabDepth = bestZ;
+    return true;
+}
+
+QVector3D GLWidget::PhysicsUnproject(const QPoint &pos, float depth)
+{
+    QMatrix4x4 modelview, projection;
+    GetViewMatrices(&modelview, &projection);
+    const QMatrix4x4 inv = (projection*modelview).inverted();
+    const QVector4D ndc(2.0f*pos.x()/qMax(1, xWidth) - 1.0f, 1.0f - 2.0f*pos.y()/qMax(1, yHeight), depth, 1.0f);
+    const QVector4D w = inv*ndc;
+    return qAbs(w.w()) > 1e-9f ? w.toVector3DAffine() : Physics->GrabTarget;
 }
 
 void GLWidget::DrawPhysics()
@@ -4623,7 +4702,7 @@ void GLWidget::DrawPhysics()
     {
         glLineStipple(1, 0xCCCC);
         glEnable(GL_LINE_STIPPLE);
-        glColor4f(0.62f, 0.72f, 0.77f, 0.45f);
+        glColor4f(0.45f, 0.5f, 0.55f, 0.35f);
         glBegin(GL_LINES);
         for(const PhysBeam &b : s.B) if(!b.Virtual) { vtx(s.N.at(b.A).P0); vtx(s.N.at(b.B).P0); }
         glEnd();
@@ -4637,34 +4716,31 @@ void GLWidget::DrawPhysics()
     for(const PhysBeam &b : s.B) if(b.Deformed && !b.Broken) { vtx(s.N.at(b.A).P); vtx(s.N.at(b.B).P); }
     glEnd();
 
-    /* Beams: by stress, wheels yellow, broken dashed red */
-    const QColor beam = EdColor("beam");
+    /* Beams in the colours of the RoR debug view */
     glLineWidth(2.0f*dpr);
     glBegin(GL_LINES);
     for(const PhysBeam &b : s.B)
     {
         if(b.Virtual || b.Broken) continue;
-        if(b.Type == 7) glColor4f(0.91f, 0.76f, 0.23f, 0.8f);
-        else if(s.ShowStress) PhysStressColor(b.Stress);
-        else if(b.Shock >= 0) glColor4f(0.72f, 0.55f, 1.0f, 1.0f);
-        else glColor4f(beam.redF(), beam.greenF(), beam.blueF(), 1.0f);
+        if(b.Type >= 3 && b.Type <= 6) glColor4f(0.88f, 0.64f, 0.33f, 1.0f);       //BEAM_HYDRO_COLOR (shocks, hydros, commands)
+        else if(s.ShowStress) PhysRoRBeamColor(b);
+        else glColor4f(0.2f, 0.4f, 0.33f, 1.0f);                                  //BEAM_COLOR
         vtx(s.N.at(b.A).P); vtx(s.N.at(b.B).P);
     }
     glEnd();
     glLineStipple(1, 0xF0F0);
     glEnable(GL_LINE_STIPPLE);
-    glColor4f(1.0f, 0.42f, 0.42f, 1.0f);
+    glColor4f(0.87f, 0.4f, 0.27f, 1.0f);                                          //BEAM_BROKEN_COLOR
     glBegin(GL_LINES);
     for(const PhysBeam &b : s.B) if(b.Broken) { vtx(s.N.at(b.A).P); vtx(s.N.at(b.B).P); }
     glEnd();
     glDisable(GL_LINE_STIPPLE);
 
     /* Nodes, node load */
-    const QColor node = EdColor("node");
-    glPointSize(5.0f*dpr);
-    glColor4f(node.redF(), node.greenF(), node.blueF(), 1.0f);
+    glPointSize(4.0f*dpr);
+    glColor4f(1.0f, 0.87f, 0.27f, 1.0f);                                          //NODE_COLOR of RoR
     glBegin(GL_POINTS);
-    for(const PhysNode &n : s.N) if(!n.Tyre) vtx(n.P);
+    for(const PhysNode &n : s.N) vtx(n.P);
     glEnd();
     if(s.ShowLoad)
     {
@@ -4706,6 +4782,15 @@ void GLWidget::DrawPhysics()
         glBegin(GL_LINES); vtx(h); vtx(s.N.at(s.CraneNode).P); glEnd();
         glPointSize(10.0f*dpr);
         glBegin(GL_POINTS); vtx(h); glEnd();
+    }
+    /* Hand: the grabbed node and the mouse point */
+    if(s.GrabNode >= 0 && s.GrabNode < s.N.size())
+    {
+        glLineWidth(2.0f*dpr);
+        glColor4f(0.1f, 0.45f, 0.95f, 1.0f);
+        glBegin(GL_LINES); vtx(s.N.at(s.GrabNode).P); vtx(s.GrabTarget); glEnd();
+        glPointSize(9.0f*dpr);
+        glBegin(GL_POINTS); vtx(s.GrabTarget); vtx(s.N.at(s.GrabNode).P); glEnd();
     }
     glLineWidth(1.0f);
     glPointSize(1.0f);
@@ -4773,25 +4858,39 @@ void GLWidget::DrawPhysicsOverlay()
     glColor4f(0.81f, 0.89f, 0.93f, 1.0f);
     renderText(16, 23, s.Status, fontBold);
 
-    /* Stress legend */
-    if(s.ShowStress)
+    /* Legend: colours of the RoR debug view */
     {
-        const float x = xWidth - 240, y = 10;
-        glColor4f(0.11f, 0.14f, 0.15f, 0.85f); rect(x, y, 230, 62);
-        glBegin(GL_QUAD_STRIP);
-        for(int k=0; k<=20; k++)
+        const float x = xWidth - 250, y = 10, w = 240;
+        glColor4f(0.11f, 0.14f, 0.15f, 0.85f); rect(x, y, w, s.ShowStress ? 92 : 52);
+        float ly = y + 22;
+        if(s.ShowStress)
         {
-            const float r = -1.0f + k*0.1f;
-            PhysStressColor(r);
-            glVertex2f(x + 8 + k*10.7f, y + 22); glVertex2f(x + 8 + k*10.7f, y + 32);
+            glBegin(GL_QUAD_STRIP);
+            for(int k=0; k<=20; k++)
+            {
+                PhysBeam b;
+                b.MaxPos = 1.0f; b.MaxNeg = -1.0f;
+                b.Force = -1.0f + k*0.1f;
+                PhysRoRBeamColor(b);
+                glVertex2f(x + 8 + k*(w - 16)/20.0f, ly); glVertex2f(x + 8 + k*(w - 16)/20.0f, ly + 10);
+            }
+            glEnd();
+            ly += 40;
         }
-        glEnd();
-        glColor4f(1.0f, 0.82f, 0.23f, 1.0f); rect(x + 8, y + 50, 18, 4);
+        glColor4f(0.88f, 0.64f, 0.33f, 1.0f); rect(x + 8, ly - 4, 18, 4);
+        glColor4f(0.87f, 0.4f, 0.27f, 1.0f); rect(x + 118, ly - 4, 18, 4);
+        glColor4f(1.0f, 0.82f, 0.23f, 0.6f); rect(x + 8, ly + 10, 18, 4);
         glColor4f(0.81f, 0.89f, 0.93f, 1.0f);
-        renderText(int(x + 8), int(y + 16), tr("Beam stress (force / break)"), fontBold);
-        renderText(int(x + 8), int(y + 45), tr("tension"), fontSmall);
-        renderText(int(x + 222 - QFontMetrics(fontSmall).horizontalAdvance(tr("compression"))), int(y + 45), tr("compression"), fontSmall);
-        renderText(int(x + 32), int(y + 57), tr("deformed (stays)"), fontSmall);
+        renderText(int(x + 8), int(y + 16), s.ShowStress ? tr("Beam stress like RoR (to deform)") : tr("Colours like RoR"), fontBold);
+        if(s.ShowStress)
+        {
+            renderText(int(x + 8), int(y + 45), tr("tension"), fontSmall);
+            renderText(int(x + w/2 - 10), int(y + 45), "0", fontSmall);
+            renderText(int(x + w - 8 - QFontMetrics(fontSmall).horizontalAdvance(tr("compression"))), int(y + 45), tr("compression"), fontSmall);
+        }
+        renderText(int(x + 32), int(ly), tr("shocks / hydros"), fontSmall);
+        renderText(int(x + 142), int(ly), tr("broken"), fontSmall);
+        renderText(int(x + 32), int(ly + 15), tr("deformed (stays)"), fontSmall);
     }
 
     /* Travel over time */

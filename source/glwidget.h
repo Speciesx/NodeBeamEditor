@@ -156,7 +156,10 @@ public:
     SectionState *Sections = nullptr;
     struct RoRPhysicsSim *Physics = nullptr;  //physics test (tab "Physics"), shared
     void DrawPhysics();                       //the simulated vehicle, ground, ghost
-    void DrawPhysicsOverlay();                //shock gauges, legend, travel graph  //section views (tab "Section"), shared
+    void DrawPhysicsOverlay();                //shock gauges, legend, travel graph
+    float PhysicsGrabDepth = 0.0f;            //hand: screen depth of the grabbed node
+    bool PhysicsGrabAt(const QPoint &pos);    //hand: grab the nearest simulated node
+    QVector3D PhysicsUnproject(const QPoint &pos, float depth);  //section views (tab "Section"), shared
     void SectionClip(bool on);         //clip planes of the sections on/off
     void DrawSections();               //plane, cut points, cap, ghost, handle
     void DrawSection2D();              //small 2D view of the active section
@@ -190,6 +193,8 @@ signals:
     void NodeBeamUpdated();
     void JBEAM_AddBeamO();
     void CinecamRectSelected(int index); //rect select caught a cinecam
+    void PhysicsGrabbed();                 //hand grabbed a node (simulation should run)
+    void PhysicsNodePicked(int index);     //node of the simulation clicked (crane)
     void JBEAM_AddArrayItem(int ListType_id);
     void PrintNodePicked(int node_id);
     void Picked3D(int node, int beam, int kind, int index, int mode); //mode 0 = replace, 1 = add, 2 = toggle

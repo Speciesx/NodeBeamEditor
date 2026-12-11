@@ -3089,12 +3089,6 @@ void MainWindow::PointerSelectClicked()
 void MainWindow::Picked3D(int node, int beam, int kind, int index, int mode)
 {
     NodeBeam *nb = CurrentNodeBeam;
-    if(PhysicsPickCrane)
-    {
-        PhysicsPickCrane = false;
-        if(PhysicsCranePicked) PhysicsCranePicked(node);
-        return;
-    }
     if(SectionPicked(node)) return;
     //A dialog waits for a node: fill it in
     if(RoRPendingNodeField)
@@ -5756,6 +5750,7 @@ static QIcon RoRCreateIcon(const QString &name)
         {"pgraph", "r 4 4 28 28;p 7 22 11 12 15 24 19 14 23 20 29 18"},
         {"papply", "p 6 6 24 6 30 12 30 30 6 30 6 6;p 11 19 16 24 25 14"},
         {"preport", "p 8 4 22 4 28 10 28 32 8 32 8 4;l 12 16 24 16;l 12 21 24 21;l 12 26 20 26"},
+        {"phand", "p 11 30 8 20 9 17 12 19 13 22 13 8 15 6 17 8 17 18 17 5 19 3 21 5 21 18 21 7 23 5 25 7 25 19 25 10 27 9 29 11 28 24 24 30 11 30"},
     };
     QPixmap pm(64, 64);
     pm.fill(Qt::transparent);
@@ -7694,6 +7689,7 @@ bool MainWindow::PhysicsBuild()
     Physics->ShowGhost = keep.ShowGhost; Physics->ShowForces = keep.ShowForces; Physics->ShowGraph = keep.ShowGraph;
     Physics->Gravity = keep.Gravity; Physics->MuStatic = keep.MuStatic; Physics->MuKinetic = keep.MuKinetic;
     Physics->LiftHeight = keep.LiftHeight; Physics->RopeK = keep.RopeK;
+    Physics->HandMode = keep.HandMode;
     if(ok) { Physics->Ground += Physics->Gap - keep.Gap; Physics->Gap = keep.Gap; }
     for(int i=0; i<2; i++) glWidgetViews[i]->Physics = Physics;
     PhysicsRun = 0;
@@ -7760,7 +7756,8 @@ void MainWindow::BuildPhysicsTabs()
         tool("rest", tr("Rest position"), "prest", tr("Put the vehicle on the ground and let it settle: sag of the shocks under its own weight"), false),
         tool("lift", tr("Lift"), "plift", tr("Lift the vehicle (whole or at the crane node) to the height in the Physics tab on the left"), false),
         tool("drop", tr("Drop"), "pdrop", tr("Let go: the vehicle falls"), false),
-        tool("crane", tr("Crane at node"), "pcrane", tr("Choose the node the crane holds: click it in the 3D view"), false) });
+        tool("crane", tr("Crane at node"), "pcrane", tr("Choose the node the crane holds: click it in the 3D view"), false),
+        tool("hand", tr("Hand"), "phand", tr("Grab a node of the vehicle with the mouse and pull it while the simulation runs"), true) });
     group(tr("Display"), {
         tool("travel", tr("Travel"), "ptravel", tr("Shock travel next to each shock (red line = bump stop)"), true),
         tool("stress", tr("Beam stress"), "pstress", tr("Beams coloured by force / break: blue tension, red compression"), true),
@@ -7776,7 +7773,6 @@ void MainWindow::BuildPhysicsTabs()
     ui->EditorTab->insertTab(at < 0 ? ui->EditorTab->count() : at, PhysicsTopPage, tr("Physics"));
     buttons["travel"]->setChecked(true);
     buttons["stress"]->setChecked(true);
-    buttons["ghost"]->setChecked(true);
     buttons["graph"]->setChecked(true);
 
     /* Left tab */
@@ -8014,8 +8010,10 @@ void MainWindow::BuildPhysicsTabs()
         else if(PhysicsRun == 2) s->Status = tr("Settling ... t = %1 s - fastest node %2 mm/s").arg(s->Time, 0, 'f', 2).arg(s->MaxSpeed()*1000.0f, 0, 'f', 1);
         else if(PhysicsRun == 1) s->Status = tr("Running - %1x - t = %2 s").arg(speed->value()/100.0, 0, 'f', 2).arg(s->Time, 0, 'f', 2) + lift;
         else if(s->SettledAt >= 0.0 && s->ReleaseTime < 0.0 && !s->LiftMode)
-            s->Status = tr("Rest position after %1 s simulated time - %2 steps - dashed = editor geometry").arg(s->SettledAt, 0, 'f', 2).arg(qRound(s->Time/s->Dt));
+            s->Status = tr("Rest position after %1 s simulated time - %2 steps").arg(s->SettledAt, 0, 'f', 2).arg(qRound(s->Time/s->Dt))
+                        + (s->ShowGhost ? tr(" - dashed = editor geometry") : QString());
         else s->Status = tr("Paused - t = %1 s").arg(s->Time, 0, 'f', 2) + lift;
+        if(s->HandMode) s->Status += tr(" - hand: drag a node");
     };
     auto refresh = [this, status]()
     {
@@ -8093,40 +8091,60 @@ void MainWindow::BuildPhysicsTabs()
             for(int i=0; i<Physics->N.size(); i++) if(Physics->N.at(i).Name == craneNode->text().trimmed()) { crane = i; break; }
             if(crane < 0)
             {
-                ui->statusBar->showMessage(tr("Physics: choose the crane node first (pick)"));
+                //no crane node yet: pick it, the lift starts after the click
+                PhysicsLiftAfterPick = true;
+                Physics->PickNode = true;
+                SetViewsOverlay(tr("Crane: click the node the vehicle hangs at - then it is lifted"));
+                ui->statusBar->showMessage(tr("Physics: click the crane node in the 3D view"));
                 return;
             }
         }
         Physics->Lift(liftWhole->isChecked() ? 1 : 2, crane);
-        if(PhysicsRun == 0) run(1);
+        run(1);
         refresh();
     };
     auto drop = [this, ensure, run, refresh]()
     {
         if(!ensure()) return;
-        Physics->Release();
-        if(PhysicsRun == 0) run(1);
+        if(Physics->LiftMode) Physics->Release();
+        else Physics->DropFromHeight();          //not lifted: drop from the height at once
+        run(1);
         refresh();
     };
     QObject::connect(buttons["lift"], &QToolButton::clicked, this, lift);
     QObject::connect(liftButton, &QPushButton::clicked, this, lift);
     QObject::connect(buttons["drop"], &QToolButton::clicked, this, drop);
     QObject::connect(dropButton, &QPushButton::clicked, this, drop);
-    auto startPick = [this, liftCrane]()
+    auto startPick = [this, ensure, liftCrane]()
     {
+        if(!ensure()) return;
         liftCrane->setChecked(true);
-        PhysicsPickCrane = true;
-        for(int v=0; v<2; v++) glWidgetViews[v]->PointerSelect = true;
+        Physics->PickNode = true;
         SetViewsOverlay(tr("Crane: click the node the vehicle hangs at"));
     };
     QObject::connect(buttons["crane"], &QToolButton::clicked, this, startPick);
     QObject::connect(pick, &QPushButton::clicked, this, startPick);
-    PhysicsCranePicked = [this, craneNode](int node)
+    //crane node: clicked on the simulated vehicle (its nodes, also the wheel nodes)
+    for(int v=0; v<2; v++)
+        QObject::connect(glWidgetViews[v], &GLWidget::PhysicsNodePicked, this, [this, craneNode, lift](int index)
+        {
+            SetViewsOverlay(QString());
+            if(index >= 0 && index < Physics->N.size()) craneNode->setText(Physics->N.at(index).Name);
+            const bool go = PhysicsLiftAfterPick;
+            PhysicsLiftAfterPick = false;
+            if(go) lift();
+            else RefreshGLViews();
+        });
+    QObject::connect(buttons["hand"], &QToolButton::toggled, this, [this, ensure, refresh](bool on)
     {
-        for(int v=0; v<2; v++) glWidgetViews[v]->PointerSelect = false;
-        SetViewsOverlay(QString());
-        if(node >= 0 && node < CurrentNodeBeam->Nodes.size()) craneNode->setText(CurrentNodeBeam->Nodes.at(node).NodeName);
-    };
+        if(on && !ensure()) return;
+        Physics->HandMode = on;
+        Physics->GrabNode = -1;
+        if(on) ui->statusBar->showMessage(tr("Physics: hand - drag a node of the vehicle in the 3D view (the simulation runs)"));
+        refresh();
+    });
+    for(int v=0; v<2; v++)
+        QObject::connect(glWidgetViews[v], &GLWidget::PhysicsGrabbed, this, [this, run]() { if(PhysicsRun != 1) run(1); });
     auto view = [this, refresh](QToolButton *b, bool RoRPhysicsSim::*flag)
     {
         QObject::connect(b, &QToolButton::toggled, this, [this, flag, refresh](bool on) { Physics->*flag = on; refresh(); });
@@ -8221,7 +8239,8 @@ void MainWindow::BuildPhysicsTabs()
         else
         {
             PhysicsRun = 0;
-            PhysicsPickCrane = false;
+            Physics->PickNode = false;
+            Physics->GrabNode = -1;
             RefreshGLViews();
         }
     });
