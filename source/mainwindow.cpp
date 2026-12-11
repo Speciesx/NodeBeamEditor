@@ -919,6 +919,18 @@ void MainWindow::ShowContextMenu_Beams(const QPoint& position)
 /* New empty file */
 void MainWindow::on_actionNew_triggered()
 {
+    //physics test of the old vehicle: stop it and leave the Physics tab
+    if(Physics)
+    {
+        PhysicsRun = 0;
+        if(PhysicsTimer) PhysicsTimer->stop();
+        if(PhysicsTopPage && ui->EditorTab->currentWidget() == PhysicsTopPage) ui->EditorTab->setCurrentIndex(0);
+        Physics->Shown = false;
+        Physics->Valid = false;
+        Physics->N.clear(); Physics->B.clear(); Physics->S.clear();
+        if(LeftStackWidget && LeftStackWidget->currentWidget() == PhysicsLeftPage) LeftStackWidget->setCurrentWidget(ui->tabWidget);
+        if(PhysicsRebuildParts) PhysicsRebuildParts();
+    }
     SetRoRMode(PreferRoR()); //vehicle type from Settings > General
     ProjectFile.clear();
     RefMeshPath.clear();
