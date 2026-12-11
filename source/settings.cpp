@@ -11,6 +11,9 @@
 #include <QLabel>
 #include <QFrame>
 #include <QButtonGroup>
+#include <QGroupBox>
+#include <QPushButton>
+#include "NodeBeam.h"
 
 settings::settings(QWidget *parent) :
     QDialog(parent),
@@ -72,6 +75,48 @@ settings::settings(QWidget *parent) :
     stylesheet = QString("background-color: %1").arg(grid_color.name());
     ui->pushButton_3->setStyleSheet(stylesheet);
 
+    //More colors: label + color button in two columns in the Colors group
+    {
+        QGroupBox *g = ui->groupBox_3;
+        g->setGeometry(g->x(), g->y(), 471, 280);
+        auto place = [](QFrame *f, QLabel *l, QPushButton *b, int row, int col)
+        {
+            f->setGeometry(10 + col*230, 22 + row*36, 225, 31);
+            l->setGeometry(0, 0, 185, 31);
+            b->setGeometry(192, 0, 31, 31);
+        };
+        place(ui->frame, ui->label_8, ui->pushButton_2, 0, 0);
+        place(ui->frame_2, ui->label_9, ui->pushButton_3, 0, 1);
+        const QVector<EditorColorDef> &defs = EditorColorDefs();
+        for(int i=0; i<defs.size(); i++)
+        {
+            QFrame *f = new QFrame(g);
+            f->setFrameShape(ui->frame->frameShape());
+            f->setFrameShadow(ui->frame->frameShadow());
+            QLabel *l = new QLabel(tr(defs.at(i).label), f);
+            l->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            QPushButton *b = new QPushButton(f);
+            place(f, l, b, (i + 2)/2, (i + 2)%2);
+            const QString key = QString::fromLatin1(defs.at(i).key);
+            const QString label = tr(defs.at(i).label);
+            ColorButtons.insert(key, b);
+            connect(b, &QPushButton::clicked, this, [this, key, label]()
+            {
+                const QColor c = ColorWheelDialog::getColor(EditColors.value(key), this, tr("Choose color: %1").arg(label), true);
+                if(c.isValid()) { EditColors[key] = c; UpdateColorButtons(); } //cancel keeps the old color
+            });
+        }
+        QPushButton *reset = new QPushButton(tr("Default colors"), g);
+        reset->setToolTip(tr("Back to the standard colors (not background and grid)"));
+        reset->setGeometry(10, 22 + ((defs.size() + 3)/2)*36 + 2, 140, 28);
+        connect(reset, &QPushButton::clicked, this, [this]()
+        {
+            for(const EditorColorDef &d : EditorColorDefs()) EditColors[QString::fromLatin1(d.key)] = QColor(QString::fromLatin1(d.def));
+            UpdateColorButtons();
+        });
+        LoadColors();
+    }
+
     QVector <QString> pages;
     pages.resize(3);
     pages[0] = "General";
@@ -111,6 +156,8 @@ void settings::SaveSettings()
     appsett->setValue("grid_color_r", grid_color.red());
     appsett->setValue("grid_color_g", grid_color.green());
     appsett->setValue("grid_color_b", grid_color.blue());
+    for(auto it = EditColors.constBegin(); it != EditColors.constEnd(); ++it)
+        appsett->setValue("color_" + it.key(), it.value().name(QColor::HexArgb));
     if(ui->radioButton->isChecked())
     {
         appsett->setValue("editor_mode", "1");
@@ -164,6 +211,7 @@ void settings::on_listWidget_currentRowChanged(int currentRow)
 
 void settings::showEvent(QShowEvent *)
 {
+    LoadColors(); //Cancel keeps the stored colors
     //show the stored vehicle type again (Cancel keeps the old one)
     if(VehicleRoR)
     {
@@ -195,5 +243,29 @@ void settings::on_pushButton_4_clicked()
     if (!fileName.isEmpty())
     {
         ui->lineEdit_5->setText(fileName);
+    }
+}
+
+/* Editor colors: stored value or the default */
+void settings::LoadColors()
+{
+    for(const EditorColorDef &d : EditorColorDefs())
+    {
+        const QString key = QString::fromLatin1(d.key);
+        QColor c(appsett->value("color_" + key).toString());
+        if(!c.isValid()) c = QColor(QString::fromLatin1(d.def));
+        EditColors[key] = c;
+    }
+    UpdateColorButtons();
+}
+
+void settings::UpdateColorButtons()
+{
+    for(auto it = ColorButtons.constBegin(); it != ColorButtons.constEnd(); ++it)
+    {
+        const QColor c = EditColors.value(it.key());
+        it.value()->setStyleSheet(QString("background-color: rgba(%1, %2, %3, %4); border: 1px solid #808080")
+                                  .arg(c.red()).arg(c.green()).arg(c.blue()).arg(c.alpha()));
+        it.value()->setToolTip(c.name(QColor::HexArgb));
     }
 }

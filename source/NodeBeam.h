@@ -785,3 +785,31 @@ struct SectionState
         return true;
     }
 };
+
+/* Editor colors (Settings > UI). Defaults are the old fixed colors; the
+   settings dialog stores them in editor.ini as color_<key> (#AARRGGBB). */
+struct EditorColorDef { const char *key; const char *label; const char *def; };
+inline const QVector<EditorColorDef> &EditorColorDefs()
+{
+    static const QVector<EditorColorDef> d = {
+        {"node",          "Nodes",                       "#ff666666"},
+        {"node_selected", "Selected nodes",              "#ffffff00"},
+        {"node_active",   "Active node",                 "#ffff0000"},
+        {"beam",          "Beams (no beam color)",       "#ff006699"},
+        {"selected",      "Selected beams / elements",   "#ffff8c00"},
+        {"hover",         "Under the mouse",             "#ffffff00"},
+        {"rect_fill",     "Selection rectangle fill",    "#2e3380ff"},
+        {"rect_line",     "Selection rectangle line",    "#f20d2659"},
+        {"rect_dash",     "Selection rectangle dashes",  "#f2e6f2ff"},
+        {"axis_drag",     "Dragged axis",                "#ffffe61a"} };
+    return d;
+}
+inline QHash<QString, QColor> &EditorColorTable() { static QHash<QString, QColor> t; return t; }
+inline QColor EdColor(const char *key)
+{
+    const QHash<QString, QColor> &t = EditorColorTable();
+    const auto it = t.constFind(QString::fromLatin1(key));
+    if(it != t.constEnd() && it->isValid()) return *it;
+    for(const EditorColorDef &d : EditorColorDefs()) if(qstrcmp(d.key, key) == 0) return QColor(QString::fromLatin1(d.def));
+    return QColor(Qt::magenta);
+}

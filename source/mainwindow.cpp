@@ -212,6 +212,18 @@ static const QVector<RoRCreateSpec> &RoRCreateSpecs()
 
 #define VERSION "0.38-dev"
 
+/* Editor colors from editor.ini (Settings > UI), see EditorColorDefs() */
+static void LoadEditorColors(QSettings *ini)
+{
+    QHash<QString, QColor> &t = EditorColorTable();
+    t.clear();
+    for(const EditorColorDef &d : EditorColorDefs())
+    {
+        const QColor c(ini->value(QString("color_") + d.key).toString());
+        if(c.isValid()) t.insert(QString::fromLatin1(d.key), c);
+    }
+}
+
 MainWindow::MainWindow(QWidget *parent) :
     QMainWindow(parent),
     ui(new Ui::MainWindow)
@@ -366,6 +378,7 @@ MainWindow::MainWindow(QWidget *parent) :
 
     //Settings for the application
     AppSettings = new settings;
+    LoadEditorColors(AppSettings->appsett);
     QVector <float> backgroundcolor;
     backgroundcolor.append((AppSettings->readsetting("bg_color_r").toInt())/255.0f);
     backgroundcolor.append((AppSettings->readsetting("bg_color_g").toInt())/255.0f);
@@ -3650,6 +3663,7 @@ void MainWindow::SettingsUpdated()
         LastVehicleMode = AppSettings->appsett->value("vehicle_mode").toString();
         SetRoRMode(PreferRoR());
     }
+    LoadEditorColors(AppSettings->appsett);
     QVector <float> backgroundcolor;
     backgroundcolor.append((AppSettings->readsetting("bg_color_r").toInt())/255.0f);
     backgroundcolor.append((AppSettings->readsetting("bg_color_g").toInt())/255.0f);
@@ -3673,6 +3687,7 @@ void MainWindow::SettingsUpdated()
         glWidgetOViews[i]->gridcolor = gridcolor;
     }
     CurrentNodeBeam->VehicleAuthors[0] = AppSettings->readsetting("author");
+    RefreshGLViews();
 }
 
 /* Reference mesh opacity adjust */

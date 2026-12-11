@@ -49,6 +49,14 @@
 #include "NodeBeam.h"
 #include <QInputDialog>
 
+/* glColor from the editor colors (Settings > UI) */
+static inline void EdGlColor(const char *key, float alpha = -1.0f)
+{
+    const QColor c = EdColor(key);
+    glColor4f(c.redF(), c.greenF(), c.blueF(), alpha < 0.0f ? c.alphaF() : alpha);
+}
+
+
 #ifndef GL_MULTISAMPLE
 #define GL_MULTISAMPLE  0x809D
 #endif
@@ -353,6 +361,7 @@ void GLWidgetOrtho::draw()
 //    glEnd();
 
     /* Drawing nodes */
+      const QColor cNode = EdColor("node");
       glPointSize(10);
       glBegin(GL_POINTS);
       int i3 = 0;
@@ -362,15 +371,15 @@ void GLWidgetOrtho::draw()
           {
               if(NBPointer->NodeGroups.at(i2).draw)
               {
-                  if(NBPointer->Nodes.at(i3).GlobalID == NBPointer->ActiveNode) glColor4f(1.0f,0.0f,0.0f,1.0f);
-                  else glColor4f(0.4f,0.4f,0.4f,1.0f);
+                  if(NBPointer->Nodes.at(i3).GlobalID == NBPointer->ActiveNode) EdGlColor("node_active");
+                  else glColor4f(cNode.redF(), cNode.greenF(), cNode.blueF(), cNode.alphaF());
 
                   glVertex3f(NBPointer->Nodes.at(i3).locX, NBPointer->Nodes.at(i3).locY, NBPointer->Nodes.at(i3).locZ);
               }
               i3++;
           }
       }
-      glColor4f(1.0f,1.0f,0.0f,1.0f);
+      EdGlColor("node_selected");
       glEnd();
       glPointSize(15);
       glBegin(GL_POINTS);
@@ -383,7 +392,8 @@ void GLWidgetOrtho::draw()
       glEnd();
 
       /* Drawing beams */
-      glColor4f(0.0f,0.4f,0.6f,1.0f);
+      const QColor cBeam = EdColor("beam");
+      glColor4f(cBeam.redF(), cBeam.greenF(), cBeam.blueF(), cBeam.alphaF());
       glLineWidth(2);
       glBegin(GL_LINES);
       i3=0;
@@ -430,7 +440,7 @@ void GLWidgetOrtho::draw()
                           }
                           else
                           {
-                              glColor4f(0.0f,0.4f,0.6f,1.0f);
+                              glColor4f(cBeam.redF(), cBeam.greenF(), cBeam.blueF(), cBeam.alphaF());
                           }
 
 
@@ -527,12 +537,15 @@ void GLWidgetOrtho::DrawRect()
     glDisable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-    glColor4f(0.2f, 0.5f, 1.0f, 0.18f);
+    const GLboolean cull = glIsEnabled(GL_CULL_FACE);
+    glDisable(GL_CULL_FACE); //either winding, depending on the drag direction
+    EdGlColor("rect_fill");
     glBegin(GL_QUADS);
     for(int k=0; k<4; k++) glVertex3f(corner[k].x(), corner[k].y(), corner[k].z());
     glEnd();
+    if(cull) glEnable(GL_CULL_FACE);
     glLineWidth(2);
-    glColor4f(0.05f, 0.15f, 0.35f, 0.95f);
+    EdGlColor("rect_line");
     glBegin(GL_LINE_LOOP);
     for(int k=0; k<4; k++) glVertex3f(corner[k].x(), corner[k].y(), corner[k].z());
     glEnd();
@@ -541,7 +554,7 @@ void GLWidgetOrtho::DrawRect()
     glLineStipple(1, 0x3F07);
     glEnable(GL_LINE_STIPPLE);
 
-    glColor4f(0.92f,0.96f,1.0f,0.95f);
+    EdGlColor("rect_dash");
     glLineWidth(1);
     glBegin(GL_LINES);
 

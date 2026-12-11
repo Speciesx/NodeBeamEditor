@@ -4,6 +4,8 @@
 #include <QDialog>
 #include <QSettings>
 #include <QString>
+#include <QHash>
+#include <QColor>
 
 namespace Ui {
 class settings;
@@ -49,6 +51,11 @@ private:
     //Colors
     QColor bg_color;
     QColor grid_color;
+    //Editor colors (selection rectangle, nodes, ...), see EditorColorDefs()
+    QHash<QString, QColor> EditColors;
+    QHash<QString, class QPushButton*> ColorButtons;
+    void LoadColors();
+    void UpdateColorButtons();
 
 };
 

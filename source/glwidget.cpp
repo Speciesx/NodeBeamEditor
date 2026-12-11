@@ -11,6 +11,14 @@
 #include <QHash>
 #include "NodeBeam.h"
 
+/* glColor from the editor colors (Settings > UI) */
+static inline void EdGlColor(const char *key, float alpha = -1.0f)
+{
+    const QColor c = EdColor(key);
+    glColor4f(c.redF(), c.greenF(), c.blueF(), alpha < 0.0f ? c.alphaF() : alpha);
+}
+
+
 
 #ifndef GL_MULTISAMPLE
 #define GL_MULTISAMPLE  0x809D
@@ -260,6 +268,7 @@ void GLWidget::draw()
     glEnd();
 
     /* Drawing nodes */
+    const QColor cNode = EdColor("node"), cActive = EdColor("node_active"), cHover = EdColor("hover");
     glPointSize(10);
     glBegin(GL_POINTS);
     int i3 = 0;
@@ -270,9 +279,9 @@ void GLWidget::draw()
             for(int i=0; i<NBPointer->NodeGroups.at(i2).NodeAmount; i++)
             {
 
-                    if(NBPointer->Nodes.at(i3).GlobalID == NBPointer->ActiveNode) glColor4f(1.0f,0.0f,0.0f,1.0f);
-                    else if(NBPointer->Nodes.at(i3).GlobalID == HighlightNode) glColor4f(1.0f,1.0f,0.0f,1.0f);
-                    else glColor4f(0.4f,0.4f,0.4f,1.0f);
+                    if(NBPointer->Nodes.at(i3).GlobalID == NBPointer->ActiveNode) glColor4f(cActive.redF(), cActive.greenF(), cActive.blueF(), cActive.alphaF());
+                    else if(NBPointer->Nodes.at(i3).GlobalID == HighlightNode) glColor4f(cHover.redF(), cHover.greenF(), cHover.blueF(), cHover.alphaF());
+                    else glColor4f(cNode.redF(), cNode.greenF(), cNode.blueF(), cNode.alphaF());
 
                     glVertex3f(NBPointer->Nodes.at(i3).locX, NBPointer->Nodes.at(i3).locY, NBPointer->Nodes.at(i3).locZ);
 
@@ -280,7 +289,7 @@ void GLWidget::draw()
             }
         }
     }
-    glColor4f(1.0f,1.0f,0.0f,1.0f);
+    EdGlColor("node_selected");
     glEnd();
     glPointSize(15);
     glBegin(GL_POINTS);
@@ -347,7 +356,8 @@ void GLWidget::draw()
     DrawRoRVisuals();
 
     /* Drawing beams */
-    glColor4f(0.0f,0.4f,0.6f,1.0f);
+    const QColor cBeam = EdColor("beam");
+    glColor4f(cBeam.redF(), cBeam.greenF(), cBeam.blueF(), cBeam.alphaF());
     glLineWidth(2);
     glBegin(GL_LINES);
     i3=0;
@@ -396,7 +406,7 @@ void GLWidget::draw()
                         }
                         else
                         {
-                            glColor4f(0.0f,0.4f,0.6f,1.0f);
+                            glColor4f(cBeam.redF(), cBeam.greenF(), cBeam.blueF(), cBeam.alphaF());
                         }
 
 
@@ -431,8 +441,8 @@ void GLWidget::draw()
         {
             int b = k < 0 ? HighlightBeam : NBPointer->SelectedBeams.at(k);
             if(b < 0 || b >= NBPointer->Beams.size()) continue;
-            if(k < 0) glColor4f(1.0f, 1.0f, 0.0f, 1.0f);
-            else glColor4f(1.0f, 0.55f, 0.0f, 1.0f);
+            if(k < 0) EdGlColor("hover");
+            else EdGlColor("selected");
             int Bnode1 = NBPointer->Beams[b].Node1GlobalID;
             int Bnode2 = NBPointer->Beams[b].Node2GlobalID;
             if(Bnode1 < 0 || Bnode2 < 0 || Bnode1 >= NodeAmount || Bnode2 >= NodeAmount) continue;
@@ -2784,7 +2794,7 @@ static void CursorAxisColor(int axis, int state, float alpha = 1.0f)
     float g = axis == 1 ? 0.25f : (axis == 2 ? 0.85f : 0.5f);
     float b = axis == 1 ? 0.25f : (axis == 2 ? 0.3f : 1.0f);
     if(state == 1) { r += (1.0f - r)*0.5f; g += (1.0f - g)*0.5f; b += (1.0f - b)*0.5f; }
-    else if(state == 2) { r = 1.0f; g = 0.9f; b = 0.1f; }
+    else if(state == 2) { const QColor c = EdColor("axis_drag"); r = c.redF(); g = c.greenF(); b = c.blueF(); }
     glColor4f(r, g, b, alpha);
 }
 static float CursorAxisWidth(int state) { return state == 2 ? 3.5f : (state == 1 ? 3.0f : 2.0f); }
@@ -2891,7 +2901,7 @@ void GLWidget::Draw3DCursor()
         glLineWidth(1.0f*devicePixelRatioF());
         glLineStipple(1, 0xCCCC);
         glEnable(GL_LINE_STIPPLE);
-        glColor4f(1.0f, 0.9f, 0.1f, 0.7f);
+        EdGlColor("axis_drag", 0.7f);
         glBegin(GL_LINES);
         glVertex3f(a.x(), a.y(), a.z());
         glVertex3f(b.x(), b.y(), b.z());
@@ -3455,6 +3465,8 @@ void GLWidget::DrawRectSelect()
     glLoadIdentity();
     const GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
     const GLboolean lighting = glIsEnabled(GL_LIGHTING);
+    const GLboolean cull = glIsEnabled(GL_CULL_FACE);
+    glDisable(GL_CULL_FACE); //the fill has either winding, depending on the drag direction
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_LIGHTING);
     glEnable(GL_BLEND);
@@ -3462,20 +3474,20 @@ void GLWidget::DrawRectSelect()
 
     const float x1 = RectSelect_start.x() + 0.5f, y1 = RectSelect_start.y() + 0.5f;
     const float x2 = RectSelect_end.x() + 0.5f, y2 = RectSelect_end.y() + 0.5f;
-    glColor4f(0.2f, 0.5f, 1.0f, 0.18f);
+    EdGlColor("rect_fill");
     glBegin(GL_QUADS);
     glVertex2f(x1, y1); glVertex2f(x2, y1); glVertex2f(x2, y2); glVertex2f(x1, y2);
     glEnd();
     //dark solid line under a light dashed one: visible on dark and light backgrounds
     glLineWidth(1.5f*devicePixelRatioF());
-    glColor4f(0.05f, 0.15f, 0.35f, 0.95f);
+    EdGlColor("rect_line");
     glBegin(GL_LINE_LOOP);
     glVertex2f(x1, y1); glVertex2f(x2, y1); glVertex2f(x2, y2); glVertex2f(x1, y2);
     glEnd();
     glLineWidth(1.0f*devicePixelRatioF());
     glLineStipple(1, 0xF0F0);
     glEnable(GL_LINE_STIPPLE);
-    glColor4f(0.9f, 0.95f, 1.0f, 0.95f);
+    EdGlColor("rect_dash");
     glBegin(GL_LINE_LOOP);
     glVertex2f(x1, y1); glVertex2f(x2, y1); glVertex2f(x2, y2); glVertex2f(x1, y2);
     glEnd();
@@ -3483,6 +3495,7 @@ void GLWidget::DrawRectSelect()
 
     if(depth) glEnable(GL_DEPTH_TEST);
     if(lighting) glEnable(GL_LIGHTING);
+    if(cull) glEnable(GL_CULL_FACE);
     glMatrixMode(GL_PROJECTION);
     glPopMatrix();
     glMatrixMode(GL_MODELVIEW);
@@ -3857,8 +3870,8 @@ void GLWidget::DrawRoRHighlights()
         const int k = pass == 0 ? selKind : HighlightKind;
         const int idx = pass == 0 ? selIndex : HighlightIndex;
         if(!k && !(pass == 0 && !NBPointer->SelectedCinecams.isEmpty())) continue;
-        if(pass == 0) glColor4f(1.0f, 0.55f, 0.0f, 1.0f);
-        else glColor4f(1.0f, 1.0f, 0.2f, 1.0f);
+        if(pass == 0) EdGlColor("selected");
+        else EdGlColor("hover");
         glLineWidth(4.0f*devicePixelRatioF());
         glPointSize(16.0f*devicePixelRatioF());
         for(int i=0; i<RoRPickables.size(); i++)
