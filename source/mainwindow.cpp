@@ -96,7 +96,7 @@ static RoRTokenLine RoRTokenize(const QString &line)
     int i = 0;
     while(i < data.size() && data.at(i).isSpace()) i++;
     t.lead = data.left(i);
-    QRegularExpressionMatchIterator it = QRegularExpression("([^,\\s]+)([,\\s]*)").globalMatch(data, i);
+    QRegularExpressionMatchIterator it = QRegularExpression("([^,\\s:|]+)([,\\s:|]*)").globalMatch(data, i);   //separators like RoR
     while(it.hasNext())
     {
         QRegularExpressionMatch m = it.next();
@@ -152,7 +152,6 @@ static const QVector<RoRCreateSpec> &RoRCreateSpecs()
     add("Drivetrain", "traction", "TractionControl", 'D', {}, "TractionControl {tc_force}, 0.01, 100, 2000, mode: ON", "tc", "Traction control: regulation force, wheel slip, fade speed, pulse/s, mode");
     add("Drivetrain", "cruise", "cruisecontrol", 'D', {}, "cruisecontrol 10 1", "cruise", "Cruise control: lower limit (km/h), auto brake");
     add("Drivetrain", "speedlimit", "speedlimiter", 'D', {}, "speedlimiter {speed}", "limit", "Speed limiter in m/s");
-    add("Drivetrain", "slopebrake", "SlopeBrake", 'D', {}, "SlopeBrake 10, 5, 12", "slope", "Slope brake: regulating force, attach angle, release angle");
     add("Drivetrain", "interaxle", "interaxles", 'I', {}, "1, 2, d(o l)", "interaxle", "Differential between axle 1 and 2");
     add("Drivetrain", "transfercase", "transfercase", 'I', {}, "1, 2, 1, 0", "transfer", "Transfer case: default driven axle, alternate axle, 2wd mode, 2wd lo mode");
     //Hydraulics
@@ -1175,8 +1174,15 @@ void MainWindow::on_actionExport_to_Rigs_of_Rods_triggered()
         QMessageBox::warning(this, tr("Save As Rigs of Rods"), summary);
         return;
     }
-    ui->statusBar->showMessage(summary, 10000);
+    ui->statusBar->showMessage(summary, 20000);
     setWindowTitle(EditorTitle + " - " + QFileInfo(fileName).fileName());
+    //removed nodes renumber the nodes after them (in the file and in the editor)
+    MainNodeBeamUpdated();
+    UpdateRoRAll();
+    RefreshGLViews();
+    if(summary.contains("CHECK:"))
+        QMessageBox::information(this, tr("Save As Rigs of Rods"),
+            tr("Some lines used removed nodes; the nearest node is used now - please check them:\n\n%1").arg(summary));
 }
 
 //Nodes in tree widget to boxes below.
@@ -1988,7 +1994,7 @@ void MainWindow::on_actionImport_OBJ_triggered()
 void MainWindow::on_pushButton_14_clicked()
 {
     bool ok;
-    int NodeGroupID;
+    int NodeGroupID = -1;
     QStringList items;
     for(int i=0; i<CurrentNodeBeam->NodeGroups.size();i++)
     {
@@ -2007,6 +2013,7 @@ void MainWindow::on_pushButton_14_clicked()
             }
         }
     }
+    if(NodeGroupID < 0) return; //cancelled or no group chosen
     int newindex;
     for(int i=0; i<CurrentNodeBeam->SelectedNodes.size();i++)
     {
@@ -5202,11 +5209,11 @@ static QVector<RoRFieldDef> RoRSchema(const QString &section)
     {
         F("Center node", 'N', N); F("Back node", 'N', N); F("Left node", 'N', N);
     }
-    else if(section == "flares" || section == "flares2")
+    else if(section == "flares" || section == "flares2" || section == "flares3")
     {
         F("Ref node", 'N', N); F("X node", 'N', N); F("Y node", 'N', N);
         F("Offset X", 'n', "Position"); F("Offset Y", 'n', "Position");
-        if(section == "flares2") F("Offset Z", 'n', "Position");
+        if(section != "flares") F("Offset Z", 'n', "Position");
         F("Type", 'e', "Light", {"f - headlight", "b - brake light", "l - blinker left", "r - blinker right", "R - reverse light", "u - user"});
         F("Control number", 'i', "Light"); F("Blink delay (ms)", 'i', "Light"); F("Size", 'n', "Light"); F("Material", 's', "Light");
     }
@@ -5859,6 +5866,88 @@ void MainWindow::BuildRoRCreateTabs()
             row->addLayout(grid);
         }
         row->addStretch();
+        {
+            /* What the file already has for this tab (engine, ABS, interaxles,
+               shocks, ...): directives and lines leave no mark in the 3D view */
+            QSet<QString> blocks, directives;
+            for(const RoRCreateSpec &sp : specs)
+            {
+                if(sp.tab != tab) continue;
+                if(sp.mode == 'D') directives.insert(sp.section.toLower());
+                else if(sp.mode == 'E') blocks << "engine" << "engoption" << "torquecurve";
+                else blocks.insert(sp.section.toLower());
+            }
+            QFrame *sep = new QFrame;
+            sep->setFrameShape(QFrame::VLine);
+            sep->setFrameShadow(QFrame::Sunken);
+            row->addWidget(sep);
+            QVBoxLayout *have = new QVBoxLayout;
+            have->setSpacing(2);
+            QLabel *head = new QLabel;
+            head->setStyleSheet("color: #555;");
+            QHBoxLayout *hl = new QHBoxLayout;
+            hl->setSpacing(4);
+            QListWidget *list = new QListWidget;
+            list->setMinimumWidth(300);
+            list->setMaximumHeight(72);
+            list->setToolTip(tr("Lines of this tab in the file; select one and press Remove to delete it"));
+            QToolButton *remove = new QToolButton;
+            remove->setText(tr("Remove"));
+            remove->setToolTip(tr("Remove the selected line from the file (Undo: Ctrl+Z)"));
+            hl->addWidget(list);
+            hl->addWidget(remove, 0, Qt::AlignTop);
+            have->addWidget(head);
+            have->addLayout(hl);
+            row->addLayout(have);
+            RoRDisplayRefresh.append([this, blocks, directives, list, head]()
+            {
+                list->clear();
+                const QStringList lines = CurrentNodeBeam->RoRWorkLines();
+                if(CurrentNodeBeam->RoRExtra.Info.WorkText.isEmpty()) { head->setText(tr("In the file: (no Rigs of Rods vehicle open)")); return; }
+                const QVector<RoRSyntax::LineInfo> info = RoRSyntax::Classify(lines);
+                for(int i=0; i<lines.size(); i++)
+                {
+                    const RoRSyntax::LineInfo &l = info.at(i);
+                    const bool line = l.data && blocks.contains(l.block);
+                    const bool directive = l.kind == RoRSyntax::Directive && directives.contains(l.keyword);
+                    if(!line && !directive) continue;
+                    QListWidgetItem *item = new QListWidgetItem(line ? QString("%1: %2").arg(l.block, lines.at(i).trimmed())
+                                                                     : lines.at(i).trimmed());
+                    item->setData(Qt::UserRole, i);
+                    item->setToolTip(tr("Line %1").arg(i + 1));
+                    list->addItem(item);
+                    //the entry added last: selected and visible
+                    if(property("rorLastAdded").toInt() == i) { list->setCurrentItem(item); list->scrollToItem(item); }
+                }
+                head->setText(tr("In the file (%1)").arg(list->count()));
+            });
+            QObject::connect(remove, &QToolButton::clicked, this, [this, list]()
+            {
+                QListWidgetItem *item = list->currentItem();
+                if(!item) { SetViewsOverlay(tr("Select a line in the list first")); return; }
+                const int line = item->data(Qt::UserRole).toInt();
+                //with the lines that belong to it (forset of a flexbody, add_animation of a prop)
+                QStringList lines = CurrentNodeBeam->RoRWorkLines();
+                if(line < 1 || line >= lines.size()) return;
+                const QVector<RoRSyntax::LineInfo> info = RoRSyntax::Classify(lines);
+                int last = line;
+                for(int k=line+1; k<lines.size(); k++)
+                {
+                    if(info.at(k).comment || lines.at(k).trimmed().isEmpty()) continue;
+                    const QString &kw = info.at(k).keyword;
+                    if(info.at(k).kind == RoRSyntax::Directive && (kw == "forset" || kw == "forvert" || kw == "add_animation")) last = k;
+                    else break;
+                }
+                for(int k=last; k>=line; k--)
+                    if(k == line || info.at(k).kind == RoRSyntax::Directive) lines.removeAt(k);
+                CurrentNodeBeam->SetRoRWorkLines(lines);
+                CurrentNodeBeam->ReparseRoRElements();
+                UpdateRoRAll();
+                UndoCheckpoint();
+                RefreshGLViews();
+                ui->statusBar->showMessage(tr("Removed line %1").arg(line + 1), 6000);
+            });
+        }
         const int at = ui->EditorTab->indexOf(RoRDisplayTab);
         ui->EditorTab->insertTab(at < 0 ? ui->EditorTab->count() : at, page, tr(tab.toUtf8().constData()).replace("&", "&&"));
         RoRCreatePages.append(page);
@@ -5969,6 +6058,9 @@ void MainWindow::FinishRoRCreate()
     }
     default: //'S'
     {
+        //RoR: cab triangles must come after "submesh"
+        if(s.section == "cab" && nb->RoRSectionLineNumbers("cab").isEmpty() && nb->RoRFindDirective("submesh") < 0)
+            nb->RoRInsertDirective("submesh", false, false);
         const QStringList lines = fill(s.tmpl).split('\n');
         for(int i=0; i<lines.size(); i++)
         {
@@ -5988,6 +6080,7 @@ void MainWindow::FinishRoRCreate()
     }
     }
     nb->ReparseRoRElements();
+    setProperty("rorLastAdded", at);
     UpdateRoRAll();
     //select the new element if it is one the editor shows
     int kind = RoRNone, index = -1;
@@ -7684,8 +7777,9 @@ bool MainWindow::PhysicsBuild()
     if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
     QString text, summary;
     const RoRPhysicsSim keep = *Physics;
-    bool ok = CurrentNodeBeam->SaveRoRAs(QString(), summary, &text);
-    if(ok) ok = Physics->Build(CurrentNodeBeam, text);
+    QHash<QString, QString> names;      //node names of the text -> editor names
+    bool ok = CurrentNodeBeam->SaveRoRAs(QString(), summary, &text, &names);
+    if(ok) ok = Physics->Build(CurrentNodeBeam, text, &names);
     else Physics->Error = summary;
     //settings and view switches stay
     Physics->Shown = keep.Shown;

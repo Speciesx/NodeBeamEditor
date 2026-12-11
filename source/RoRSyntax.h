@@ -1,0 +1,284 @@
+#ifndef RORSYNTAX_H
+#define RORSYNTAX_H
+
+/* Rigs of Rods truck file syntax, as RoR's parser reads it
+   (RigDef_Parser.cpp, RigDef_Regexes.h):
+   - comment lines start with ';' or '/'
+   - values are separated by blanks, ',', ':' and '|'
+   - keywords are case insensitive; some start a block (nodes, beams, ...),
+     others are directives that leave the current block (set_beam_defaults,
+     enable_advanced_deformation, rescuer, submesh, forset, ...)
+   - numbered nodes are counted in file order together with the nodes that
+     wheels and cinecams generate; a node reference by number is an index
+   Header only (the Visual Studio project is generated from the .pro). */
+
+#include <QString>
+#include <QStringList>
+#include <QSet>
+#include <QHash>
+#include <QVector>
+#include <QRegularExpression>
+
+namespace RoRSyntax
+{
+
+inline const QRegularExpression &SeparatorRx()
+{
+    static const QRegularExpression rx("[\\s,:|]+");
+    return rx;
+}
+
+inline bool IsSeparator(QChar c) { return c.isSpace() || c == ',' || c == ':' || c == '|'; }
+
+/* Comment line (trimmed): RoR skips lines starting with ';' or '/' */
+inline bool IsComment(const QString &trimmed)
+{
+    return !trimmed.isEmpty() && (trimmed.at(0) == ';' || trimmed.at(0) == '/');
+}
+
+/* The data of a line without a trailing ";comment" (RoR itself would read
+   the comment as more values; the editor is more lenient) */
+inline QString DataPart(const QString &line)
+{
+    const int c = line.indexOf(';');
+    return (c >= 0 ? line.left(c) : line).trimmed();
+}
+
+/* Values of a data line like RoR's TokenizeCurrentLine */
+inline QStringList Args(const QString &line)
+{
+    return DataPart(line).split(SeparatorRx(), Qt::SkipEmptyParts);
+}
+
+enum KeywordKind { NoKeyword = 0, Block, Directive, EndBlock, Ignored };
+
+/* Kind of a line's keyword (name lower case), NoKeyword for data lines */
+inline KeywordKind Keyword(const QString &line, QString *name = nullptr)
+{
+    static const QSet<QString> blocks = {
+        "airbrakes", "animators", "assetpacks", "axles", "beams", "brakes", "cab", "camerarail", "cameras", "cinecam",
+        "collisionboxes", "commands", "commands2", "comment", "contacters", "customdashboardinputs", "description",
+        "engine", "engoption", "engturbo", "exhausts", "fixes", "flares", "flares2", "flares3", "flaregroups_no_import",
+        "flexbodies", "flexbodywheels", "fusedrag", "globals", "guisettings", "help", "hooks", "hydros", "interaxles",
+        "lockgroups", "managedmaterials", "materialflarebindings", "meshwheels", "meshwheels2", "minimass", "nodes",
+        "nodes2", "particles", "pistonprops", "props", "railgroups", "ropables", "ropes", "rotators", "rotators2",
+        "screwprops", "scripts", "set_shadows", "shocks", "shocks2", "shocks3", "slidenodes", "soundsources",
+        "soundsources2", "texcoords", "ties", "torquecurve", "transfercase", "triggers", "turbojets", "turboprops",
+        "turboprops2", "videocamera", "wheeldetachers", "wheels", "wheels2", "wings" };
+    //keywords on their own line that do not change the block
+    static const QSet<QString> lineDirectives = {
+        "disabledefaultsounds", "enable_advanced_deformation", "forwardcommands", "hideinchooser", "importcommands",
+        "lockgroup_default_nolock", "rescuer", "rollon", "slidenode_connect_instantly", "end_section", "backmesh",
+        "submesh" };
+    static const QSet<QString> ignored = { "envmap", "hookgroup", "nodecollision", "rigidifiers" };
+    static const QSet<QString> ends = { "end", "end_comment", "end_description" };
+    //keywords followed by values (on the same line)
+    static const QSet<QString> inlineDirectives = {
+        "add_animation", "antilockbrakes", "author", "cruisecontrol", "default_skin", "detacher_group", "extcamera",
+        "fileformatversion", "fileinfo", "flexbody_camera_mode", "forvert", "guid", "prop_camera_mode", "section",
+        "set_beam_defaults", "set_beam_defaults_scale", "set_collision_range", "set_default_minimass",
+        "set_inertia_defaults", "set_managedmaterials_options", "set_node_defaults", "set_skeleton_settings",
+        "speedlimiter", "submesh_groundmodel", "tractioncontrol" };
+    static const QSet<QString> inlineBlocks = { "sectionconfig", "slopebrake" };   //RoR starts a block for these
+
+    const QString t = DataPart(line);
+    if(t.isEmpty() || !t.at(0).isLetter()) return NoKeyword;
+    int end = 0;
+    while(end < t.size() && !IsSeparator(t.at(end))) end++;
+    const QString word = t.left(end).toLower();
+    const bool alone = (end == t.size());
+    if(name) *name = word;
+    if(alone)
+    {
+        if(blocks.contains(word)) return Block;
+        if(lineDirectives.contains(word)) return Directive;
+        if(ignored.contains(word)) return Ignored;
+        if(ends.contains(word)) return EndBlock;
+    }
+    else
+    {
+        if(inlineDirectives.contains(word)) return Directive;
+        if(inlineBlocks.contains(word)) return Block;
+    }
+    if(word.startsWith("forset")) { if(name) *name = "forset"; return Directive; }   //separator after forset is optional
+    if(name) name->clear();
+    return NoKeyword;
+}
+
+/* What every line of a file is, as RoR reads it */
+struct LineInfo
+{
+    QString block;          //block the line belongs to (lower case), after a block keyword: that block
+    QString keyword;        //keyword of the line (lower case) or empty
+    KeywordKind kind = NoKeyword;
+    bool title = false, comment = false, data = false;
+};
+
+inline QVector<LineInfo> Classify(const QStringList &lines)
+{
+    QVector<LineInfo> out(lines.size());
+    QString block;
+    bool titleSeen = false;
+    for(int i=0; i<lines.size(); i++)
+    {
+        LineInfo &l = out[i];
+        const QString t = lines.at(i).trimmed();
+        if(t.isEmpty()) { l.block = block; continue; }
+        if(IsComment(t)) { l.comment = true; l.block = block; continue; }
+        if(!titleSeen) { titleSeen = true; l.title = true; continue; }
+        l.kind = Keyword(t, &l.keyword);
+        if(l.kind == Block) block = l.keyword;
+        else if(l.kind == EndBlock) block.clear();
+        l.block = block;
+        if(l.kind == NoKeyword) l.data = !block.isEmpty();
+    }
+    return out;
+}
+
+/* Tokens of a line with the separators, so that single values can be
+   replaced and the line keeps its look */
+struct Tokens
+{
+    QString lead;           //white space in front
+    QStringList tok, sep;   //values and the separators after them
+    QString comment;        //";..." at the end
+    QString Join() const
+    {
+        QString s = lead;
+        for(int i=0; i<tok.size(); i++) s += tok.at(i) + sep.at(i);
+        return s + comment;
+    }
+};
+
+inline Tokens Tokenize(const QString &line)
+{
+    Tokens t;
+    const int c = line.indexOf(';');
+    const QString data = c >= 0 ? line.left(c) : line;
+    t.comment = c >= 0 ? line.mid(c) : QString();
+    int i = 0;
+    while(i < data.size() && data.at(i).isSpace()) i++;
+    t.lead = data.left(i);
+    while(i < data.size())
+    {
+        int j = i;
+        while(j < data.size() && !IsSeparator(data.at(j))) j++;
+        int k = j;
+        while(k < data.size() && IsSeparator(data.at(k))) k++;
+        t.tok << data.mid(i, j - i);
+        t.sep << data.mid(j, k - j);
+        i = k;
+    }
+    return t;
+}
+
+inline bool IsNumber(const QString &s)
+{
+    if(s.isEmpty()) return false;
+    for(QChar c : s) if(!c.isDigit()) return false;
+    return true;
+}
+
+/* Values of a data line that are node references (indices into Args).
+   Null values (-1, 9999 for the rigidity node) are left out. */
+inline QVector<int> NodeRefs(const QString &block, const QStringList &a)
+{
+    QVector<int> r;
+    auto add = [&](int i, bool nullable = false, const QString &none = QString("-1"))
+    {
+        if(i >= a.size()) return;
+        if(nullable && (a.at(i) == none || a.at(i).toDouble() == -1.0)) return;
+        r << i;
+    };
+    static const QSet<QString> two = { "beams", "shocks", "shocks2", "shocks3", "hydros", "commands", "commands2",
+                                       "ropes", "triggers", "exhausts", "particles", "fusedrag", "animators" };
+    static const QSet<QString> three = { "cameras", "props", "flexbodies", "flares", "flares2", "flares3",
+                                         "turbojets", "screwprops", "cab" };
+    static const QSet<QString> one = { "texcoords", "fixes", "contacters", "camerarail", "hooks", "ties", "ropables",
+                                       "soundsources", "soundsources2" };
+    if(two.contains(block)) { add(0); add(1); }
+    else if(three.contains(block)) { add(0); add(1); add(2); }
+    else if(one.contains(block)) add(0);
+    else if(block == "cinecam") { for(int i=3; i<=10; i++) add(i); }
+    else if(block == "wheels") { add(3); add(4); if(a.value(5) != "9999") add(5); add(8); }
+    else if(block == "wheels2" || block == "meshwheels" || block == "meshwheels2" || block == "flexbodywheels")
+    { add(4); add(5); if(a.value(6) != "9999") add(6); add(9); }
+    else if(block == "wings") { for(int i=0; i<8; i++) add(i); }
+    else if(block == "airbrakes") { for(int i=0; i<4; i++) add(i); }
+    else if(block == "videocamera") { add(0); add(1); add(2); add(3, true); add(4, true); }
+    else if(block == "turboprops") { add(0); add(1); add(2); add(3); add(4, true); add(5, true); }
+    else if(block == "turboprops2" || block == "pistonprops") { add(0); add(1); add(2); add(3); add(4, true); add(5, true); add(6, true); }
+    else if(block == "rotators" || block == "rotators2") { for(int i=0; i<10; i++) add(i); }
+    else if(block == "railgroups" || block == "lockgroups") { for(int i=1; i<a.size(); i++) add(i); }
+    else if(block == "collisionboxes") { for(int i=0; i<a.size(); i++) add(i); }
+    else if(block == "slidenodes")
+    {
+        add(0);
+        for(int i=1; i<a.size(); i++)
+        {
+            const QChar c = a.at(i).isEmpty() ? QChar() : a.at(i).at(0).toUpper();
+            if(c == 'S' || c == 'B' || c == 'T' || c == 'R' || c == 'G' || c == 'D' || c == 'C') break;
+            add(i);
+        }
+    }
+    return r;
+}
+
+/* Node references of directive lines (forvert, extcamera) */
+inline QVector<int> DirectiveNodeRefs(const QString &keyword, const QStringList &a)
+{
+    QVector<int> r;
+    if(keyword == "forvert") { for(int i=1; i<=3 && i<a.size(); i++) r << i; }
+    else if(keyword == "extcamera" && a.size() > 2) r << 2;
+    return r;
+}
+
+/* Nodes a line generates (RoR's SequentialImporter): wheels and cinecams */
+inline int GeneratedNodes(const QString &block, const QStringList &a)
+{
+    if(block == "cinecam") return a.size() >= 11 ? 1 : 0;
+    if(block == "wheels") return a.size() > 2 ? 2*qMax(0, a.at(2).toInt()) : 0;
+    if(block == "wheels2" || block == "flexbodywheels") return a.size() > 3 ? 4*qMax(0, a.at(3).toInt()) : 0;
+    if(block == "meshwheels" || block == "meshwheels2") return a.size() > 3 ? 2*qMax(0, a.at(3).toInt()) : 0;
+    return 0;
+}
+
+/* forset node list "1-5, 7, 9-12" <-> numbers */
+inline QVector<int> ForsetNodes(const QString &line)
+{
+    QVector<int> out;
+    QString s = DataPart(line);
+    s = s.mid(s.indexOf("forset", 0, Qt::CaseInsensitive) + 6);
+    const QStringList items = s.split(',', Qt::SkipEmptyParts);
+    for(QString item : items)
+    {
+        item = item.trimmed();
+        while(!item.isEmpty() && (item.at(0) == ':' || item.at(0).isSpace())) item.remove(0, 1);
+        if(item.isEmpty()) continue;
+        const int dash = item.indexOf('-');
+        if(dash > 0)
+        {
+            const int a = item.left(dash).trimmed().toInt(), b = item.mid(dash + 1).trimmed().toInt();
+            for(int k=a; k<=b && k-a < 100000; k++) out << k;
+        }
+        else out << item.toInt();
+    }
+    return out;
+}
+
+inline QString ForsetText(const QVector<int> &nodes)
+{
+    QStringList parts;
+    for(int i=0; i<nodes.size(); )
+    {
+        int j = i;
+        while(j + 1 < nodes.size() && nodes.at(j + 1) == nodes.at(j) + 1) j++;
+        parts << (j > i ? QString("%1-%2").arg(nodes.at(i)).arg(nodes.at(j)) : QString::number(nodes.at(i)));
+        i = j + 1;
+    }
+    return parts.join(", ");
+}
+
+} // namespace RoRSyntax
+
+#endif // RORSYNTAX_H

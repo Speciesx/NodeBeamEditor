@@ -18,13 +18,14 @@
 #include <QHash>
 #include <QSet>
 #include <QRegularExpression>
+#include "RoRSyntax.h"
 #include <cmath>
 
 struct PhysNode
 {
     QVector3D P, V, F, P0;     //position, velocity, force, start position
     float M = 1.0f;
-    bool Tyre = false, Rim = false, Loaded = false, Override = false, Contact = true;
+    bool Tyre = false, Rim = false, Loaded = false, Override = false, Contact = true, Fixed = false;
     float Friction = 1.0f;     //node friction_coef (RoR: node defaults, wheels2 tyres 2)
     float FixedMass = -1.0f;   //cinecam node_mass / rope end 100 kg (set after the dry mass)
     float MinMass = 50.0f;
@@ -81,6 +82,7 @@ struct PhysSlide
     int Node = -1;
     QVector<int> Rail;                  //beam index per rail segment
     int Seg = 0;                        //current segment
+    bool Loop = false;                  //first rail node = last rail node
     float Ratio = 0.0f;                 //position on the segment, 0 = A, 1 = B
     QVector3D Ideal;
     float K = 9000000.0f, Break = 1e30f, Threshold = 0.0f, CurThreshold = 0.0f, Rate = 1.0f;
@@ -135,7 +137,9 @@ struct RoRPhysicsSim
 
     /* text: the RoR file as the editor would save it now; nb: for the editor
        node/beam indices and the generated wheel nodes */
-    bool Build(const NodeBeam *nb, const QString &text)
+    /* fileNames: the editor name of every node of the text (SaveRoRAs
+       renumbers the nodes after removed ones) */
+    bool Build(const NodeBeam *nb, const QString &text, const QHash<QString, QString> *fileNames = nullptr)
     {
         *this = RoRPhysicsSim();
         const bool rorAxes = (nb->RoRExtra.Info.SourceEditorMode == 1);
@@ -152,8 +156,15 @@ struct RoRPhysicsSim
         }
 
         QStringList lines = text.split('\n');
-        const QRegularExpression keyword("^[A-Za-z_][A-Za-z0-9_]*$");
-        const QRegularExpression sep("[,\\s]+");
+        for(int i=0; i<lines.size(); i++) if(lines[i].endsWith('\r')) lines[i].chop(1);
+        const QVector<RoRSyntax::LineInfo> info = RoRSyntax::Classify(lines);
+        //nodes are known by their editor names (the text may be renumbered)
+        auto tn = [fileNames](QString name)
+        {
+            //RoR (legacy files): a negative node number is the same node ("-7" = 7)
+            if(name.size() > 1 && name.at(0) == '-' && RoRSyntax::IsNumber(name.mid(1))) name.remove(0, 1);
+            return fileNames ? fileNames->value(name, name) : name;
+        };
         QHash<QString, int> node;
         //defaults (RoR: DEFAULT_SPRING, DEFAULT_DAMP, BEAM_DEFORM, BEAM_BREAK)
         float bSpring = 9000000.0f, bDamp = 12000.0f, bDeform = 400000.0f, bBreak = 1000000.0f, bPlastic = 0.0f;
@@ -163,28 +174,22 @@ struct RoRPhysicsSim
         QString nodeOptions;
         float nodeFriction = 1.0f, defaultMinMass = -1.0f;
         QVector<QStringList> cinecams, slidenodes;
-        QString section;
-        bool skip = false;
+        QSet<QString> fixes;
+        QVector<QPair<float, float>> cinecamDefaults;   //deform, break at the cinecam line
         struct Pending { QStringList t; QString section; float spring, damp, deform, brk, plastic; };
         QVector<Pending> pending;     //connections, built after all nodes are known
+        struct WheelDefaults { float spring, damp, deform, brk, friction; };
+        QVector<WheelDefaults> wheelDefaults;   //beam and node defaults at every wheel line (file order)
 
-        for(QString line : lines)
+        for(int li=0; li<lines.size(); li++)
         {
-            line = line.trimmed();
-            if(skip) { if(line == "end_description" || line == "end_comment") skip = false; continue; }
-            if(line.isEmpty() || line.startsWith(';') || line.startsWith("//")) continue;
-            const int c = line.indexOf(';');
-            if(c > 0) line = line.left(c).trimmed();
-            if(line == "description" || line == "comment") { skip = true; continue; }
-            if(keyword.match(line).hasMatch())
-            {
-                section = line;
-                if(line == "enable_advanced_deformation") advanced = true;
-                continue;
-            }
-            QStringList t = line.split(sep, Qt::SkipEmptyParts);
+            const RoRSyntax::LineInfo &l = info.at(li);
+            if(l.kind == RoRSyntax::Directive && l.keyword == "enable_advanced_deformation") { advanced = true; continue; }
+            if(!l.data && l.kind != RoRSyntax::Directive) continue;
+            QStringList t = RoRSyntax::Args(lines.at(li));
             if(t.isEmpty()) continue;
-            const QString first = t.first();
+            const QString section = l.block;
+            const QString first = l.kind == RoRSyntax::Directive ? l.keyword : QString();
             if(first == "set_beam_defaults")
             {
                 const float s = Num(t, 1, -1), d = Num(t, 2, -1), df = Num(t, 3, -1), br = Num(t, 4, -1);
@@ -194,6 +199,8 @@ struct RoRPhysicsSim
                 if(!advanced && bDeform < 400000.0f) bDeform = 400000.0f;
                 bBreak = br < 0 ? 1000000.0f : br;
                 bPlastic = qMax(0.0f, Num(t, 7, 0.0f));
+                //RoR: at least the creak limit (100 kN) unless a plastic coefficient is given
+                if(!(t.size() > 7 && Num(t, 7, -1.0f) >= 0.0f) && bDeform < 100000.0f) bDeform = 100000.0f;
                 continue;
             }
             if(first == "set_beam_defaults_scale")
@@ -215,13 +222,20 @@ struct RoRPhysicsSim
             }
             if(section == "minimass") { MinMassGlobal = Num(t, 0, 50.0f); continue; }
             if(first == "set_default_minimass") { defaultMinMass = Num(t, 1, -1.0f); continue; }
-            if(section == "cinecam" && t.size() >= 11) { cinecams.append(t); continue; }
+            if(section == "cinecam" && t.size() >= 11) { cinecams.append(t); cinecamDefaults.append(qMakePair(bDeform*sDeform, bBreak*sBreak)); continue; }
             if(section == "slidenodes" && t.size() >= 2) { slidenodes.append(t); continue; }
+            if(section == "fixes") { fixes.insert(tn(t.at(0))); continue; }
+            if(section == "wheels" || section == "wheels2" || section == "meshwheels" || section == "meshwheels2" || section == "flexbodywheels")
+            {
+                wheelDefaults.append({ bSpring*sSpring, bDamp*sDamp, bDeform*sDeform, bBreak*sBreak, nodeFriction });
+                continue;
+            }
+            if(l.kind == RoRSyntax::Directive) continue;
             if(section == "nodes" || section == "nodes2")
             {
                 if(t.size() < 4) continue;
                 PhysNode n;
-                n.Name = t.at(0);
+                n.Name = tn(t.at(0));
                 n.P = n.P0 = fromFile(QVector3D(Num(t, 1), Num(t, 2), Num(t, 3)));
                 n.Editor = editorNode.value(n.Name, -1);
                 if(n.Editor >= 0) n.Group = nb->Nodes.at(n.Editor).GroupID;
@@ -239,7 +253,7 @@ struct RoRPhysicsSim
                 N.append(n);
                 continue;
             }
-            static const QSet<QString> links = { "beams", "shocks", "shocks2", "shocks3", "hydros", "commands", "commands2", "ropes" };
+            static const QSet<QString> links = { "beams", "shocks", "shocks2", "shocks3", "hydros", "commands", "commands2", "ropes", "animators" };
             if(links.contains(section) && t.size() >= 2)
                 pending.append({ t, section, bSpring*sSpring, bDamp*sDamp, bDeform*sDeform, bBreak*sBreak, bPlastic });
         }
@@ -254,95 +268,22 @@ struct RoRPhysicsSim
             B.append(pb);
             return B.size() - 1;
         };
-        for(const Pending &p : pending)
+        /* cinecams: a node (no ground contact, node_mass) held by 8 beams
+           (BEAM_NORMAL); its name is the number RoR gives it */
+        QVector<int> cinecamNode;
+        for(int c=0; c<cinecams.size(); c++)
         {
-            const QStringList &t = p.t;
-            const int a = node.value(t.at(0), -1), b = node.value(t.at(1), -1);
-            if(a < 0 || b < 0 || a == b) continue;
-            const int first = B.size();
-            if(p.section == "beams")
-            {
-                const QString opt = t.size() > 2 ? t.at(2) : QString();
-                const int type = opt.contains('r') ? 1 : opt.contains('s') ? 2 : 0;
-                const int i = addBeam(a, b, p.spring, p.damp, p.deform, p.brk, type);
-                B[i].Plastic = p.plastic;
-                B[i].Deformable = true;                                  //BEAM_NORMAL
-                const QString key = N.at(a).Name < N.at(b).Name ? N.at(a).Name + "\n" + N.at(b).Name : N.at(b).Name + "\n" + N.at(a).Name;
-                B[i].Editor = editorBeam.value(key, -1);
-            }
-            else if(p.section == "ropes")
-            {
-                B[addBeam(a, b, p.spring, p.damp, p.deform, p.brk, 1)].Deformable = true;
-                N[b].FixedMass = 100.0f;                                 //RoR: rope end node 100 kg
-            }
-            else if(p.section == "hydros" || p.section == "commands" || p.section == "commands2")
-                addBeam(a, b, p.spring, p.damp, p.deform, p.brk, 6);
-            else
-            {
-                //shocks: spring, damp, short, long, precomp; shocks2/3 see RoR Parser
-                const int type = p.section == "shocks" ? 3 : p.section == "shocks2" ? 4 : 5;
-                const int i = addBeam(a, b, p.spring, p.damp, p.deform, p.brk*4.0f, type);
-                PhysBeam &pb = B[i];
-                QString opt;
-                float precomp = 1.0f;
-                if(type == 3)
-                {
-                    pb.K = Num(t, 2); pb.D = Num(t, 3); pb.Short = Num(t, 4); pb.Long = Num(t, 5); precomp = Num(t, 6, 1);
-                    opt = t.value(7);
-                }
-                else if(type == 4)
-                {
-                    for(int k=0; k<8; k++) pb.P[k] = Num(t, 2 + k);   //spring_in damp_in prog_s_in prog_d_in spring_out damp_out prog_s_out prog_d_out
-                    pb.K = pb.P[0]; pb.D = pb.P[1]; pb.Short = Num(t, 10); pb.Long = Num(t, 11); precomp = Num(t, 12, 1);
-                    opt = t.value(13);
-                }
-                else
-                {
-                    for(int k=0; k<10; k++) pb.P[k] = Num(t, 2 + k);  //spring_in damp_in slow_in split_in fast_in spring_out damp_out slow_out split_out fast_out
-                    pb.K = pb.P[0]; pb.D = pb.P[1]; pb.Short = Num(t, 12); pb.Long = Num(t, 13); precomp = Num(t, 14, 1);
-                    opt = t.value(15);
-                }
-                if(opt.contains('M') && type == 4 && pb.L0 > 0.0f)
-                {
-                    pb.Short = qMin(1.0f, (pb.L0 - pb.Short)/pb.L0);
-                    pb.Long = qMax(0.0f, (pb.Long - pb.L0)/pb.L0);
-                }
-                else if(opt.contains('m') && pb.L0 > 0.0f) { pb.Short /= pb.L0; pb.Long /= pb.L0; }
-                if(type == 4 && opt.contains('s')) pb.SoftBump = true;
-                if(precomp <= 0.0f) precomp = 1.0f;
-                pb.L = pb.L0*precomp;
-                pb.BumpK = p.spring; pb.BumpD = p.damp;
-                if(type == 4) { pb.K = pb.P[0]; pb.D = pb.P[1]; }
-                PhysShock s;
-                s.Beam = i;
-                s.Kind = p.section;
-                s.Name = QString("%1 %2 - %3").arg(p.section, t.at(0), t.at(1));
-                pb.Shock = S.size();
-                S.append(s);
-            }
-            for(int i=first; i<B.size(); i++)
-            {
-                const int ty = B.at(i).Type;
-                B[i].Part = ty == 0 ? PartChassis : ty <= 2 ? PartRopes : ty <= 5 ? PartShocks : PartHydros;
-            }
-        }
-
-        //cinecams: a node (no ground contact, node_mass) held by 8 beams (BEAM_NORMAL)
-        for(const QStringList &t : cinecams)
-        {
+            const QStringList &t = cinecams.at(c);
             PhysNode n;
-            n.Name = QString("cinecam %1").arg(Notes.size() + 1);
+            n.Name = QString("cinecam %1").arg(c + 1);
+            for(auto it = nb->RoRExtra.GeneratedNodes.constBegin(); it != nb->RoRExtra.GeneratedNodes.constEnd(); ++it)
+                if(it.value().first == -1 - c) n.Name = it.key();
             n.P = n.P0 = fromFile(QVector3D(Num(t, 0), Num(t, 1), Num(t, 2)));
             n.Contact = false;
             n.FixedMass = Num(t, 13, 20.0f);
-            const int c = N.size();
+            cinecamNode << N.size();
+            node.insert(n.Name, N.size());
             N.append(n);
-            const float k = Num(t, 11, 8000.0f), d = Num(t, 12, 800.0f);
-            for(int j=3; j<11; j++)
-            {
-                const int o = node.value(t.at(j), -1);
-                if(o >= 0) B[addBeam(c, o, k, d, bDeform, bBreak, 0)].Deformable = true;
-            }
         }
 
         /* Wheels like ActorSpawner (BuildWheelBeams, ProcessWheel2,
@@ -362,9 +303,12 @@ struct RoRPhysicsSim
         for(int w=0; w<nb->RoRExtra.Wheels.size(); w++)
         {
             const RoRWheel &wh = nb->RoRExtra.Wheels.at(w);
-            int a0 = node.value(wh.Node1, -1), a1 = node.value(wh.Node2, -1);
+            int a0 = node.value(tn(wh.Node1), -1), a1 = node.value(tn(wh.Node2), -1);
             if(a0 < 0 || a1 < 0 || a0 == a1 || wh.Rays <= 0 || wh.Line < 0 || wh.Line >= work.size()) continue;
-            const QStringList t = work.at(wh.Line).section(';', 0, 0).trimmed().split(sep, Qt::SkipEmptyParts);
+            const QStringList t = RoRSyntax::Args(work.at(wh.Line));
+            //beam and node defaults at the wheel line (RoR: wheel_def.beam_defaults / node_defaults)
+            const WheelDefaults wd = w < wheelDefaults.size() ? wheelDefaults.at(w)
+                                   : WheelDefaults{ bSpring*sSpring, bDamp*sDamp, bDeform*sDeform, bBreak*sBreak, nodeFriction };
             const QString kind = wh.Kind;
             const bool w1 = kind == "wheels", w2 = kind == "wheels2", fb = kind == "flexbodywheels";
             const bool mw2 = kind == "meshwheels2";
@@ -375,9 +319,9 @@ struct RoRPhysicsSim
             else if(w2) { rimK = Num(t, 11); rimD = Num(t, 12); tyreK = Num(t, 13); tyreD = Num(t, 14); }
             else if(fb) { tyreK = Num(t, 11); tyreD = Num(t, 12); rimK = Num(t, 13); rimD = Num(t, 14); }
             else { tyreK = rimK = Num(t, 11); tyreD = rimD = Num(t, 12); }                  //meshwheels(2)
-            if(mw2) { rimK = bSpring; rimD = bDamp; }                                       //tread from set_beam_defaults
+            if(mw2) { rimK = wd.spring; rimD = wd.damp; }                                   //tread from set_beam_defaults
             const QString snodeName = t.value(w1 ? 5 : 6);
-            const int snode = (snodeName == "9999" || snodeName == "-1") ? -1 : node.value(snodeName, -1);
+            const int snode = snodeName == "9999" ? -1 : node.value(tn(snodeName), -1);   //RoR: only 9999 = none
             if(toFile(N.at(a0).P).z() > toFile(N.at(a1).P).z()) qSwap(a0, a1);           //second axis node: larger z
             //the generated nodes
             const QHash<int, QString> &g = generated.value(w);
@@ -394,6 +338,7 @@ struct RoRPhysicsSim
                 n.Name = name;
                 n.P = n.P0 = p;
                 n.Wheel = w;
+                n.Friction = wd.friction;                          //RoR InitNode: node defaults of the wheel line
                 const bool isRim = twoRings && j < ring;
                 if(isRim) { n.Rim = true; n.M = mass/(4.0f*rays); n.MinMass = MinMassGlobal; }
                 else
@@ -413,7 +358,7 @@ struct RoRPhysicsSim
             WheelMass += mass;
             auto wb = [&](int a, int b, float k, float d, int part, bool deformable = false) -> int   //AddWheelBeam
             {
-                const int i = addBeam(a, b, k, d, bDeform, bBreak, deformable ? 0 : 7);
+                const int i = addBeam(a, b, k, d, wd.deform, wd.brk, deformable ? 0 : 7);
                 B[i].Part = part;
                 B[i].Deformable = deformable;
                 return i;
@@ -478,10 +423,10 @@ struct RoRPhysicsSim
                     wb(nrn, R(tyre, 2*i), tyreK/2.0f, tyreD, PartTyres);
                     wb(nrn, R(tyre, 2*i + 1), tyreK/2.0f, tyreD, PartTyres);
                     wb(nrn, R(tyre, 2*i - 1), tyreK/2.0f, tyreD, PartTyres);
-                    wb(R(tyre, 2*i), R(tyre, 2*i + 1), bSpring, bDamp, PartTyres);          //tread: set_beam_defaults
-                    wb(R(tyre, 2*i), R(tyre, 2*i + 2), bSpring, bDamp, PartTyres);
-                    wb(R(tyre, 2*i + 1), R(tyre, 2*i + 3), bSpring, bDamp, PartTyres);
-                    wb(R(tyre, 2*i + 1), R(tyre, 2*i + 2), bSpring, bDamp, PartTyres);
+                    wb(R(tyre, 2*i), R(tyre, 2*i + 1), wd.spring, wd.damp, PartTyres);          //tread: set_beam_defaults
+                    wb(R(tyre, 2*i), R(tyre, 2*i + 2), wd.spring, wd.damp, PartTyres);
+                    wb(R(tyre, 2*i + 1), R(tyre, 2*i + 3), wd.spring, wd.damp, PartTyres);
+                    wb(R(tyre, 2*i + 1), R(tyre, 2*i + 2), wd.spring, wd.damp, PartTyres);
                     if(closest >= 0)
                     {
                         if(closest == a0) closest = R(tyre, 2*i); else closest = R(tyre, 2*i + 1);   //like RoR (the variable is reused)
@@ -497,6 +442,93 @@ struct RoRPhysicsSim
                 }
             }
         }
+
+        for(const Pending &p : pending)
+        {
+            const QStringList &t = p.t;
+            const int a = node.value(tn(t.at(0)), -1), b = node.value(tn(t.at(1)), -1);
+            if(a < 0 || b < 0 || a == b) continue;
+            const int first = B.size();
+            if(p.section == "beams")
+            {
+                const QString opt = t.size() > 2 ? t.at(2) : QString();
+                const int type = opt.contains('r') ? 1 : opt.contains('s') ? 2 : 0;
+                const int i = addBeam(a, b, p.spring, p.damp, p.deform, p.brk, type);
+                B[i].Plastic = p.plastic;
+                B[i].Deformable = true;                                  //BEAM_NORMAL
+                const QString key = N.at(a).Name < N.at(b).Name ? N.at(a).Name + "\n" + N.at(b).Name : N.at(b).Name + "\n" + N.at(a).Name;
+                B[i].Editor = editorBeam.value(key, -1);
+            }
+            else if(p.section == "ropes")
+            {
+                addBeam(a, b, p.spring, p.damp, p.deform, p.brk, 1);   //BEAM_HYDRO + ROPE: no deformation
+                N[b].FixedMass = 100.0f;                                 //RoR: rope end node 100 kg
+            }
+            else if(p.section == "hydros" || p.section == "commands" || p.section == "commands2" || p.section == "animators")
+                addBeam(a, b, p.spring, p.damp, p.deform, p.brk, 6);
+            else
+            {
+                //shocks: spring, damp, short, long, precomp; shocks2/3 see RoR Parser
+                const int type = p.section == "shocks" ? 3 : p.section == "shocks2" ? 4 : 5;
+                const int i = addBeam(a, b, p.spring, p.damp, p.deform, p.brk*4.0f, type);
+                PhysBeam &pb = B[i];
+                QString opt;
+                float precomp = 1.0f;
+                if(type == 3)
+                {
+                    pb.K = Num(t, 2); pb.D = Num(t, 3); pb.Short = Num(t, 4); pb.Long = Num(t, 5); precomp = Num(t, 6, 1);
+                    opt = t.value(7);
+                }
+                else if(type == 4)
+                {
+                    for(int k=0; k<8; k++) pb.P[k] = Num(t, 2 + k);   //spring_in damp_in prog_s_in prog_d_in spring_out damp_out prog_s_out prog_d_out
+                    pb.K = pb.P[0]; pb.D = pb.P[1]; pb.Short = Num(t, 10); pb.Long = Num(t, 11); precomp = Num(t, 12, 1);
+                    opt = t.value(13);
+                }
+                else
+                {
+                    for(int k=0; k<10; k++) pb.P[k] = Num(t, 2 + k);  //spring_in damp_in slow_in split_in fast_in spring_out damp_out slow_out split_out fast_out
+                    pb.K = pb.P[0]; pb.D = pb.P[1]; pb.Short = Num(t, 12); pb.Long = Num(t, 13); precomp = Num(t, 14, 1);
+                    opt = t.value(15);
+                }
+                if(opt.contains('M') && type == 4 && pb.L0 > 0.0f)
+                {
+                    pb.Short = qMin(1.0f, (pb.L0 - pb.Short)/pb.L0);
+                    pb.Long = qMax(0.0f, (pb.Long - pb.L0)/pb.L0);
+                }
+                else if(opt.contains('m') && pb.L0 > 0.0f) { pb.Short /= pb.L0; pb.Long /= pb.L0; }
+                if(type == 4 && opt.contains('s')) pb.SoftBump = true;
+                if(precomp <= 0.0f) precomp = 1.0f;
+                pb.L = pb.L0*precomp;
+                pb.BumpK = p.spring; pb.BumpD = p.damp;
+                if(type == 4) { pb.K = pb.P[0]; pb.D = pb.P[1]; }
+                PhysShock s;
+                s.Beam = i;
+                s.Kind = p.section;
+                s.Name = QString("%1 %2 - %3").arg(p.section, t.at(0), t.at(1));
+                pb.Shock = S.size();
+                S.append(s);
+            }
+            for(int i=first; i<B.size(); i++)
+            {
+                const int ty = B.at(i).Type;
+                B[i].Part = ty == 0 ? PartChassis : ty <= 2 ? PartRopes : ty <= 5 ? PartShocks : PartHydros;
+            }
+        }
+
+        for(int c=0; c<cinecams.size(); c++)
+        {
+            const QStringList &t = cinecams.at(c);
+            const float k = Num(t, 11, 8000.0f), d = Num(t, 12, 800.0f);
+            for(int j=3; j<11; j++)
+            {
+                const int o = node.value(tn(t.at(j)), -1);
+                if(o >= 0) B[addBeam(cinecamNode.at(c), o, k, d, cinecamDefaults.at(c).first, cinecamDefaults.at(c).second, 0)].Deformable = true;
+            }
+        }
+
+        //fixes: immovable nodes (ActorSpawner::ProcessFixedNode)
+        for(const QString &f : fixes) { const int i = node.value(f, -1); if(i >= 0) N[i].Fixed = true; }
 
         /* Masses like Actor::RecalculateNodeMasses */
         int masscount = 0;
@@ -537,7 +569,7 @@ struct RoRPhysicsSim
         for(const QStringList &t : slidenodes)
         {
             PhysSlide sl;
-            sl.Node = node.value(t.at(0), -1);
+            sl.Node = node.value(tn(t.at(0)), -1);
             QVector<int> railNodes;
             bool inRail = true, group = false, ok = sl.Node >= 0;
             for(int k=1; k<t.size(); k++)
@@ -553,7 +585,7 @@ struct RoRPhysicsSim
                 else if(c == 'D' || c == 'C') inRail = false;
                 else if(inRail)
                 {
-                    const int r = node.value(a, -1);
+                    const int r = node.value(tn(a), -1);
                     if(r < 0) ok = false;
                     railNodes.append(r);
                 }
@@ -568,6 +600,7 @@ struct RoRPhysicsSim
                 if(found < 0) ok = false; else sl.Rail.append(found);
             }
             if(!ok) { Notes << QString("Slidenode %1: no beam along the rail, left out").arg(t.at(0)); continue; }
+            sl.Loop = railNodes.first() == railNodes.last();
             Slides.append(sl);
         }
         ResetSlides();
@@ -715,8 +748,7 @@ struct RoRPhysicsSim
         int best = sl.Seg;
         float bestD = SlideDistance(sl, best);
         const int segs = sl.Rail.size();
-        const bool loop = segs > 2 && (B.at(sl.Rail.first()).A == B.at(sl.Rail.last()).B || B.at(sl.Rail.first()).A == B.at(sl.Rail.last()).A
-                                       || B.at(sl.Rail.first()).B == B.at(sl.Rail.last()).A || B.at(sl.Rail.first()).B == B.at(sl.Rail.last()).B);
+        const bool loop = sl.Loop && segs > 1;
         const int prev = sl.Seg > 0 ? sl.Seg - 1 : (loop ? segs - 1 : -1);
         const int next = sl.Seg + 1 < segs ? sl.Seg + 1 : (loop ? 0 : -1);
         if(prev >= 0 && SlideDistance(sl, prev) < bestD) { best = prev; bestD = SlideDistance(sl, prev); }
@@ -973,8 +1005,12 @@ struct RoRPhysicsSim
                     n.Ground = Freaction;
                 }
             }
-            n.V += n.F*(Dt/n.M);
-            n.P += n.V*Dt;
+            if(n.Fixed) n.V = QVector3D();                                          //fixes: immovable
+            else
+            {
+                n.V += n.F*(Dt/n.M);
+                n.P += n.V*Dt;
+            }
             n.GroundAvg += (n.Ground - n.GroundAvg)*0.005f;
             n.VAvg += (n.V - n.VAvg)*0.02f;
         }
