@@ -8077,7 +8077,7 @@ void MainWindow::BuildPhysicsTabs()
         if(s->LiftMode == 1) lift = tr(" - vehicle held at %1 m").arg(s->LiftNow, 0, 'f', 2);
         else if(s->LiftMode == 2) lift = tr(" - crane at %1, %2 m").arg(s->N.at(s->CraneNode).Name).arg(s->LiftNow, 0, 'f', 2);
         if(s->Unstable) s->Status = tr("Simulation unstable (too stiff or too light nodes for the time step) - press Reset");
-        else if(PhysicsRun == 2) s->Status = tr("Settling ... t = %1 s - fastest node %2 mm/s").arg(s->Time, 0, 'f', 2).arg(s->MaxSpeedAvg()*1000.0f, 0, 'f', 1);
+        else if(PhysicsRun == 2) s->Status = tr("Settling ... t = %1 s - mean speed %2 mm/s").arg(s->Time, 0, 'f', 2).arg(s->RestSpeed()*1000.0f, 0, 'f', 1);
         else if(PhysicsRun == 1) s->Status = tr("Running - %1x - t = %2 s").arg(speed->value()/100.0, 0, 'f', 2).arg(s->Time, 0, 'f', 2) + lift;
         else if(s->SettledAt >= 0.0 && s->ReleaseTime < 0.0 && !s->LiftMode)
             s->Status = tr("Rest position after %1 s simulated time - %2 steps").arg(s->SettledAt, 0, 'f', 2).arg(qRound(s->Time/s->Dt))

@@ -73,11 +73,26 @@ struct PhysShock
     QVector<float> History;             //Ratio every 10 ms
 };
 
+/* slidenodes like RoR's SlideNode: the node is pulled onto the nearest point
+   of its rail (a chain of existing beams) by a spring without damping; the
+   reaction goes to the two ends of the rail beam */
+struct PhysSlide
+{
+    int Node = -1;
+    QVector<int> Rail;                  //beam index per rail segment
+    int Seg = 0;                        //current segment
+    float Ratio = 0.0f;                 //position on the segment, 0 = A, 1 = B
+    QVector3D Ideal;
+    float K = 9000000.0f, Break = 1e30f, Threshold = 0.0f, CurThreshold = 0.0f, Rate = 1.0f;
+    bool Broken = false;
+};
+
 struct RoRPhysicsSim
 {
     QVector<PhysNode> N;
     QVector<PhysBeam> B;
     QVector<PhysShock> S;
+    QVector<PhysSlide> Slides;
     QVector3D Up = QVector3D(0, 0, 1), Long = QVector3D(0, 1, 0);
     float Gravity = -9.807f, Ground = 0.0f, Gap = 0.05f;      //DEFAULT_GRAVITY of RoR
     /* Ground model like ground_models.cfg: ms static, mc sliding, va adhesion
@@ -147,7 +162,7 @@ struct RoRPhysicsSim
         float nodeLoad = -1.0f;
         QString nodeOptions;
         float nodeFriction = 1.0f, defaultMinMass = -1.0f;
-        QVector<QStringList> cinecams;
+        QVector<QStringList> cinecams, slidenodes;
         QString section;
         bool skip = false;
         struct Pending { QStringList t; QString section; float spring, damp, deform, brk, plastic; };
@@ -201,6 +216,7 @@ struct RoRPhysicsSim
             if(section == "minimass") { MinMassGlobal = Num(t, 0, 50.0f); continue; }
             if(first == "set_default_minimass") { defaultMinMass = Num(t, 1, -1.0f); continue; }
             if(section == "cinecam" && t.size() >= 11) { cinecams.append(t); continue; }
+            if(section == "slidenodes" && t.size() >= 2) { slidenodes.append(t); continue; }
             if(section == "nodes" || section == "nodes2")
             {
                 if(t.size() < 4) continue;
@@ -515,6 +531,47 @@ struct RoRPhysicsSim
             TotalMass += n.M;
         }
 
+        /* slidenodes (ActorSpawner::ProcessSlidenode, Parser::ParseSlidenodes):
+           node, rail nodes, then options S spring, B break force, T tolerance,
+           R attach rate, D attach distance, G rail group, C constraints */
+        for(const QStringList &t : slidenodes)
+        {
+            PhysSlide sl;
+            sl.Node = node.value(t.at(0), -1);
+            QVector<int> railNodes;
+            bool inRail = true, group = false, ok = sl.Node >= 0;
+            for(int k=1; k<t.size(); k++)
+            {
+                const QString a = t.at(k);
+                const QChar c = a.at(0).toUpper();
+                const float v = a.mid(1).toFloat();
+                if(c == 'S') { sl.K = qAbs(v); inRail = false; }
+                else if(c == 'B') { sl.Break = qAbs(v); inRail = false; }
+                else if(c == 'T') { sl.Threshold = sl.CurThreshold = qAbs(v); inRail = false; }
+                else if(c == 'R') { sl.Rate = qAbs(v); inRail = false; }
+                else if(c == 'G') { group = true; inRail = false; }
+                else if(c == 'D' || c == 'C') inRail = false;
+                else if(inRail)
+                {
+                    const int r = node.value(a, -1);
+                    if(r < 0) ok = false;
+                    railNodes.append(r);
+                }
+            }
+            if(group) { Notes << QString("Slidenode %1: rail groups are not simulated").arg(t.at(0)); continue; }
+            if(!ok || railNodes.size() < 2) { Notes << QString("Slidenode %1: node not found, left out").arg(t.at(0)); continue; }
+            for(int k=0; k+1<railNodes.size() && ok; k++)        //FindBeamInRig: any beam between the two nodes
+            {
+                int found = -1;
+                for(int j=0; j<B.size() && found < 0; j++)
+                    if((B.at(j).A == railNodes.at(k) && B.at(j).B == railNodes.at(k + 1)) || (B.at(j).B == railNodes.at(k) && B.at(j).A == railNodes.at(k + 1))) found = j;
+                if(found < 0) ok = false; else sl.Rail.append(found);
+            }
+            if(!ok) { Notes << QString("Slidenode %1: no beam along the rail, left out").arg(t.at(0)); continue; }
+            Slides.append(sl);
+        }
+        ResetSlides();
+
         /* The explicit step (like RoR) needs k*dt^2/m and d*dt/m small. RoR
            vehicles are built for that; the limits only catch extremes like the
            bump stop of a light wheel node (spring 9 MN/m, damping 12 kN s/m). */
@@ -628,9 +685,64 @@ struct RoRPhysicsSim
         for(const PhysNode &n : N) m = qMax(m, n.VAvg.lengthSquared());
         return std::sqrt(m);
     }
+    /* Rest test: mass weighted RMS of the smoothed speeds, so a light part
+       that swings freely in RoR too (a hanging hook, a slidenode without
+       damping) does not keep the vehicle "moving" */
+    float RestSpeed() const
+    {
+        double mv = 0.0, m = 0.0;
+        for(const PhysNode &n : N) { mv += n.M*n.VAvg.lengthSquared(); m += n.M; }
+        return m > 0.0 ? float(std::sqrt(mv/m)) : 0.0f;
+    }
 
     /* One RoR step of Dt (Actor::CalcBeams, CalcShocks2/3, CalcNodes with
        primitiveCollision) */
+    static float SegmentDistance(const QVector3D &a, const QVector3D &b, const QVector3D &p)
+    {
+        QVector3D d = b - a;
+        const float len = d.length();
+        if(len > 0.0f) d /= len;
+        const float t = qMax(0.0f, qMin(QVector3D::dotProduct(p - a, d), len));
+        return (a + d*t - p).length();
+    }
+    float SlideDistance(const PhysSlide &sl, int seg) const
+    {
+        const PhysBeam &b = B.at(sl.Rail.at(seg));
+        return SegmentDistance(N.at(b.A).P, N.at(b.B).P, N.at(sl.Node).P);
+    }
+    void SlidePosition(PhysSlide &sl)                    //SlideNode::UpdatePosition
+    {
+        int best = sl.Seg;
+        float bestD = SlideDistance(sl, best);
+        const int segs = sl.Rail.size();
+        const bool loop = segs > 2 && (B.at(sl.Rail.first()).A == B.at(sl.Rail.last()).B || B.at(sl.Rail.first()).A == B.at(sl.Rail.last()).A
+                                       || B.at(sl.Rail.first()).B == B.at(sl.Rail.last()).A || B.at(sl.Rail.first()).B == B.at(sl.Rail.last()).B);
+        const int prev = sl.Seg > 0 ? sl.Seg - 1 : (loop ? segs - 1 : -1);
+        const int next = sl.Seg + 1 < segs ? sl.Seg + 1 : (loop ? 0 : -1);
+        if(prev >= 0 && SlideDistance(sl, prev) < bestD) { best = prev; bestD = SlideDistance(sl, prev); }
+        if(next >= 0 && SlideDistance(sl, next) < bestD) best = next;
+        sl.Seg = best;
+        const PhysBeam &b = B.at(sl.Rail.at(best));
+        QVector3D d = N.at(b.B).P - N.at(b.A).P;
+        const float len = d.length();
+        if(len > 0.0f) d /= len;
+        const float t = qMax(0.0f, qMin(QVector3D::dotProduct(N.at(sl.Node).P - N.at(b.A).P, d), len));
+        sl.Ideal = N.at(b.A).P + d*t;
+        sl.Ratio = len > 0.0f ? t/len : 0.0f;
+    }
+    void ResetSlides()                                   //SlideNode::ResetPositions: closest segment
+    {
+        for(PhysSlide &sl : Slides)
+        {
+            int best = 0;
+            for(int k=1; k<sl.Rail.size(); k++) if(SlideDistance(sl, k) < SlideDistance(sl, best)) best = k;
+            sl.Seg = best;
+            sl.Broken = false;
+            sl.CurThreshold = sl.Threshold;
+            SlidePosition(sl);
+        }
+    }
+
     void Step()
     {
         const int nn = N.size();
@@ -773,6 +885,24 @@ struct RoRPhysicsSim
             p2.Load += len;
         }
 
+        //slidenodes after the beams, like Actor::updateSlideNodeForces
+        for(PhysSlide &sl : Slides)
+        {
+            SlidePosition(sl);
+            const PhysBeam &rb = B.at(sl.Rail.at(sl.Seg));
+            if(rb.Broken || sl.Broken) continue;
+            if(sl.CurThreshold > sl.Threshold) sl.CurThreshold -= sl.Rate*Dt;
+            QVector3D dir = sl.Ideal - N.at(sl.Node).P;
+            const float dist = dir.length();
+            if(dist < 1e-9f) continue;
+            dir /= dist;
+            const QVector3D perp = dir*(-sl.K*qMax(0.0f, dist - sl.CurThreshold));
+            if(perp.length() > sl.Break) sl.Broken = true;
+            N[sl.Node].F -= perp;
+            N[rb.A].F += perp*(1.0f - sl.Ratio);
+            N[rb.B].F += perp*sl.Ratio;
+        }
+
         //lifting
         if(LiftMode)
         {
@@ -883,7 +1013,7 @@ struct RoRPhysicsSim
             {
                 const float v = MaxSpeed();
                 if(!std::isfinite(v) || v > 500.0f) { Unstable = true; return true; }
-                if(MaxSpeedAvg() > quietSpeed || LiftMode || GrabNode >= 0) QuietSince = Time;
+                if(RestSpeed() > quietSpeed || LiftMode || GrabNode >= 0) QuietSince = Time;
                 else if(Time - QuietSince > 0.25 && SettledAt < 0.0) SettledAt = Time;
             }
         }
