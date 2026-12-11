@@ -4620,17 +4620,19 @@ QVector3D GLWidget::ViewDirection()
 /* Colours of the RoR debug view (GfxActor, skeleton): beams dark green,
    red for compression and blue for tension relative to the deform limit,
    hydros/shocks orange, broken beams red-orange, nodes yellow */
-static void PhysRoRBeamColor(const PhysBeam &b, float alpha = 1.0f)
+static void PhysRoRBeamColor(const PhysBeam &b, float scale = 1.0f, float alpha = 1.0f)
 {
     float r = 0.2f, g = 0.4f, bl = 0.33f;
     if(b.Force > 0.0f && b.MaxPos > 0.0f)
     {
-        const float s = qMin(std::pow(b.Force/b.MaxPos, 2.0f), 1.0f);
+        const float q = b.Force/(b.MaxPos*scale);
+        const float s = qMin(scale >= 0.999f ? q*q : q, 1.0f);      //RoR: squared; finer scales linear
         r = 0.2f*(1.0f + 2.0f*s); g = 0.4f*(1.0f - s);
     }
     else if(b.Force < 0.0f && b.MaxNeg < 0.0f)
     {
-        const float s = qMin(std::pow(b.Force/b.MaxNeg, 2.0f), 1.0f);
+        const float q = b.Force/(b.MaxNeg*scale);
+        const float s = qMin(scale >= 0.999f ? q*q : q, 1.0f);
         g = 0.4f*(1.0f - s); bl = 0.33f*(1.0f + s);
     }
     glColor4f(r, g, bl, alpha);
@@ -4716,14 +4718,27 @@ void GLWidget::DrawPhysics()
     for(const PhysBeam &b : s.B) if(b.Deformed && !b.Broken) { vtx(s.N.at(b.A).P); vtx(s.N.at(b.B).P); }
     glEnd();
 
-    /* Beams in the colours of the RoR debug view */
+    /* Beams in the colours of the RoR debug view. Stress scale 0 = auto:
+       the most loaded beam gets the full colour */
+    float scale = s.StressScale;
+    if(scale <= 0.0f)
+    {
+        scale = 1e-6f;
+        for(const PhysBeam &b : s.B)
+        {
+            if(b.Broken || b.Virtual || (b.Type >= 3 && b.Type <= 6)) continue;
+            const float lim = b.Force > 0.0f ? b.MaxPos : -b.MaxNeg;
+            if(lim > 0.0f) scale = qMax(scale, qAbs(b.Force)/lim);
+        }
+        scale = qMin(scale, 0.998f);
+    }
     glLineWidth(2.0f*dpr);
     glBegin(GL_LINES);
     for(const PhysBeam &b : s.B)
     {
         if(b.Virtual || b.Broken) continue;
         if(b.Type >= 3 && b.Type <= 6) glColor4f(0.88f, 0.64f, 0.33f, 1.0f);       //BEAM_HYDRO_COLOR (shocks, hydros, commands)
-        else if(s.ShowStress) PhysRoRBeamColor(b);
+        else if(s.ShowStress) PhysRoRBeamColor(b, scale);
         else glColor4f(0.2f, 0.4f, 0.33f, 1.0f);                                  //BEAM_COLOR
         vtx(s.N.at(b.A).P); vtx(s.N.at(b.B).P);
     }
@@ -4881,7 +4896,7 @@ void GLWidget::DrawPhysicsOverlay()
         glColor4f(0.87f, 0.4f, 0.27f, 1.0f); rect(x + 118, ly - 4, 18, 4);
         glColor4f(1.0f, 0.82f, 0.23f, 0.6f); rect(x + 8, ly + 10, 18, 4);
         glColor4f(0.81f, 0.89f, 0.93f, 1.0f);
-        renderText(int(x + 8), int(y + 16), s.ShowStress ? tr("Beam stress like RoR (to deform)") : tr("Colours like RoR"), fontBold);
+        renderText(int(x + 8), int(y + 16), s.ShowStress ? (s.StressScale <= 0.0f ? tr("Beam stress - strongest beam = full") : s.StressScale >= 0.999f ? tr("Beam stress like RoR (to deform)") : tr("Beam stress - full at %1 % of deform").arg(qRound(s.StressScale*100.0f))) : tr("Colours like RoR"), fontBold);
         if(s.ShowStress)
         {
             renderText(int(x + 8), int(y + 45), tr("tension"), fontSmall);

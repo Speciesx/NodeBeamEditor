@@ -421,6 +421,7 @@ struct RoRPhysicsSim
     QVector3D HookPoint() const { return HookBase + Up*LiftNow; }
 
     /* Hand: grab a node with the mouse and pull it (spring to the mouse point) */
+    float StressScale = 0.0f;           //stress colour: full at this part of the deform limit (RoR: 1, 0 = auto)
     bool HandMode = false;
     bool PickNode = false;              //next click in the 3D view chooses a node (crane)
     int GrabNode = -1;

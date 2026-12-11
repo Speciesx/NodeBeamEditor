@@ -7690,6 +7690,7 @@ bool MainWindow::PhysicsBuild()
     Physics->Gravity = keep.Gravity; Physics->MuStatic = keep.MuStatic; Physics->MuKinetic = keep.MuKinetic;
     Physics->LiftHeight = keep.LiftHeight; Physics->RopeK = keep.RopeK;
     Physics->HandMode = keep.HandMode;
+    Physics->StressScale = keep.StressScale;
     if(ok) { Physics->Ground += Physics->Gap - keep.Gap; Physics->Gap = keep.Gap; }
     for(int i=0; i<2; i++) glWidgetViews[i]->Physics = Physics;
     PhysicsRun = 0;
@@ -7807,6 +7808,19 @@ void MainWindow::BuildPhysicsTabs()
     env->addWidget(new QLabel(tr("Time step (like RoR, 2000 Hz)")), 3, 0); env->addWidget(new QLabel("0.5 ms"), 3, 1);
     env->addWidget(new QLabel(tr("At rest below")), 4, 0); env->addWidget(quiet, 4, 1); env->addWidget(new QLabel("mm/s"), 4, 2);
     lv->addLayout(env);
+
+    head(tr("Display"));
+    QHBoxLayout *sc = new QHBoxLayout;
+    QComboBox *stressScale = new QComboBox;
+    stressScale->addItem(tr("Auto: the most loaded beam"), 0.0);
+    for(int p : {100, 50, 25, 10, 5, 2, 1})
+        stressScale->addItem(p == 100 ? tr("100 % of deform (like RoR)") : tr("%1 % of deform").arg(p), p/100.0);
+    stressScale->setCurrentIndex(0);
+    stressScale->setToolTip(tr("RoR colours a beam fully only near its deform limit, so at rest almost nothing shows. "
+                               "A smaller value shows small loads clearly."));
+    sc->addWidget(new QLabel(tr("Stress colour full at")));
+    sc->addWidget(stressScale, 1);
+    lv->addLayout(sc);
 
     head(tr("Shock travel"));
     QTreeWidget *shocks = new QTreeWidget;
@@ -8217,6 +8231,11 @@ void MainWindow::BuildPhysicsTabs()
         if(names.isEmpty()) { ui->statusBar->showMessage(tr("Physics: no shock hit its bump stop")); return; }
         SelectRoRNodes(names);
         RefreshGLViews();
+    });
+    QObject::connect(stressScale, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this, stressScale, refresh]()
+    {
+        Physics->StressScale = float(stressScale->currentData().toDouble());
+        refresh();
     });
     QObject::connect(speed, &QSlider::valueChanged, this, [speedLabel](int v) { speedLabel->setText(QString("%1x").arg(v/100.0, 0, 'f', 2)); });
     for(QLineEdit *e : { gravity, height }) QObject::connect(e, &QLineEdit::editingFinished, this, applySettings);
