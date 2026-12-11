@@ -5750,6 +5750,7 @@ static QIcon RoRCreateIcon(const QString &name)
         {"pgraph", "r 4 4 28 28;p 7 22 11 12 15 24 19 14 23 20 29 18"},
         {"papply", "p 6 6 24 6 30 12 30 30 6 30 6 6;p 11 19 16 24 25 14"},
         {"preport", "p 8 4 22 4 28 10 28 32 8 32 8 4;l 12 16 24 16;l 12 21 24 21;l 12 26 20 26"},
+        {"peye", "p 2 18 10 10 18 7 26 10 34 18 26 26 18 29 10 26 2 18;c 18 18 5"},
         {"phand", "p 11 30 8 20 9 17 12 19 13 22 13 8 15 6 17 8 17 18 17 5 19 3 21 5 21 18 21 7 23 5 25 7 25 19 25 10 27 9 29 11 28 24 24 30 11 30"},
     };
     QPixmap pm(64, 64);
@@ -7690,6 +7691,15 @@ bool MainWindow::PhysicsBuild()
     Physics->Gravity = keep.Gravity; Physics->MuStatic = keep.MuStatic; Physics->MuKinetic = keep.MuKinetic;
     Physics->LiftHeight = keep.LiftHeight; Physics->RopeK = keep.RopeK;
     Physics->HandMode = keep.HandMode;
+    for(int p=0; p<RoRPhysicsSim::PartCount; p++)
+    {
+        Physics->PartState[p] = keep.PartState[p];
+        for(int c=0; c<3; c++) Physics->PartColor[p][c] = keep.PartColor[p][c];
+    }
+    Physics->GroupState = keep.GroupState;
+    Physics->GreyAlpha = keep.GreyAlpha;
+    Physics->StressChassisOnly = keep.StressChassisOnly;
+    Physics->GreyNoPick = keep.GreyNoPick;
     Physics->StressScale = keep.StressScale;
     if(ok) { Physics->Ground += Physics->Gap - keep.Gap; Physics->Gap = keep.Gap; }
     for(int i=0; i<2; i++) glWidgetViews[i]->Physics = Physics;
@@ -7701,6 +7711,7 @@ bool MainWindow::PhysicsBuild()
         ui->statusBar->showMessage(tr("Physics: %1").arg(Physics->Error));
     }
     else Physics->Status = tr("Ready - Start, Rest position or Lift");
+    if(PhysicsRebuildParts) PhysicsRebuildParts();
     return ok;
 }
 
@@ -7787,6 +7798,41 @@ void MainWindow::BuildPhysicsTabs()
     lv->setContentsMargins(6, 6, 6, 6);
     auto head = [lv](const QString &t) { lv->addWidget(new QLabel("<b>" + t + "</b>")); };
     auto box = [](QLabel *l) { l->setTextFormat(Qt::RichText); l->setStyleSheet("background: #fff; border: 1px solid #ccc; padding: 4px;"); l->setWordWrap(true); return l; };
+
+    head(tr("Components"));
+    QLabel *partsNote = new QLabel(tr("<small>Greyed parts are still simulated, only drawn faint. \"Off\" only hides them.</small>"));
+    partsNote->setWordWrap(true);
+    lv->addWidget(partsNote);
+    QFrame *partsBox = new QFrame;
+    partsBox->setObjectName("physicsParts");
+    partsBox->setStyleSheet("QFrame#physicsParts { background: #fff; border: 1px solid #ccc; }");
+    QGridLayout *partsGrid = new QGridLayout(partsBox);
+    partsGrid->setContentsMargins(4, 3, 4, 3);
+    partsGrid->setHorizontalSpacing(6);
+    partsGrid->setVerticalSpacing(1);
+    lv->addWidget(partsBox);
+    QHBoxLayout *ga = new QHBoxLayout;
+    QSlider *greyAlpha = new QSlider(Qt::Horizontal);
+    greyAlpha->setRange(5, 60);
+    greyAlpha->setValue(20);
+    QLabel *greyAlphaLabel = new QLabel("20 %");
+    ga->addWidget(new QLabel(tr("Greyed: opacity"))); ga->addWidget(greyAlpha); ga->addWidget(greyAlphaLabel);
+    lv->addLayout(ga);
+    QCheckBox *stressChassis = new QCheckBox(tr("Stress colours only on the chassis (wheels in their own colour)"));
+    stressChassis->setChecked(true);
+    QCheckBox *greyNoPick = new QCheckBox(tr("Greyed parts cannot be clicked (hand, crane)"));
+    greyNoPick->setChecked(true);
+    lv->addWidget(stressChassis);
+    lv->addWidget(greyNoPick);
+    QHBoxLayout *pb = new QHBoxLayout;
+    QPushButton *allNormal = new QPushButton(tr("All normal"));
+    QPushButton *onlySel = new QPushButton(tr("Show selection only"));
+    QPushButton *greySel = new QPushButton(tr("Grey out selection"));
+    pb->addWidget(allNormal); pb->addWidget(onlySel); pb->addWidget(greySel); pb->addStretch();
+    lv->addLayout(pb);
+    QLabel *partsHint = new QLabel(tr("<small>In the 3D view: right click on a part - grey out / hide / show only this.</small>"));
+    partsHint->setWordWrap(true);
+    lv->addWidget(partsHint);
 
     head(tr("Mass (RoR rules)"));
     QLabel *massLabel = box(new QLabel);
@@ -8241,6 +8287,196 @@ void MainWindow::BuildPhysicsTabs()
     for(QLineEdit *e : { gravity, height }) QObject::connect(e, &QLineEdit::editingFinished, this, applySettings);
     QObject::connect(ground, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applySettings);
     QObject::connect(rope, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applySettings);
+
+    /* Components: one row per part and per node group */
+    PhysicsRebuildParts = [this, partsBox, partsGrid, refresh]()
+    {
+        while(QLayoutItem *it = partsGrid->takeAt(0)) { if(it->widget()) it->widget()->deleteLater(); delete it; }
+        RoRPhysicsSim *s = Physics;
+        if(!s || !s->Valid) return;
+        int row = 0;
+        auto header = [&](const QString &t)
+        {
+            QLabel *l = new QLabel("<small>" + t + "</small>");
+            l->setStyleSheet("color: #666;");
+            partsGrid->addWidget(l, row++, 0, 1, 5);
+        };
+        //get / set the state of one row
+        auto addRow = [&](const QString &name, int count, float *color, std::function<int()> get, std::function<void(int)> set)
+        {
+            const int st = get();
+            QToolButton *eye = new QToolButton;
+            eye->setIcon(RoRCreateIcon("peye"));
+            eye->setAutoRaise(true);
+            eye->setToolTip(tr("Show / hide"));
+            QLabel *label = new QLabel(name);
+            if(st) label->setStyleSheet("color: #999;");
+            QLabel *num = new QLabel(QString::number(count));
+            num->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            num->setStyleSheet("color: #777;");
+            partsGrid->addWidget(eye, row, 0);
+            partsGrid->addWidget(label, row, 1);
+            partsGrid->addWidget(num, row, 2);
+            if(color)
+            {
+                QPushButton *c = new QPushButton;
+                c->setFixedSize(22, 14);
+                c->setStyleSheet(QString("background: rgb(%1,%2,%3); border: 1px solid #888;").arg(int(color[0]*255)).arg(int(color[1]*255)).arg(int(color[2]*255)));
+                c->setToolTip(tr("Colour"));
+                QObject::connect(c, &QPushButton::clicked, this, [this, c, color, name, refresh]()
+                {
+                    const QColor q = ColorWheelDialog::getColor(QColor::fromRgbF(color[0], color[1], color[2]), this, tr("Colour: %1").arg(name), false);
+                    if(!q.isValid()) return;
+                    color[0] = float(q.redF()); color[1] = float(q.greenF()); color[2] = float(q.blueF());
+                    c->setStyleSheet(QString("background: %1; border: 1px solid #888;").arg(q.name()));
+                    refresh();
+                });
+                partsGrid->addWidget(c, row, 3);
+            }
+            QWidget *seg = new QWidget;
+            QHBoxLayout *sh = new QHBoxLayout(seg);
+            sh->setContentsMargins(0, 0, 0, 0);
+            sh->setSpacing(0);
+            QButtonGroup *bg = new QButtonGroup(seg);
+            const QStringList texts = QStringList() << tr("Normal") << tr("Grey") << tr("Off");
+            for(int k=0; k<3; k++)
+            {
+                QToolButton *b = new QToolButton;
+                b->setText(texts.at(k));
+                b->setCheckable(true);
+                b->setChecked(k == st);
+                b->setStyleSheet("QToolButton { padding: 0 5px; border: 1px solid #b9b9b9; background: #fff; } QToolButton:checked { background: #2f7fc1; color: #fff; font-weight: bold; }");
+                bg->addButton(b, k);
+                sh->addWidget(b);
+            }
+            partsGrid->addWidget(seg, row, 4);
+            QObject::connect(bg, QOverload<int>::of(&QButtonGroup::buttonClicked), this, [set, label, refresh](int k)
+            {
+                set(k);
+                label->setStyleSheet(k ? "color: #999;" : "");
+                refresh();
+            });
+            QObject::connect(eye, &QToolButton::clicked, this, [get, set, bg, label, refresh]()
+            {
+                const int k = get() == 2 ? 0 : 2;
+                set(k);
+                bg->button(k)->setChecked(true);
+                label->setStyleSheet(k ? "color: #999;" : "");
+                refresh();
+            });
+            row++;
+        };
+        QVector<int> partCount(RoRPhysicsSim::PartCount, 0);
+        for(const PhysBeam &b : s->B) if(!b.Virtual) partCount[b.Part]++;
+        const QStringList partNames = QStringList() << tr("Chassis (beams)") << tr("Wheels: tyres") << tr("Wheels: spokes / rim")
+                                                    << tr("Shocks") << tr("Hydros / commands") << tr("Ropes / support");
+        for(int p=0; p<RoRPhysicsSim::PartCount; p++)
+        {
+            if(!partCount.at(p)) continue;
+            addRow(partNames.at(p), partCount.at(p), s->PartColor[p],
+                   [this, p]() { return Physics->PartState[p]; }, [this, p](int k) { Physics->PartState[p] = k; });
+        }
+        QHash<int, int> groupCount;
+        for(const PhysNode &n : s->N) if(n.Group >= 0) groupCount[n.Group]++;
+        const QVector<NodeGroup> &groups = CurrentNodeBeam->NodeGroups;
+        if(groupCount.size() > 1)
+        {
+            header(tr("Node groups of the file"));
+            for(int g=0; g<groups.size(); g++)
+            {
+                if(!groupCount.value(g)) continue;
+                const QString name = groups.at(g).NodeGroupName.isEmpty() ? tr("group %1").arg(g) : groups.at(g).NodeGroupName;
+                addRow(name, groupCount.value(g), nullptr,
+                       [this, g]() { return Physics->GroupState.value(g, 0); }, [this, g](int k) { Physics->GroupState[g] = k; });
+            }
+        }
+        partsBox->setVisible(row > 0);
+    };
+    QObject::connect(greyAlpha, &QSlider::valueChanged, this, [this, greyAlphaLabel, refresh](int v)
+    {
+        greyAlphaLabel->setText(QString("%1 %").arg(v));
+        Physics->GreyAlpha = v/100.0f;
+        refresh();
+    });
+    QObject::connect(stressChassis, &QCheckBox::toggled, this, [this, refresh](bool on) { Physics->StressChassisOnly = on; refresh(); });
+    QObject::connect(greyNoPick, &QCheckBox::toggled, this, [this](bool on) { Physics->GreyNoPick = on; });
+    QObject::connect(allNormal, &QPushButton::clicked, this, [this, refresh]()
+    {
+        Physics->ResetDisplay();
+        if(PhysicsRebuildParts) PhysicsRebuildParts();
+        refresh();
+    });
+    auto selectionNodes = [this]() -> QSet<int>
+    {
+        QSet<int> sel;
+        for(int id : CurrentNodeBeam->SelectedNodes) sel.insert(id);
+        if(sel.isEmpty()) ui->statusBar->showMessage(tr("Physics: select nodes first (Nodes tab or 3D view)"));
+        return sel;
+    };
+    QObject::connect(onlySel, &QPushButton::clicked, this, [this, selectionNodes, refresh]()
+    {
+        const QSet<int> sel = selectionNodes();
+        if(sel.isEmpty() || !Physics->Valid) return;
+        for(PhysNode &n : Physics->N) n.State = sel.contains(n.Editor) ? 0 : 2;
+        refresh();
+    });
+    QObject::connect(greySel, &QPushButton::clicked, this, [this, selectionNodes, refresh]()
+    {
+        const QSet<int> sel = selectionNodes();
+        if(sel.isEmpty() || !Physics->Valid) return;
+        for(PhysNode &n : Physics->N) if(sel.contains(n.Editor)) n.State = qMax(n.State, 1);
+        refresh();
+    });
+
+    /* Right click in the 3D view: the part under the mouse (wheel, node group or chassis) */
+    for(int v=0; v<2; v++)
+        QObject::connect(glWidgetViews[v], &GLWidget::PhysicsContextMenu, this, [this, refresh](int index, QPoint global)
+        {
+            RoRPhysicsSim *s = Physics;
+            if(!s || !s->Valid) return;
+            QMenu menu(this);
+            if(index >= 0)
+            {
+                const PhysNode &n = s->N.at(index);
+                QString unit;
+                std::function<bool(const PhysNode&)> member;
+                int group = -1;
+                if(n.Tyre) { const int w = n.Wheel; unit = tr("Wheel %1").arg(w + 1); member = [w](const PhysNode &m) { return m.Wheel == w; }; }
+                else if(n.Group >= 0 && n.Group < CurrentNodeBeam->NodeGroups.size() && CurrentNodeBeam->NodeGroups.size() > 1)
+                {
+                    group = n.Group;
+                    unit = CurrentNodeBeam->NodeGroups.at(group).NodeGroupName;
+                    member = [group](const PhysNode &m) { return m.Group == group; };
+                }
+                else { unit = tr("Chassis"); member = [](const PhysNode &m) { return !m.Tyre; }; }
+                QAction *title = menu.addAction(tr("%1 - node %2").arg(unit, n.Name));
+                title->setEnabled(false);
+                menu.addSeparator();
+                auto apply = [this, s, member, group](int k)
+                {
+                    if(group >= 0) s->GroupState[group] = k;
+                    else for(PhysNode &m : s->N) if(member(m)) m.State = k;
+                    if(PhysicsRebuildParts) PhysicsRebuildParts();
+                };
+                QObject::connect(menu.addAction(tr("Grey out")), &QAction::triggered, this, [apply, refresh]() { apply(1); refresh(); });
+                QObject::connect(menu.addAction(tr("Hide")), &QAction::triggered, this, [apply, refresh]() { apply(2); refresh(); });
+                QObject::connect(menu.addAction(tr("Show only this")), &QAction::triggered, this, [this, s, member, refresh]()
+                {
+                    s->ResetDisplay();
+                    for(PhysNode &m : s->N) m.State = member(m) ? 0 : 2;
+                    if(PhysicsRebuildParts) PhysicsRebuildParts();
+                    refresh();
+                });
+                menu.addSeparator();
+            }
+            QObject::connect(menu.addAction(tr("All normal")), &QAction::triggered, this, [this, s, refresh]()
+            {
+                s->ResetDisplay();
+                if(PhysicsRebuildParts) PhysicsRebuildParts();
+                refresh();
+            });
+            menu.exec(global);
+        });
 
     /* Tab open: show the simulated vehicle; tab left: pause, editor geometry again */
     QObject::connect(ui->EditorTab, &QTabWidget::currentChanged, this, [this, refresh](int)

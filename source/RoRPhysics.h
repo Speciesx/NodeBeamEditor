@@ -28,6 +28,8 @@ struct PhysNode
     float MinMass = 50.0f;
     int Editor = -1;           //index in NodeBeam::Nodes, -1 = generated
     int Wheel = -1;            //wheel of a tyre node
+    int Group = -1;            //node group of the editor (NodeBeam::NodeGroups)
+    int State = 0;             //display override: 0 normal, 1 grey, 2 off
     QString Name;
     float Load = 0.0f;         //sum of the beam forces at the node (N)
     float Ground = 0.0f;       //ground reaction (N)
@@ -50,6 +52,7 @@ struct PhysBeam
     float Force = 0.0f;                 //beam force (N) like RoR beam.stress: + compression
     int Shock = -1;
     int Editor = -1;                    //beam in NodeBeam::Beams
+    int Part = 0;                       //component: see RoRPhysicsSim::PartNames
     float KMax = 1e30f, DMax = 1e30f;   //limits for a stable explicit step (from the node masses)
 };
 
@@ -191,6 +194,7 @@ struct RoRPhysicsSim
                 n.Name = t.at(0);
                 n.P = n.P0 = fromFile(QVector3D(Num(t, 1), Num(t, 2), Num(t, 3)));
                 n.Editor = editorNode.value(n.Name, -1);
+                if(n.Editor >= 0) n.Group = nb->Nodes.at(n.Editor).GroupID;
                 n.MinMass = MinMassGlobal;
                 const QString opt = (t.size() > 4 ? t.at(4) : QString()) + nodeOptions;
                 if(nodeLoad >= 0.0f) { n.Loaded = true; n.Override = true; n.M = nodeLoad; }
@@ -224,6 +228,7 @@ struct RoRPhysicsSim
             const QStringList &t = p.t;
             const int a = node.value(t.at(0), -1), b = node.value(t.at(1), -1);
             if(a < 0 || b < 0 || a == b) continue;
+            const int first = B.size();
             if(p.section == "beams")
             {
                 const QString opt = t.size() > 2 ? t.at(2) : QString();
@@ -272,6 +277,11 @@ struct RoRPhysicsSim
                 s.Name = QString("%1 %2 - %3").arg(p.section, t.at(0), t.at(1));
                 pb.Shock = S.size();
                 S.append(s);
+            }
+            for(int i=first; i<B.size(); i++)
+            {
+                const int ty = B.at(i).Type;
+                B[i].Part = ty == 0 ? PartChassis : ty <= 2 ? PartRopes : ty <= 5 ? PartShocks : PartHydros;
             }
         }
 
@@ -333,12 +343,13 @@ struct RoRPhysicsSim
                 const int no = ringNodes.at((2*(i + 1)) % ring), ni = ringNodes.at((2*(i + 1) + 1) % ring);
                 int s1 = addBeam(a0, o, k, d, bDeform, bBreak, 7); B[s1].Bounded = true; B[s1].Short = 0.66f;
                 int s2 = addBeam(a1, in, k, d, bDeform, bBreak, 7); B[s2].Bounded = true; B[s2].Short = 0.66f;
-                addBeam(a1, o, k, d, bDeform, bBreak, 7);
-                addBeam(a0, in, k, d, bDeform, bBreak, 7);
-                addBeam(o, in, k, d, bDeform, bBreak, 7);
-                addBeam(o, no, k, d, bDeform, bBreak, 7);
-                addBeam(in, ni, k, d, bDeform, bBreak, 7);
-                addBeam(in, no, k, d, bDeform, bBreak, 7);
+                B[addBeam(a1, o, k, d, bDeform, bBreak, 7)].Part = PartSpokes;
+                B[addBeam(a0, in, k, d, bDeform, bBreak, 7)].Part = PartSpokes;
+                B[s1].Part = B[s2].Part = PartSpokes;
+                B[addBeam(o, in, k, d, bDeform, bBreak, 7)].Part = PartTyres;
+                B[addBeam(o, no, k, d, bDeform, bBreak, 7)].Part = PartTyres;
+                B[addBeam(in, ni, k, d, bDeform, bBreak, 7)].Part = PartTyres;
+                B[addBeam(in, no, k, d, bDeform, bBreak, 7)].Part = PartTyres;
             }
         }
 
@@ -422,6 +433,42 @@ struct RoRPhysicsSim
 
     /* Hand: grab a node with the mouse and pull it (spring to the mouse point) */
     float StressScale = 0.0f;           //stress colour: full at this part of the deform limit (RoR: 1, 0 = auto)
+    /* Components for the display: state 0 normal, 1 grey, 2 off (the
+       simulation always computes everything) */
+    enum { PartChassis, PartTyres, PartSpokes, PartShocks, PartHydros, PartRopes, PartCount };
+    int PartState[PartCount] = {0, 0, 0, 0, 0, 0};
+    float PartColor[PartCount][3] = {{0.2f, 0.4f, 0.33f}, {0.15f, 0.16f, 0.18f}, {0.54f, 0.58f, 0.63f},
+                                     {0.88f, 0.64f, 0.33f}, {0.79f, 0.51f, 0.18f}, {0.48f, 0.37f, 0.69f}};
+    QHash<int, int> GroupState;         //node group -> state
+    float GreyAlpha = 0.2f;
+    bool StressChassisOnly = true, GreyNoPick = true;
+    static QStringList PartNames()
+    {
+        return QStringList() << "Chassis (beams)" << "Wheels: tyres" << "Wheels: spokes / rim"
+                             << "Shocks" << "Hydros / commands" << "Ropes / support";
+    }
+    int NodeState(int i) const
+    {
+        const PhysNode &n = N.at(i);
+        int st = n.State;
+        if(n.Tyre) st = qMax(st, PartState[PartTyres]);
+        if(n.Group >= 0) st = qMax(st, GroupState.value(n.Group, 0));
+        return st;
+    }
+    int BeamState(const PhysBeam &b) const
+    {
+        int st = qMax(PartState[b.Part], qMax(N.at(b.A).State, N.at(b.B).State));
+        if(N.at(b.A).Group >= 0) st = qMax(st, GroupState.value(N.at(b.A).Group, 0));
+        if(N.at(b.B).Group >= 0) st = qMax(st, GroupState.value(N.at(b.B).Group, 0));
+        return st;
+    }
+    void ResetDisplay()
+    {
+        for(int &st : PartState) st = 0;
+        GroupState.clear();
+        for(PhysNode &n : N) n.State = 0;
+    }
+
     bool HandMode = false;
     bool PickNode = false;              //next click in the 3D view chooses a node (crane)
     int GrabNode = -1;

@@ -378,6 +378,7 @@ private:
     int PhysicsRun = 0;                       //0 paused, 1 running, 2 settling (fast)
     bool PhysicsLiftAfterPick = false;
     std::function<void()> PhysicsUpdateUI;
+    std::function<void()> PhysicsRebuildParts;    //rows of the components (Physics tab)
     void BuildPhysicsTabs();
     bool PhysicsBuild();
     QWidget *SectionTopPage = nullptr, *SectionLeftPage = nullptr;

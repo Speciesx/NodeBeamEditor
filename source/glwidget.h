@@ -158,6 +158,7 @@ public:
     void DrawPhysics();                       //the simulated vehicle, ground, ghost
     void DrawPhysicsOverlay();                //shock gauges, legend, travel graph
     float PhysicsGrabDepth = 0.0f;            //hand: screen depth of the grabbed node
+    QPoint PhysicsRightPress;                 //right click without dragging = component menu
     bool PhysicsGrabAt(const QPoint &pos);    //hand: grab the nearest simulated node
     QVector3D PhysicsUnproject(const QPoint &pos, float depth);  //section views (tab "Section"), shared
     void SectionClip(bool on);         //clip planes of the sections on/off
@@ -195,6 +196,7 @@ signals:
     void CinecamRectSelected(int index); //rect select caught a cinecam
     void PhysicsGrabbed();                 //hand grabbed a node (simulation should run)
     void PhysicsNodePicked(int index);     //node of the simulation clicked (crane)
+    void PhysicsContextMenu(int index, QPoint global); //right click: grey out / hide (index -1: nothing hit)
     void JBEAM_AddArrayItem(int ListType_id);
     void PrintNodePicked(int node_id);
     void Picked3D(int node, int beam, int kind, int index, int mode); //mode 0 = replace, 1 = add, 2 = toggle

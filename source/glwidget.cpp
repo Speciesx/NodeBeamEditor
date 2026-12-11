@@ -1778,6 +1778,7 @@ void GLWidget::resizeGL(int width, int height)
 
 void GLWidget::mousePressEvent(QMouseEvent *event)
 {
+    if(Physics && Physics->Shown && Physics->Valid && event->button() == Qt::RightButton) PhysicsRightPress = event->pos();
     //Physics: choose a node of the simulated vehicle (crane)
     if(Physics && Physics->Shown && Physics->Valid && Physics->PickNode && (event->buttons() & Qt::LeftButton))
     {
@@ -2655,6 +2656,24 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
 
 void GLWidget::mouseReleaseEvent(QMouseEvent *event)
 {
+    //Physics: right click without dragging = menu for the component under the mouse
+    if(Physics && Physics->Shown && Physics->Valid && event->button() == Qt::RightButton
+       && (event->pos() - PhysicsRightPress).manhattanLength() < 4)
+    {
+        RoRPhysicsSim &s = *Physics;
+        int best = -1;
+        float bestD = 15.0f;
+        for(int i=0; i<s.N.size(); i++)
+        {
+            if(s.NodeState(i) == 2) continue;
+            QPointF sp; float z;
+            if(!ProjectToScreen(s.N.at(i).P, sp, z) || z >= 1.0f) continue;
+            const float d = QLineF(sp, QPointF(event->pos())).length();
+            if(d < bestD) { bestD = d; best = i; }
+        }
+        emit PhysicsContextMenu(best, mapToGlobal(event->pos()));
+        return;
+    }
     if(Physics && Physics->GrabNode >= 0)
     {
         Physics->GrabNode = -1;
@@ -4645,6 +4664,8 @@ bool GLWidget::PhysicsGrabAt(const QPoint &pos)
     float bestD = 15.0f, bestZ = 0.0f;
     for(int i=0; i<s.N.size(); i++)
     {
+        const int st = s.NodeState(i);
+        if(st == 2 || (st == 1 && s.GreyNoPick)) continue;
         QPointF sp; float z;
         if(!ProjectToScreen(s.N.at(i).P, sp, z) || z >= 1.0f) continue;
         const float d = QLineF(sp, QPointF(pos)).length();
@@ -4732,17 +4753,26 @@ void GLWidget::DrawPhysics()
         }
         scale = qMin(scale, 0.998f);
     }
-    glLineWidth(2.0f*dpr);
-    glBegin(GL_LINES);
-    for(const PhysBeam &b : s.B)
-    {
-        if(b.Virtual || b.Broken) continue;
-        if(b.Type >= 3 && b.Type <= 6) glColor4f(0.88f, 0.64f, 0.33f, 1.0f);       //BEAM_HYDRO_COLOR (shocks, hydros, commands)
-        else if(s.ShowStress) PhysRoRBeamColor(b, scale);
-        else glColor4f(0.2f, 0.4f, 0.33f, 1.0f);                                  //BEAM_COLOR
-        vtx(s.N.at(b.A).P); vtx(s.N.at(b.B).P);
-    }
-    glEnd();
+    //per component: greyed first (behind), then normal; tyres thick, spokes thin
+    for(int pass=0; pass<2; pass++)
+        for(int part=0; part<RoRPhysicsSim::PartCount; part++)
+        {
+            const float width = part == RoRPhysicsSim::PartTyres ? 3.5f : part == RoRPhysicsSim::PartSpokes ? 1.2f : 2.0f;
+            glLineWidth(width*dpr);
+            glBegin(GL_LINES);
+            for(const PhysBeam &b : s.B)
+            {
+                if(b.Virtual || b.Broken || b.Part != part) continue;
+                const int st = s.BeamState(b);
+                if(st == 2 || (pass == 0) != (st == 1)) continue;
+                if(st == 1) glColor4f(0.55f, 0.55f, 0.55f, s.GreyAlpha);
+                else if(s.ShowStress && (part == RoRPhysicsSim::PartChassis || (!s.StressChassisOnly && part != RoRPhysicsSim::PartShocks && part != RoRPhysicsSim::PartHydros)))
+                    PhysRoRBeamColor(b, scale);
+                else glColor4f(s.PartColor[part][0], s.PartColor[part][1], s.PartColor[part][2], 1.0f);
+                vtx(s.N.at(b.A).P); vtx(s.N.at(b.B).P);
+            }
+            glEnd();
+        }
     glLineStipple(1, 0xF0F0);
     glEnable(GL_LINE_STIPPLE);
     glColor4f(0.87f, 0.4f, 0.27f, 1.0f);                                          //BEAM_BROKEN_COLOR
@@ -4753,18 +4783,25 @@ void GLWidget::DrawPhysics()
 
     /* Nodes, node load */
     glPointSize(4.0f*dpr);
-    glColor4f(1.0f, 0.87f, 0.27f, 1.0f);                                          //NODE_COLOR of RoR
     glBegin(GL_POINTS);
-    for(const PhysNode &n : s.N) vtx(n.P);
+    for(int i=0; i<s.N.size(); i++)
+    {
+        const int st = s.NodeState(i);
+        if(st == 2 || (s.N.at(i).Tyre && st == 0)) continue;                     //wheel nodes: the ring shows them
+        if(st == 1) glColor4f(0.55f, 0.55f, 0.55f, s.GreyAlpha);
+        else glColor4f(1.0f, 0.87f, 0.27f, 1.0f);                                 //NODE_COLOR of RoR
+        vtx(s.N.at(i).P);
+    }
     glEnd();
     if(s.ShowLoad)
     {
         float maxLoad = 1.0f;
         for(const PhysNode &n : s.N) if(!n.Tyre) maxLoad = qMax(maxLoad, n.Load);
         glColor4f(0.91f, 0.52f, 0.10f, 0.85f);
-        for(const PhysNode &n : s.N)
+        for(int i=0; i<s.N.size(); i++)
         {
-            if(n.Tyre) continue;
+            const PhysNode &n = s.N.at(i);
+            if(n.Tyre || s.NodeState(i) != 0) continue;
             const float r = std::sqrt(n.Load/maxLoad);
             if(r < 0.15f) continue;
             glPointSize((4.0f + 16.0f*r)*dpr);
@@ -4851,7 +4888,7 @@ void GLWidget::DrawPhysicsOverlay()
     if(s.ShowTravel)
         for(int i=0; i<s.S.size(); i++)
         {
-            if(!ok.at(i)) continue;
+            if(!ok.at(i) || s.BeamState(s.B.at(s.S.at(i).Beam)) != 0) continue;      //greyed / off: no gauge
             const PhysShock &sh = s.S.at(i);
             const float x = at.at(i).x() + 10, y = at.at(i).y() - 44, h = 40;
             glColor4f(0.11f, 0.14f, 0.15f, 0.9f); rect(x, y, 9, h);
@@ -4873,10 +4910,12 @@ void GLWidget::DrawPhysicsOverlay()
     glColor4f(0.81f, 0.89f, 0.93f, 1.0f);
     renderText(16, 23, s.Status, fontBold);
 
-    /* Legend: colours of the RoR debug view */
+    /* Legend: stress and the colours of the components */
     {
         const float x = xWidth - 250, y = 10, w = 240;
-        glColor4f(0.11f, 0.14f, 0.15f, 0.85f); rect(x, y, w, s.ShowStress ? 92 : 52);
+        const int lines = 5;
+        const float h = (s.ShowStress ? 50 : 22) + lines*15 + 6;
+        glColor4f(0.11f, 0.14f, 0.15f, 0.85f); rect(x, y, w, h);
         float ly = y + 22;
         if(s.ShowStress)
         {
@@ -4890,22 +4929,34 @@ void GLWidget::DrawPhysicsOverlay()
                 glVertex2f(x + 8 + k*(w - 16)/20.0f, ly); glVertex2f(x + 8 + k*(w - 16)/20.0f, ly + 10);
             }
             glEnd();
-            ly += 40;
+            ly += 34;
         }
-        glColor4f(0.88f, 0.64f, 0.33f, 1.0f); rect(x + 8, ly - 4, 18, 4);
-        glColor4f(0.87f, 0.4f, 0.27f, 1.0f); rect(x + 118, ly - 4, 18, 4);
-        glColor4f(1.0f, 0.82f, 0.23f, 0.6f); rect(x + 8, ly + 10, 18, 4);
+        const int parts[4] = {RoRPhysicsSim::PartTyres, RoRPhysicsSim::PartSpokes, RoRPhysicsSim::PartShocks, RoRPhysicsSim::PartHydros};
+        for(int k=0; k<4; k++)
+        {
+            const float *c = s.PartColor[parts[k]];
+            glColor4f(c[0], c[1], c[2], 1.0f); rect(x + 8, ly + k*15 - 4, 18, parts[k] == RoRPhysicsSim::PartTyres ? 5 : 3);
+        }
+        glColor4f(0.87f, 0.4f, 0.27f, 1.0f); rect(x + 128, ly - 4, 18, 3);
+        glColor4f(1.0f, 0.82f, 0.23f, 0.6f); rect(x + 128, ly + 11, 18, 4);
+        glColor4f(0.55f, 0.55f, 0.55f, 0.6f); rect(x + 128, ly + 26, 18, 3);
         glColor4f(0.81f, 0.89f, 0.93f, 1.0f);
-        renderText(int(x + 8), int(y + 16), s.ShowStress ? (s.StressScale <= 0.0f ? tr("Beam stress - strongest beam = full") : s.StressScale >= 0.999f ? tr("Beam stress like RoR (to deform)") : tr("Beam stress - full at %1 % of deform").arg(qRound(s.StressScale*100.0f))) : tr("Colours like RoR"), fontBold);
+        QString title = tr("Colours like RoR");
+        if(s.ShowStress)
+            title = s.StressScale <= 0.0f ? tr("Beam stress - strongest beam = full") : s.StressScale >= 0.999f ? tr("Beam stress like RoR (to deform)")
+                                          : tr("Beam stress - full at %1 % of deform").arg(qRound(s.StressScale*100.0f));
+        renderText(int(x + 8), int(y + 16), title, fontBold);
         if(s.ShowStress)
         {
             renderText(int(x + 8), int(y + 45), tr("tension"), fontSmall);
             renderText(int(x + w/2 - 10), int(y + 45), "0", fontSmall);
             renderText(int(x + w - 8 - QFontMetrics(fontSmall).horizontalAdvance(tr("compression"))), int(y + 45), tr("compression"), fontSmall);
         }
-        renderText(int(x + 32), int(ly), tr("shocks / hydros"), fontSmall);
-        renderText(int(x + 142), int(ly), tr("broken"), fontSmall);
-        renderText(int(x + 32), int(ly + 15), tr("deformed (stays)"), fontSmall);
+        const QString names[4] = {tr("tyres"), tr("spokes / rim"), tr("shocks"), tr("hydros / commands")};
+        for(int k=0; k<4; k++) renderText(int(x + 32), int(ly + k*15), names[k], fontSmall);
+        renderText(int(x + 152), int(ly), tr("broken"), fontSmall);
+        renderText(int(x + 152), int(ly + 15), tr("deformed"), fontSmall);
+        renderText(int(x + 152), int(ly + 30), tr("greyed out"), fontSmall);
     }
 
     /* Travel over time */
