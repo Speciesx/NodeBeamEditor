@@ -213,6 +213,10 @@ void GLWidget::draw()
     glLightfv(GL_LIGHT1, GL_POSITION, second_pos);
     glLightfv(GL_LIGHT1, GL_SPOT_DIRECTION, second_dir);
 
+    /* Physics test: the simulated vehicle on its own ground instead of the
+       editor grid (z = 0) and geometry - one grid only */
+    if(Physics && Physics->Shown && Physics->Valid) { DrawPhysics(); return; }
+
     double x_min = -10 - 0.5;
     double x_max = 10 + 0.5;
     double y_min = -10 - 0.5;
@@ -267,9 +271,6 @@ void GLWidget::draw()
     glVertex3d(0, 0, x_min);
     glVertex3d(0, 0, x_max);
     glEnd();
-
-    /* Physics test running: the simulated vehicle instead of the editor geometry */
-    if(Physics && Physics->Shown && Physics->Valid) { DrawPhysics(); return; }
 
     /* Drawing nodes */
     const QColor cNode = EdColor("node"), cActive = EdColor("node_active"), cHover = EdColor("hover");
