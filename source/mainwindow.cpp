@@ -4453,15 +4453,6 @@ void MainWindow::UpdateRoRTabsVisible()
         if(!ror && ui->EditorTab->currentIndex() == top) ui->EditorTab->setCurrentIndex(0);
         ui->EditorTab->setTabVisible(top, ror);
     }
-    if(PhysicsLeftPage)
-    {
-        int index = ui->tabWidget->indexOf(PhysicsLeftPage);
-        if(index >= 0)
-        {
-            if(!ror && ui->tabWidget->currentIndex() == index) ui->tabWidget->setCurrentIndex(0);
-            ui->tabWidget->setTabVisible(index, ror);
-        }
-    }
 }
 
 void MainWindow::ShowRoRViewOptions()
@@ -7935,7 +7926,7 @@ void MainWindow::BuildPhysicsTabs()
     note->setWordWrap(true);
     lv->addWidget(note);
     lv->addStretch();
-    ui->tabWidget->addTab(PhysicsLeftPage, tr("Physics"));
+    LeftStackWidget->addWidget(PhysicsLeftPage);   //no tab of its own: shown while the Physics tab on top is open
 
     /* Settings into the simulation */
     auto applySettings = [this, gravity, ground, height, rope]()
@@ -8498,7 +8489,7 @@ void MainWindow::BuildPhysicsTabs()
         Physics->Shown = on;
         if(on)
         {
-            ui->tabWidget->setCurrentWidget(PhysicsLeftPage);
+            LeftStackWidget->setCurrentWidget(PhysicsLeftPage);
             //the vehicle may have changed since the last visit
             PhysicsBuild();
             refresh();
@@ -8506,6 +8497,7 @@ void MainWindow::BuildPhysicsTabs()
         else
         {
             PhysicsRun = 0;
+            if(LeftStackWidget->currentWidget() == PhysicsLeftPage) LeftStackWidget->setCurrentWidget(ui->tabWidget);
             Physics->PickNode = false;
             Physics->GrabNode = -1;
             RefreshGLViews();
