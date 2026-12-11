@@ -8,6 +8,7 @@
 #include <math.h>
 
 #include "glwidget.h"
+#include "RoRPhysics.h"
 #include <QHash>
 #include "NodeBeam.h"
 
@@ -266,6 +267,9 @@ void GLWidget::draw()
     glVertex3d(0, 0, x_min);
     glVertex3d(0, 0, x_max);
     glEnd();
+
+    /* Physics test running: the simulated vehicle instead of the editor geometry */
+    if(Physics && Physics->Shown && Physics->Valid) { DrawPhysics(); return; }
 
     /* Drawing nodes */
     const QColor cNode = EdColor("node"), cActive = EdColor("node_active"), cHover = EdColor("hover");
@@ -987,6 +991,7 @@ void GLWidget::paintGL()
     else if(ShowNodeNumbers1) RenderTextInScene(0);
     if(RectSelect > 1) DrawRectSelect();
     DrawSection2D();
+    if(Physics && Physics->Shown && Physics->Valid) DrawPhysicsOverlay();
 
     QGLWidget::swapBuffers();
 
@@ -4566,4 +4571,274 @@ QVector3D GLWidget::ViewDirection()
     QMatrix4x4 modelview, projection;
     GetViewMatrices(&modelview, &projection);
     return (modelview.inverted()*QVector4D(0, 0, -1, 0)).toVector3D().normalized();
+}
+
+
+/* ---------------- Physics test (tab "Physics") ---------------- */
+
+static void PhysStressColor(float r, float alpha = 1.0f)
+{
+    //grey at rest, red for compression, blue for tension (r = force / break)
+    const float t = qMin(1.0f, std::sqrt(qAbs(r)*2.0f));
+    const float g[3] = {0.62f, 0.66f, 0.68f};
+    const float c[3] = {r > 0 ? 0.90f : 0.16f, r > 0 ? 0.16f : 0.44f, r > 0 ? 0.16f : 0.86f};
+    glColor4f(g[0] + (c[0] - g[0])*t, g[1] + (c[1] - g[1])*t, g[2] + (c[2] - g[2])*t, alpha);
+}
+
+void GLWidget::DrawPhysics()
+{
+    const RoRPhysicsSim &s = *Physics;
+    const GLboolean lighting = glIsEnabled(GL_LIGHTING);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    const float dpr = devicePixelRatioF();
+    auto vtx = [](const QVector3D &p) { glVertex3f(p.x(), p.y(), p.z()); };
+
+    /* Ground: a grid patch under the vehicle */
+    const QVector3D u = s.Long.normalized(), v = QVector3D::crossProduct(s.Up, s.Long).normalized();
+    float u0 = 1e30f, u1 = -1e30f, v0 = 1e30f, v1 = -1e30f;
+    for(const PhysNode &n : s.N)
+    {
+        const float a = QVector3D::dotProduct(n.P, u), b = QVector3D::dotProduct(n.P, v);
+        u0 = qMin(u0, a); u1 = qMax(u1, a); v0 = qMin(v0, b); v1 = qMax(v1, b);
+    }
+    u0 = std::floor(u0 - 1.5f); u1 = std::ceil(u1 + 1.5f); v0 = std::floor(v0 - 1.5f); v1 = std::ceil(v1 + 1.5f);
+    const QVector3D g = s.Up*s.Ground;
+    glColor4f(gridcolor[0], gridcolor[1], gridcolor[2], 0.10f);
+    glBegin(GL_QUADS);
+    vtx(g + u*u0 + v*v0); vtx(g + u*u1 + v*v0); vtx(g + u*u1 + v*v1); vtx(g + u*u0 + v*v1);
+    glEnd();
+    glLineWidth(1.0f*dpr);
+    glColor4f(gridcolor[0], gridcolor[1], gridcolor[2], 0.6f);
+    glBegin(GL_LINES);
+    for(float a=u0; a<=u1 + 1e-3f; a+=0.5f) { vtx(g + u*a + v*v0); vtx(g + u*a + v*v1); }
+    for(float b=v0; b<=v1 + 1e-3f; b+=0.5f) { vtx(g + u*u0 + v*b); vtx(g + u*u1 + v*b); }
+    glEnd();
+
+    /* Ghost: the editor geometry */
+    if(s.ShowGhost)
+    {
+        glLineStipple(1, 0xCCCC);
+        glEnable(GL_LINE_STIPPLE);
+        glColor4f(0.62f, 0.72f, 0.77f, 0.45f);
+        glBegin(GL_LINES);
+        for(const PhysBeam &b : s.B) if(!b.Virtual) { vtx(s.N.at(b.A).P0); vtx(s.N.at(b.B).P0); }
+        glEnd();
+        glDisable(GL_LINE_STIPPLE);
+    }
+
+    /* Deformed beams: yellow underlay */
+    glLineWidth(6.0f*dpr);
+    glColor4f(1.0f, 0.82f, 0.23f, 0.55f);
+    glBegin(GL_LINES);
+    for(const PhysBeam &b : s.B) if(b.Deformed && !b.Broken) { vtx(s.N.at(b.A).P); vtx(s.N.at(b.B).P); }
+    glEnd();
+
+    /* Beams: by stress, wheels yellow, broken dashed red */
+    const QColor beam = EdColor("beam");
+    glLineWidth(2.0f*dpr);
+    glBegin(GL_LINES);
+    for(const PhysBeam &b : s.B)
+    {
+        if(b.Virtual || b.Broken) continue;
+        if(b.Type == 7) glColor4f(0.91f, 0.76f, 0.23f, 0.8f);
+        else if(s.ShowStress) PhysStressColor(b.Stress);
+        else if(b.Shock >= 0) glColor4f(0.72f, 0.55f, 1.0f, 1.0f);
+        else glColor4f(beam.redF(), beam.greenF(), beam.blueF(), 1.0f);
+        vtx(s.N.at(b.A).P); vtx(s.N.at(b.B).P);
+    }
+    glEnd();
+    glLineStipple(1, 0xF0F0);
+    glEnable(GL_LINE_STIPPLE);
+    glColor4f(1.0f, 0.42f, 0.42f, 1.0f);
+    glBegin(GL_LINES);
+    for(const PhysBeam &b : s.B) if(b.Broken) { vtx(s.N.at(b.A).P); vtx(s.N.at(b.B).P); }
+    glEnd();
+    glDisable(GL_LINE_STIPPLE);
+
+    /* Nodes, node load */
+    const QColor node = EdColor("node");
+    glPointSize(5.0f*dpr);
+    glColor4f(node.redF(), node.greenF(), node.blueF(), 1.0f);
+    glBegin(GL_POINTS);
+    for(const PhysNode &n : s.N) if(!n.Tyre) vtx(n.P);
+    glEnd();
+    if(s.ShowLoad)
+    {
+        float maxLoad = 1.0f;
+        for(const PhysNode &n : s.N) if(!n.Tyre) maxLoad = qMax(maxLoad, n.Load);
+        glColor4f(0.91f, 0.52f, 0.10f, 0.85f);
+        for(const PhysNode &n : s.N)
+        {
+            if(n.Tyre) continue;
+            const float r = std::sqrt(n.Load/maxLoad);
+            if(r < 0.15f) continue;
+            glPointSize((4.0f + 16.0f*r)*dpr);
+            glBegin(GL_POINTS); vtx(n.P); glEnd();
+        }
+    }
+
+    /* Ground reaction forces: arrows up, 3 m = total weight */
+    if(s.ShowForces)
+    {
+        const float scale = 3.0f/qMax(1.0f, s.TotalMass*(-s.Gravity));
+        glLineWidth(2.0f*dpr);
+        glColor4f(0.35f, 0.85f, 0.45f, 1.0f);
+        glBegin(GL_LINES);
+        for(const PhysNode &n : s.N)
+            if(n.Ground > 1.0f) { vtx(n.P); vtx(n.P + s.Up*qMin(3.0f, n.Ground*scale)); }
+        glEnd();
+    }
+
+    /* Crane: rope and hook */
+    if(s.LiftMode == 2 && s.CraneNode >= 0)
+    {
+        const QVector3D h = s.HookPoint();
+        glLineWidth(2.0f*dpr);
+        glColor4f(0.91f, 0.52f, 0.10f, 1.0f);
+        glLineStipple(2, 0xFF0F);
+        glEnable(GL_LINE_STIPPLE);
+        glBegin(GL_LINES); vtx(h); vtx(h + s.Up*3.0f); glEnd();
+        glDisable(GL_LINE_STIPPLE);
+        glBegin(GL_LINES); vtx(h); vtx(s.N.at(s.CraneNode).P); glEnd();
+        glPointSize(10.0f*dpr);
+        glBegin(GL_POINTS); vtx(h); glEnd();
+    }
+    glLineWidth(1.0f);
+    glPointSize(1.0f);
+    if(lighting) glEnable(GL_LIGHTING);
+}
+
+void GLWidget::DrawPhysicsOverlay()
+{
+    const RoRPhysicsSim &s = *Physics;
+    //screen positions of the shocks (before the matrices change)
+    QVector<QPointF> at(s.S.size());
+    QVector<bool> ok(s.S.size(), false);
+    for(int i=0; i<s.S.size(); i++)
+    {
+        const PhysBeam &b = s.B.at(s.S.at(i).Beam);
+        float z;
+        ok[i] = ProjectToScreen((s.N.at(b.A).P + s.N.at(b.B).P)*0.5f, at[i], z) && z < 1.0f;
+    }
+
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glOrtho(0, xWidth, yHeight, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    const GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
+    const GLboolean lighting = glIsEnabled(GL_LIGHTING);
+    const GLboolean cull = glIsEnabled(GL_CULL_FACE);
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_CULL_FACE);
+    glDisable(GL_TEXTURE_2D);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    auto rect = [](float x, float y, float w, float h)
+    {
+        glBegin(GL_QUADS); glVertex2f(x, y); glVertex2f(x + w, y); glVertex2f(x + w, y + h); glVertex2f(x, y + h); glEnd();
+    };
+    const QFont small("Arial", 9), bold("Arial", 9, QFont::Bold);
+
+    /* Shock gauges: fill = used compression travel, red line = bump stop */
+    if(s.ShowTravel)
+        for(int i=0; i<s.S.size(); i++)
+        {
+            if(!ok.at(i)) continue;
+            const PhysShock &sh = s.S.at(i);
+            const float x = at.at(i).x() + 10, y = at.at(i).y() - 44, h = 40;
+            glColor4f(0.11f, 0.14f, 0.15f, 0.9f); rect(x, y, 9, h);
+            const float r = qBound(0.0f, sh.Ratio, 1.0f);
+            if(sh.Ratio >= 0.999f) glColor4f(0.88f, 0.29f, 0.23f, 1.0f);
+            else if(sh.Ratio > 0.9f) glColor4f(0.95f, 0.75f, 0.2f, 1.0f);
+            else glColor4f(0.25f, 0.68f, 0.35f, 1.0f);
+            rect(x + 1, y + h - h*r*0.9f, 7, h*r*0.9f);
+            glColor4f(0.9f, 0.2f, 0.2f, 1.0f);
+            glLineWidth(2);
+            glBegin(GL_LINES); glVertex2f(x - 3, y + h*0.1f); glVertex2f(x + 12, y + h*0.1f); glEnd();
+            glColor4f(0.81f, 0.89f, 0.93f, 1.0f);
+            renderText(int(x + 14), int(y + h - 2), QString("%1 %").arg(qRound(sh.Ratio*100.0f)), small);
+        }
+
+    /* Status line */
+    glColor4f(0, 0, 0, 0.4f);
+    rect(8, 8, QFontMetrics(bold).horizontalAdvance(s.Status) + 16, 20);
+    glColor4f(0.81f, 0.89f, 0.93f, 1.0f);
+    renderText(16, 23, s.Status, bold);
+
+    /* Stress legend */
+    if(s.ShowStress)
+    {
+        const float x = xWidth - 240, y = 10;
+        glColor4f(0.11f, 0.14f, 0.15f, 0.85f); rect(x, y, 230, 62);
+        glBegin(GL_QUAD_STRIP);
+        for(int k=0; k<=20; k++)
+        {
+            const float r = -1.0f + k*0.1f;
+            PhysStressColor(r);
+            glVertex2f(x + 8 + k*10.7f, y + 22); glVertex2f(x + 8 + k*10.7f, y + 32);
+        }
+        glEnd();
+        glColor4f(1.0f, 0.82f, 0.23f, 1.0f); rect(x + 8, y + 50, 18, 4);
+        glColor4f(0.81f, 0.89f, 0.93f, 1.0f);
+        renderText(int(x + 8), int(y + 16), tr("Beam stress (force / break)"), bold);
+        renderText(int(x + 8), int(y + 45), tr("tension"), small);
+        renderText(int(x + 222 - QFontMetrics(small).horizontalAdvance(tr("compression"))), int(y + 45), tr("compression"), small);
+        renderText(int(x + 32), int(y + 57), tr("deformed (stays)"), small);
+    }
+
+    /* Travel over time */
+    if(s.ShowGraph && !s.S.isEmpty() && !s.S.first().History.isEmpty())
+    {
+        const float gx = 10, gw = xWidth - 20, gh = qMin(150.0f, yHeight*0.3f), gy = yHeight - gh - 10;
+        glColor4f(0.11f, 0.14f, 0.15f, 0.9f); rect(gx, gy, gw, gh);
+        const float px = gx + 40, pw = gw - 50, py = gy + 20, ph = gh - 36;
+        auto ymap = [&](float r) { return py + ph - (qBound(-0.25f, r, 1.1f) + 0.25f)/1.35f*ph; };
+        glColor4f(0.29f, 0.12f, 0.12f, 1.0f); rect(px, ymap(1.1f), pw, ymap(1.0f) - ymap(1.1f));
+        glColor4f(0.23f, 0.29f, 0.31f, 1.0f);
+        glLineWidth(1);
+        glBegin(GL_LINES);
+        glVertex2f(px, ymap(0)); glVertex2f(px + pw, ymap(0));
+        glVertex2f(px, py); glVertex2f(px, py + ph);
+        glEnd();
+        static const float colors[6][3] = {{0.25f,0.68f,0.35f},{0.91f,0.76f,0.23f},{0.37f,0.62f,0.95f},{0.85f,0.45f,0.85f},{0.95f,0.55f,0.25f},{0.6f,0.9f,0.9f}};
+        const int samples = 600;                            //6 s
+        glLineWidth(2);
+        for(int i=0; i<s.S.size() && i<6; i++)
+        {
+            const QVector<float> &h = s.S.at(i).History;
+            const int from = qMax(0, h.size() - samples);
+            glColor3fv(colors[i]);
+            glBegin(GL_LINE_STRIP);
+            for(int k=from; k<h.size(); k++) glVertex2f(px + pw*float(k - from)/samples, ymap(h.at(k)));
+            glEnd();
+        }
+        glColor4f(0.81f, 0.89f, 0.93f, 1.0f);
+        renderText(int(gx + 8), int(gy + 14), tr("Shock travel over the last 6 s"), bold);
+        renderText(int(gx + 4), int(ymap(1.0f) + 4), "100%", small);
+        renderText(int(gx + 14), int(ymap(0.0f) + 4), "0%", small);
+        int lx = int(gx + 210);
+        for(int i=0; i<s.S.size() && i<6; i++)
+        {
+            glColor3fv(colors[i]);
+            const QString t = s.S.at(i).Name;
+            renderText(lx, int(gy + 14), t, small);
+            lx += QFontMetrics(small).horizontalAdvance(t) + 14;
+        }
+    }
+
+    if(depth) glEnable(GL_DEPTH_TEST);
+    if(lighting) glEnable(GL_LIGHTING);
+    if(cull) glEnable(GL_CULL_FACE);
+    glLineWidth(1);
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glMatrixMode(GL_MODELVIEW);
+    glPopMatrix();
 }

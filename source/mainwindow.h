@@ -370,6 +370,17 @@ private:
     QScrollArea *RoRVehicleView = nullptr;
     /* Tab "Section": cut the 3D views (planes, slab, box) */
     SectionState Section;
+
+    /* Tab "Physics": physics test after the RoR rules (RoRPhysics.h) */
+    struct RoRPhysicsSim *Physics = nullptr;
+    QWidget *PhysicsTopPage = nullptr, *PhysicsLeftPage = nullptr;
+    class QTimer *PhysicsTimer = nullptr;
+    int PhysicsRun = 0;                       //0 paused, 1 running, 2 settling (fast)
+    bool PhysicsPickCrane = false;
+    std::function<void()> PhysicsUpdateUI;
+    std::function<void(int)> PhysicsCranePicked;
+    void BuildPhysicsTabs();
+    bool PhysicsBuild();
     QWidget *SectionTopPage = nullptr, *SectionLeftPage = nullptr;
     class QTreeWidget *SectionList = nullptr;
     QLabel *SectionStats = nullptr;

@@ -46,6 +46,7 @@ SOURCES += main.cpp\
 
 HEADERS  += mainwindow.h \
     colorwheeldialog.h \
+    RoRPhysics.h \
     glwidget.h \
     glwidgetOrtho.h \
     newprojectdialog.h \

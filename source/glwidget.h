@@ -153,7 +153,10 @@ public:
     //RoR element under the mouse (kind see RoRElementKind)
     bool PreferRoRElements = false; //picking RoR elements first (e.g. wheels for axles)
     float GridSize = 0.25f;            //fine grid in meters (Nodes tab: Grid size)
-    SectionState *Sections = nullptr;  //section views (tab "Section"), shared
+    SectionState *Sections = nullptr;
+    struct RoRPhysicsSim *Physics = nullptr;  //physics test (tab "Physics"), shared
+    void DrawPhysics();                       //the simulated vehicle, ground, ghost
+    void DrawPhysicsOverlay();                //shock gauges, legend, travel graph  //section views (tab "Section"), shared
     void SectionClip(bool on);         //clip planes of the sections on/off
     void DrawSections();               //plane, cut points, cap, ghost, handle
     void DrawSection2D();              //small 2D view of the active section

@@ -12,6 +12,7 @@
 #include <QLabel>
 
 #include "mainwindow.h"
+#include "RoRPhysics.h"
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QCheckBox>
@@ -704,6 +705,7 @@ MainWindow::MainWindow(QWidget *parent) :
     ui->EditorTab->addTab(displayScroll, tr("Display"));
     BuildRoRCreateTabs();
     BuildSectionTabs();
+    BuildPhysicsTabs();
     /* Grid size into the snap options: it was on a page of the tool stack and
        vanished while Add (and other tools) showed their own page */
     {
@@ -3087,6 +3089,12 @@ void MainWindow::PointerSelectClicked()
 void MainWindow::Picked3D(int node, int beam, int kind, int index, int mode)
 {
     NodeBeam *nb = CurrentNodeBeam;
+    if(PhysicsPickCrane)
+    {
+        PhysicsPickCrane = false;
+        if(PhysicsCranePicked) PhysicsCranePicked(node);
+        return;
+    }
     if(SectionPicked(node)) return;
     //A dialog waits for a node: fill it in
     if(RoRPendingNodeField)
@@ -4444,11 +4452,21 @@ void MainWindow::UpdateRoRTabsVisible()
         if(!show[i] && ui->tabWidget->currentIndex() == index) ui->tabWidget->setCurrentIndex(0);
         ui->tabWidget->setTabVisible(index, show[i]);
     }
-    int top = ui->EditorTab->indexOf(RoRDisplayTab);
-    if(top >= 0)
+    for(QWidget *w : { RoRDisplayTab, PhysicsTopPage })
     {
+        int top = w ? ui->EditorTab->indexOf(w) : -1;
+        if(top < 0) continue;
         if(!ror && ui->EditorTab->currentIndex() == top) ui->EditorTab->setCurrentIndex(0);
         ui->EditorTab->setTabVisible(top, ror);
+    }
+    if(PhysicsLeftPage)
+    {
+        int index = ui->tabWidget->indexOf(PhysicsLeftPage);
+        if(index >= 0)
+        {
+            if(!ror && ui->tabWidget->currentIndex() == index) ui->tabWidget->setCurrentIndex(0);
+            ui->tabWidget->setTabVisible(index, ror);
+        }
     }
 }
 
@@ -5722,6 +5740,22 @@ static QIcon RoRCreateIcon(const QString &name)
         {"aldist", "c 4 18 2;c 13 18 2;c 22 18 2;c 31 18 2;l 4 26 31 26"},
         {"alcoinc", "c 18 18 4;c 18 18 9;l 8 8 14 14;l 28 28 22 22"},
         {"alflat", "p 4 24 14 12 32 12 22 24 4 24;c 18 6 2;l 18 8 18 17"},
+        {"pstart", "p 11 7 29 18 11 29 11 7"},
+        {"ppause", "l 12 8 12 28;l 24 8 24 28"},
+        {"pstep", "p 8 8 20 18 8 28 8 8;l 26 8 26 28"},
+        {"preset", "p 26 11 21 7 14 7 9 12 8 20 12 27 20 29 27 24 28 18;p 26 5 26 12 19 12"},
+        {"prest", "l 4 30 32 30;r 8 14 20 8;c 12 25 3;c 24 25 3;p 14 9 18 5 22 9"},
+        {"plift", "l 18 3 18 10;p 14 10 22 10 18 15 14 10;r 8 17 20 7;l 4 32 32 32;l 30 26 30 16;p 27 19 30 16 33 19"},
+        {"pdrop", "r 8 8 20 7;l 18 18 18 27;p 14 23 18 27 22 23;l 4 32 32 32"},
+        {"pcrane", "l 6 4 30 4;l 10 4 10 18;c 10 20 2;p 10 20 26 26 10 30 10 20"},
+        {"ptravel", "r 13 4 10 28;r 15 16 6 14;l 8 10 28 10"},
+        {"pstress", "l 4 28 14 8;l 14 8 24 28;l 24 28 32 10"},
+        {"pload", "c 10 24 3;c 24 14 7;l 12 22 19 17"},
+        {"pghost", "r 6 8 24 8;r 6 20 24 8"},
+        {"pforces", "c 18 22 3;l 18 19 18 5;p 14 9 18 5 22 9"},
+        {"pgraph", "r 4 4 28 28;p 7 22 11 12 15 24 19 14 23 20 29 18"},
+        {"papply", "p 6 6 24 6 30 12 30 30 6 30 6 6;p 11 19 16 24 25 14"},
+        {"preport", "p 8 4 22 4 28 10 28 32 8 32 8 4;l 12 16 24 16;l 12 21 24 21;l 12 26 20 26"},
     };
     QPixmap pm(64, 64);
     pm.fill(Qt::transparent);
@@ -7640,4 +7674,555 @@ void MainWindow::on_toolButton_36_clicked()
     {
         JBEAMtextbox->JBEAM_PasteNodeLine(nodelines.at(i));
     }
+}
+
+/* ---------------- Tab "Physics": test after the RoR physics ---------------- */
+
+/* (Re)build the simulation from the vehicle as it would be saved now */
+bool MainWindow::PhysicsBuild()
+{
+    if(!Physics) Physics = new RoRPhysicsSim;
+    if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
+    QString text, summary;
+    const RoRPhysicsSim keep = *Physics;
+    bool ok = CurrentNodeBeam->SaveRoRAs(QString(), summary, &text);
+    if(ok) ok = Physics->Build(CurrentNodeBeam, text);
+    else Physics->Error = summary;
+    //settings and view switches stay
+    Physics->Shown = keep.Shown;
+    Physics->ShowTravel = keep.ShowTravel; Physics->ShowStress = keep.ShowStress; Physics->ShowLoad = keep.ShowLoad;
+    Physics->ShowGhost = keep.ShowGhost; Physics->ShowForces = keep.ShowForces; Physics->ShowGraph = keep.ShowGraph;
+    Physics->Gravity = keep.Gravity; Physics->MuStatic = keep.MuStatic; Physics->MuKinetic = keep.MuKinetic;
+    Physics->LiftHeight = keep.LiftHeight; Physics->RopeK = keep.RopeK;
+    if(ok) { Physics->Ground += Physics->Gap - keep.Gap; Physics->Gap = keep.Gap; }
+    for(int i=0; i<2; i++) glWidgetViews[i]->Physics = Physics;
+    PhysicsRun = 0;
+    if(!ok)
+    {
+        Physics->Valid = false;
+        Physics->Status = Physics->Error;
+        ui->statusBar->showMessage(tr("Physics: %1").arg(Physics->Error));
+    }
+    else Physics->Status = tr("Ready - Start, Rest position or Lift");
+    return ok;
+}
+
+void MainWindow::BuildPhysicsTabs()
+{
+    Physics = new RoRPhysicsSim;
+    for(int i=0; i<2; i++) glWidgetViews[i]->Physics = Physics;
+    PhysicsTimer = new QTimer(this);
+    PhysicsTimer->setInterval(16);
+
+    /* Top tab: tool bar in groups (like Section) */
+    QHash<QString, QToolButton*> buttons;
+    PhysicsTopPage = new QWidget;
+    QHBoxLayout *row = new QHBoxLayout(PhysicsTopPage);
+    row->setContentsMargins(4, 2, 4, 0);
+    row->setSpacing(6);
+    auto tool = [&buttons](const QString &key, const QString &text, const QString &icon, const QString &tip, bool checkable) -> QToolButton*
+    {
+        QToolButton *b = new QToolButton;
+        b->setText(text);
+        b->setIcon(RoRCreateIcon(icon));
+        b->setIconSize(QSize(30, 30));
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        b->setCheckable(checkable);
+        b->setMinimumWidth(qMax(58, b->fontMetrics().horizontalAdvance(text) + 14));
+        b->setToolTip(tip);
+        buttons.insert(key, b);
+        return b;
+    };
+    auto group = [row](const QString &title, const QList<QWidget*> &widgets)
+    {
+        QVBoxLayout *g = new QVBoxLayout;
+        g->setSpacing(1);
+        QHBoxLayout *h = new QHBoxLayout;
+        h->setSpacing(3);
+        for(QWidget *w : widgets) h->addWidget(w);
+        g->addLayout(h);
+        QLabel *l = new QLabel(title);
+        l->setAlignment(Qt::AlignCenter);
+        l->setStyleSheet("color: #666; border-top: 1px solid #d6d6d6;");
+        g->addWidget(l);
+        row->addLayout(g);
+        QFrame *sep = new QFrame;
+        sep->setFrameShape(QFrame::VLine);
+        sep->setFrameShadow(QFrame::Sunken);
+        row->addWidget(sep);
+    };
+    group(tr("Simulation"), {
+        tool("start", tr("Start"), "pstart", tr("Run the simulation in real time (or slow motion)"), false),
+        tool("pause", tr("Pause"), "ppause", tr("Stop the simulation"), false),
+        tool("step", tr("Step"), "pstep", tr("Run 10 ms"), false),
+        tool("reset", tr("Reset"), "preset", tr("Back to the editor geometry"), false) });
+    group(tr("Test"), {
+        tool("rest", tr("Rest position"), "prest", tr("Put the vehicle on the ground and let it settle: sag of the shocks under its own weight"), false),
+        tool("lift", tr("Lift"), "plift", tr("Lift the vehicle (whole or at the crane node) to the height in the Physics tab on the left"), false),
+        tool("drop", tr("Drop"), "pdrop", tr("Let go: the vehicle falls"), false),
+        tool("crane", tr("Crane at node"), "pcrane", tr("Choose the node the crane holds: click it in the 3D view"), false) });
+    group(tr("Display"), {
+        tool("travel", tr("Travel"), "ptravel", tr("Shock travel next to each shock (red line = bump stop)"), true),
+        tool("stress", tr("Beam stress"), "pstress", tr("Beams coloured by force / break: blue tension, red compression"), true),
+        tool("load", tr("Node load"), "pload", tr("Sum of the beam forces at each node"), true),
+        tool("ghost", tr("Ghost"), "pghost", tr("Show the editor geometry dashed"), true),
+        tool("forces", tr("Forces"), "pforces", tr("Ground reaction forces as arrows"), true) });
+    group(tr("Tools"), {
+        tool("graph", tr("Graph"), "pgraph", tr("Shock travel over time"), true),
+        tool("apply", tr("Use rest position"), "papply", tr("Move the nodes of the vehicle to the simulated position (undo with Ctrl+Z)"), false),
+        tool("report", tr("Report"), "preport", tr("Save the results as a text file"), false) });
+    row->addStretch();
+    const int at = ui->EditorTab->indexOf(RoRDisplayTab);
+    ui->EditorTab->insertTab(at < 0 ? ui->EditorTab->count() : at, PhysicsTopPage, tr("Physics"));
+    buttons["travel"]->setChecked(true);
+    buttons["stress"]->setChecked(true);
+    buttons["ghost"]->setChecked(true);
+    buttons["graph"]->setChecked(true);
+
+    /* Left tab */
+    QScrollArea *scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    QWidget *page = new QWidget;
+    scroll->setWidget(page);
+    PhysicsLeftPage = scroll;
+    QVBoxLayout *lv = new QVBoxLayout(page);
+    lv->setContentsMargins(6, 6, 6, 6);
+    auto head = [lv](const QString &t) { lv->addWidget(new QLabel("<b>" + t + "</b>")); };
+    auto box = [](QLabel *l) { l->setTextFormat(Qt::RichText); l->setStyleSheet("background: #fff; border: 1px solid #ccc; padding: 4px;"); l->setWordWrap(true); return l; };
+
+    head(tr("Mass (RoR rules)"));
+    QLabel *massLabel = box(new QLabel);
+    lv->addWidget(massLabel);
+
+    head(tr("Environment"));
+    QGridLayout *env = new QGridLayout;
+    QLineEdit *gravity = new QLineEdit("-9.81");
+    QComboBox *ground = new QComboBox;
+    ground->addItem(tr("Concrete / asphalt (friction 1.0 / 0.8)"), QPointF(1.0, 0.8));
+    ground->addItem(tr("Gravel (0.7 / 0.6)"), QPointF(0.7, 0.6));
+    ground->addItem(tr("Grass (0.5 / 0.4)"), QPointF(0.5, 0.4));
+    ground->addItem(tr("Ice (0.1 / 0.05)"), QPointF(0.1, 0.05));
+    QLineEdit *gap = new QLineEdit("0.05");
+    QLineEdit *quiet = new QLineEdit("5");
+    env->addWidget(new QLabel(tr("Gravity")), 0, 0); env->addWidget(gravity, 0, 1); env->addWidget(new QLabel("m/s²"), 0, 2);
+    env->addWidget(new QLabel(tr("Ground")), 1, 0); env->addWidget(ground, 1, 1, 1, 2);
+    env->addWidget(new QLabel(tr("Start above ground")), 2, 0); env->addWidget(gap, 2, 1); env->addWidget(new QLabel("m"), 2, 2);
+    env->addWidget(new QLabel(tr("Time step (like RoR, 2000 Hz)")), 3, 0); env->addWidget(new QLabel("0.5 ms"), 3, 1);
+    env->addWidget(new QLabel(tr("At rest below")), 4, 0); env->addWidget(quiet, 4, 1); env->addWidget(new QLabel("mm/s"), 4, 2);
+    lv->addLayout(env);
+
+    head(tr("Shock travel"));
+    QTreeWidget *shocks = new QTreeWidget;
+    shocks->setHeaderLabels(QStringList() << tr("Shock") << tr("Sag") << tr("Travel") << tr("Status"));
+    shocks->setRootIsDecorated(false);
+    shocks->setMinimumHeight(110);
+    shocks->setMaximumHeight(170);
+    lv->addWidget(shocks);
+
+    head(tr("Wheel and axle loads"));
+    QLabel *loads = box(new QLabel);
+    lv->addWidget(loads);
+
+    head(tr("Lift"));
+    QRadioButton *liftWhole = new QRadioButton(tr("Whole vehicle (all nodes held)"));
+    QRadioButton *liftCrane = new QRadioButton(tr("Hang at one node (crane, like a RoR hook)"));
+    liftCrane->setChecked(true);
+    lv->addWidget(liftWhole);
+    lv->addWidget(liftCrane);
+    QGridLayout *lg = new QGridLayout;
+    QLineEdit *craneNode = new QLineEdit;
+    QPushButton *pick = new QPushButton(QString(QChar(0x25CE)) + " " + tr("pick"));
+    QLineEdit *height = new QLineEdit("0.50");
+    QComboBox *rope = new QComboBox;
+    rope->addItem(tr("soft (0.5 MN/m)"), 500000.0);
+    rope->addItem(tr("hard (5 MN/m)"), 5000000.0);
+    lg->addWidget(new QLabel(tr("Node")), 0, 0); lg->addWidget(craneNode, 0, 1); lg->addWidget(pick, 0, 2);
+    lg->addWidget(new QLabel(tr("Height")), 1, 0); lg->addWidget(height, 1, 1); lg->addWidget(new QLabel("m"), 1, 2);
+    lg->addWidget(new QLabel(tr("Rope")), 2, 0); lg->addWidget(rope, 2, 1, 1, 2);
+    lv->addLayout(lg);
+    QHBoxLayout *lb = new QHBoxLayout;
+    QPushButton *liftButton = new QPushButton(tr("Lift"));
+    QPushButton *dropButton = new QPushButton(tr("Let go"));
+    dropButton->setStyleSheet("color: #c0281e; font-weight: bold;");
+    lb->addWidget(liftButton); lb->addWidget(dropButton); lb->addStretch();
+    lv->addLayout(lb);
+
+    head(tr("Playback"));
+    QHBoxLayout *sp = new QHBoxLayout;
+    QSlider *speed = new QSlider(Qt::Horizontal);
+    speed->setRange(1, 100);
+    speed->setValue(100);
+    QLabel *speedLabel = new QLabel("1.00x");
+    sp->addWidget(new QLabel(tr("Slow motion"))); sp->addWidget(speed); sp->addWidget(speedLabel);
+    lv->addLayout(sp);
+    QCheckBox *stopBump = new QCheckBox(tr("Stop at a bump stop hit or a broken beam"));
+    lv->addWidget(stopBump);
+
+    head(tr("Result (since start / last drop)"));
+    QLabel *impact = box(new QLabel);
+    lv->addWidget(impact);
+    QHBoxLayout *ib = new QHBoxLayout;
+    QPushButton *selDeformed = new QPushButton(tr("Select deformed beams"));
+    QPushButton *selBump = new QPushButton(tr("Select shock at bump stop"));
+    ib->addWidget(selDeformed); ib->addWidget(selBump); ib->addStretch();
+    lv->addLayout(ib);
+    QLabel *note = new QLabel(tr("<small>Rules of RoR: node masses like ActorSpawner (dry mass over the beam lengths, "
+                                 "load nodes, minimass, wheel mass on the wheel nodes), beams with spring, damp, deform, break, "
+                                 "shocks/shocks2/shocks3, the wheel rings with the tyre beams, flat ground with friction. "
+                                 "Engine, brakes, aerodynamics and collisions between parts are not simulated. "
+                                 "The simulation works on a copy; the vehicle changes only with \"Use rest position\".</small>"));
+    note->setWordWrap(true);
+    lv->addWidget(note);
+    lv->addStretch();
+    ui->tabWidget->addTab(PhysicsLeftPage, tr("Physics"));
+
+    /* Settings into the simulation */
+    auto applySettings = [this, gravity, ground, height, rope]()
+    {
+        if(!Physics) return;
+        Physics->Gravity = qBound(-50.0f, gravity->text().toFloat(), 0.0f);
+        const QPointF mu = ground->currentData().toPointF();
+        Physics->MuStatic = float(mu.x());
+        Physics->MuKinetic = float(mu.y());
+        Physics->LiftHeight = qBound(0.0f, height->text().toFloat(), 20.0f);
+        Physics->RopeK = float(rope->currentData().toDouble());
+    };
+    auto ensure = [this, applySettings, gap]() -> bool
+    {
+        Physics->Gap = qBound(0.0f, gap->text().toFloat(), 2.0f);
+        if(!Physics->Valid && !PhysicsBuild()) return false;
+        applySettings();
+        return true;
+    };
+    auto quietSpeed = [quiet]() { return qMax(0.0001f, quiet->text().toFloat()*0.001f); };   //stiff beams always hum a little
+
+    /* Results into the left tab */
+    PhysicsUpdateUI = [this, massLabel, shocks, loads, impact, speed]()
+    {
+        RoRPhysicsSim *s = Physics;
+        if(!s || !s->Valid)
+        {
+            massLabel->setText(s ? s->Error : QString());
+            shocks->clear(); loads->clear(); impact->clear();
+            return;
+        }
+        const QVector3D com = s->CenterOfMass();
+        QString m = "<table>";
+        auto rowKg = [&m](const QString &a, const QString &b) { m += "<tr><td>" + a + "</td><td align=right><b>" + b + "</b></td></tr>"; };
+        rowKg(tr("Dry mass (globals, over the beams)"), QString("%1 kg").arg(s->DryMass, 0, 'f', 0));
+        rowKg(tr("Cargo (load nodes \"l\")"), QString("%1 kg").arg(s->CargoMass, 0, 'f', 0));
+        rowKg(tr("Wheels (%1)").arg(s->Wheels), QString("%1 kg").arg(s->WheelMass, 0, 'f', 0));
+        rowKg(tr("minimass per node"), QString("%1 kg").arg(s->MinMassGlobal, 0, 'f', 0));
+        rowKg(tr("Total (incl. minimass)"), QString("%1 kg").arg(s->TotalMass, 0, 'f', 0));
+        rowKg(tr("Centre of mass X / Y / Z"), QString("%1 / %2 / %3 m").arg(com.x(), 0, 'f', 2).arg(com.y(), 0, 'f', 2).arg(com.z(), 0, 'f', 2));
+        rowKg(tr("Nodes / beams / shocks"), QString("%1 / %2 / %3").arg(s->N.size()).arg(s->B.size()).arg(s->S.size()));
+        m += "</table>";
+        if(!s->Notes.isEmpty()) m += "<br><small>" + s->Notes.join("<br>") + "</small>";
+        massLabel->setText(m);
+
+        //shocks
+        if(shocks->topLevelItemCount() != s->S.size())
+        {
+            shocks->clear();
+            for(const PhysShock &sh : s->S) shocks->addTopLevelItem(new QTreeWidgetItem(QStringList() << sh.Name));
+        }
+        for(int i=0; i<s->S.size(); i++)
+        {
+            const PhysShock &sh = s->S.at(i);
+            const PhysBeam &b = s->B.at(sh.Beam);
+            const float len = (s->N.at(b.A).P - s->N.at(b.B).P).length();
+            QTreeWidgetItem *it = shocks->topLevelItem(i);
+            it->setText(1, QString("%1 cm").arg((b.L0 - len)*100.0f, 0, 'f', 1));
+            it->setText(2, QString("%1 %").arg(qRound(sh.Ratio*100.0f)));
+            QString st = tr("ok");
+            QColor bg(Qt::transparent);
+            if(sh.Ratio >= 0.999f) { st = tr("at bump stop"); bg = QColor("#fde3e1"); }
+            else if(sh.Ratio > 0.9f) { st = tr("near bump stop"); bg = QColor("#fff6d6"); }
+            else if(sh.Ratio < 0.0f) st = tr("extended");
+            it->setText(3, st);
+            for(int c=0; c<4; c++) it->setBackground(c, bg);
+        }
+        for(int c=0; c<4; c++) shocks->resizeColumnToContents(c);
+
+        //wheel and axle loads: wheels grouped by their position along the vehicle
+        const QVector<RoRWheel> &wheels = CurrentNodeBeam->RoRExtra.Wheels;
+        const QVector<float> wl = s->WheelLoads(wheels.size());
+        QVector<float> pos(wheels.size(), 0.0f);
+        QVector<int> cnt(wheels.size(), 0);
+        for(const PhysNode &n : s->N) if(n.Wheel >= 0 && n.Wheel < wheels.size()) { pos[n.Wheel] += QVector3D::dotProduct(n.P0, s->Long); cnt[n.Wheel]++; }
+        QVector<QPair<float, QVector<int>>> axles;
+        for(int w=0; w<wheels.size(); w++)
+        {
+            if(!cnt.at(w)) continue;
+            const float p = pos.at(w)/cnt.at(w);
+            bool added = false;
+            for(auto &a : axles) if(qAbs(a.first - p) < 0.3f) { a.second.append(w); added = true; break; }
+            if(!added) axles.append(qMakePair(p, QVector<int>() << w));
+        }
+        std::sort(axles.begin(), axles.end(), [](const QPair<float, QVector<int>> &a, const QPair<float, QVector<int>> &b) { return a.first > b.first; });
+        float total = 0.0f;
+        for(float l : wl) total += l;
+        QString t = "<table>";
+        for(int a=0; a<axles.size(); a++)
+        {
+            float sum = 0.0f;
+            QStringList each;
+            for(int w : axles.at(a).second) { sum += wl.at(w); each << QString("%1: %2").arg(w + 1).arg(wl.at(w), 0, 'f', 0); }
+            t += QString("<tr><td>%1 (%2)</td><td align=right><b>%3 kg - %4 %</b></td></tr>")
+                     .arg(tr("Axle %1").arg(a + 1)).arg(tr("wheels ") + each.join(", "))
+                     .arg(sum, 0, 'f', 0).arg(total > 0.0f ? qRound(sum*100.0f/total) : 0);
+        }
+        float c0 = 0.0f, c1 = 0.0f;
+        s->Clearance(c0, c1);
+        t += QString("<tr><td>%1</td><td align=right><b>%2 m</b> (%3 %4 m)</td></tr>").arg(tr("Ground clearance")).arg(c1, 0, 'f', 2).arg(tr("editor")).arg(c0, 0, 'f', 2);
+        t += "</table>";
+        if(axles.isEmpty()) t = tr("No wheels") + "<br>" + t;
+        loads->setText(t);
+
+        //result since the start or the last drop
+        QString r = "<table>";
+        auto rowR = [&r](const QString &a, const QString &b) { r += "<tr><td>" + a + "</td><td align=right><b>" + b + "</b></td></tr>"; };
+        int bumps = 0;
+        for(const PhysShock &sh : s->S)
+        {
+            bumps += sh.Bumps;
+            rowR(tr("Max. travel %1").arg(sh.Name), QString("%1 %").arg(qRound(sh.MaxRatio*100.0f)));
+        }
+        rowR(tr("Bump stop hits"), QString::number(bumps));
+        QString beam = "-";
+        if(s->MaxStressBeam >= 0) beam = QString("%1 % break - %2-%3").arg(qRound(s->MaxStress*100.0f))
+                                          .arg(s->N.at(s->B.at(s->MaxStressBeam).A).Name, s->N.at(s->B.at(s->MaxStressBeam).B).Name);
+        rowR(tr("Highest beam stress"), beam);
+        rowR(tr("Deformed for good (deform)"), QString::number(s->DeformedCount));
+        rowR(tr("Broken"), QString::number(s->BrokenCount));
+        const double from = s->ReleaseTime >= 0.0 ? s->ReleaseTime : 0.0;
+        rowR(tr("At rest after"), s->SettledAt >= 0.0 ? QString("%1 s").arg(s->SettledAt - from, 0, 'f', 2) : tr("not yet"));
+        r += "</table>";
+        impact->setText(r);
+        Q_UNUSED(speed);
+    };
+
+    auto status = [this, speed]()
+    {
+        if(!Physics || !Physics->Valid) return;
+        RoRPhysicsSim *s = Physics;
+        QString lift;
+        if(s->LiftMode == 1) lift = tr(" - vehicle held at %1 m").arg(s->LiftNow, 0, 'f', 2);
+        else if(s->LiftMode == 2) lift = tr(" - crane at %1, %2 m").arg(s->N.at(s->CraneNode).Name).arg(s->LiftNow, 0, 'f', 2);
+        if(s->Unstable) s->Status = tr("Simulation unstable (too stiff or too light nodes for the time step) - press Reset");
+        else if(PhysicsRun == 2) s->Status = tr("Settling ... t = %1 s - fastest node %2 mm/s").arg(s->Time, 0, 'f', 2).arg(s->MaxSpeed()*1000.0f, 0, 'f', 1);
+        else if(PhysicsRun == 1) s->Status = tr("Running - %1x - t = %2 s").arg(speed->value()/100.0, 0, 'f', 2).arg(s->Time, 0, 'f', 2) + lift;
+        else if(s->SettledAt >= 0.0 && s->ReleaseTime < 0.0 && !s->LiftMode)
+            s->Status = tr("Rest position after %1 s simulated time - %2 steps - dashed = editor geometry").arg(s->SettledAt, 0, 'f', 2).arg(qRound(s->Time/s->Dt));
+        else s->Status = tr("Paused - t = %1 s").arg(s->Time, 0, 'f', 2) + lift;
+    };
+    auto refresh = [this, status]()
+    {
+        status();
+        if(PhysicsUpdateUI) PhysicsUpdateUI();
+        RefreshGLViews();
+    };
+
+    /* Timer: real time (slow motion) or as fast as possible until at rest */
+    QObject::connect(PhysicsTimer, &QTimer::timeout, this, [this, speed, stopBump, quietSpeed, refresh]()
+    {
+        RoRPhysicsSim *s = Physics;
+        if(!s || !s->Valid || PhysicsRun == 0) { PhysicsTimer->stop(); return; }
+        QElapsedTimer et;
+        et.start();
+        auto bumps = [s]() { int b = s->BrokenCount; for(const PhysShock &sh : s->S) b += sh.Bumps; return b; };
+        const int before = bumps();
+        if(PhysicsRun == 1)
+        {
+            const int steps = qMax(1, qRound(0.016f/s->Dt*speed->value()/100.0f));
+            for(int i=0; i<steps; i+=10)
+            {
+                s->Run(qMin(10, steps - i), quietSpeed());
+                if(stopBump->isChecked() && bumps() > before) { PhysicsRun = 0; break; }
+                if(et.elapsed() > 40) break;                 //slow computer: rather slower than frozen
+            }
+        }
+        else
+        {
+            while(et.elapsed() < 30)
+            {
+                if(s->Run(200, quietSpeed())) { PhysicsRun = 0; break; }
+                if(s->Time > 30.0) { PhysicsRun = 0; ui->statusBar->showMessage(tr("Physics: not at rest after 30 s (vibrating?)")); break; }
+            }
+        }
+        static int tick = 0;
+        if(s->Unstable) PhysicsRun = 0;
+        if(PhysicsRun == 0 || ++tick % 6 == 0) refresh();
+        else { RefreshGLViews(); }
+        if(PhysicsRun == 0) { PhysicsTimer->stop(); refresh(); }
+    });
+    auto run = [this](int mode) { PhysicsRun = mode; if(mode) PhysicsTimer->start(); };
+
+    /* Tool bar */
+    QObject::connect(buttons["start"], &QToolButton::clicked, this, [ensure, run]() { if(ensure()) run(1); });
+    QObject::connect(buttons["pause"], &QToolButton::clicked, this, [this, refresh]() { PhysicsRun = 0; refresh(); });
+    QObject::connect(buttons["step"], &QToolButton::clicked, this, [this, ensure, quietSpeed, refresh]()
+    {
+        if(!ensure()) return;
+        PhysicsRun = 0;
+        Physics->Run(20, quietSpeed());
+        refresh();
+    });
+    QObject::connect(buttons["reset"], &QToolButton::clicked, this, [this, applySettings, gap, refresh]()
+    {
+        Physics->Gap = qBound(0.0f, gap->text().toFloat(), 2.0f);
+        PhysicsBuild();
+        applySettings();
+        refresh();
+    });
+    QObject::connect(buttons["rest"], &QToolButton::clicked, this, [this, applySettings, gap, run, refresh]()
+    {
+        Physics->Gap = qBound(0.0f, gap->text().toFloat(), 2.0f);
+        if(!PhysicsBuild()) { refresh(); return; }
+        applySettings();
+        run(2);
+        refresh();
+    });
+    auto lift = [this, ensure, run, liftWhole, craneNode, refresh]()
+    {
+        if(!ensure()) return;
+        int crane = -1;
+        if(!liftWhole->isChecked())
+        {
+            for(int i=0; i<Physics->N.size(); i++) if(Physics->N.at(i).Name == craneNode->text().trimmed()) { crane = i; break; }
+            if(crane < 0)
+            {
+                ui->statusBar->showMessage(tr("Physics: choose the crane node first (pick)"));
+                return;
+            }
+        }
+        Physics->Lift(liftWhole->isChecked() ? 1 : 2, crane);
+        if(PhysicsRun == 0) run(1);
+        refresh();
+    };
+    auto drop = [this, ensure, run, refresh]()
+    {
+        if(!ensure()) return;
+        Physics->Release();
+        if(PhysicsRun == 0) run(1);
+        refresh();
+    };
+    QObject::connect(buttons["lift"], &QToolButton::clicked, this, lift);
+    QObject::connect(liftButton, &QPushButton::clicked, this, lift);
+    QObject::connect(buttons["drop"], &QToolButton::clicked, this, drop);
+    QObject::connect(dropButton, &QPushButton::clicked, this, drop);
+    auto startPick = [this, liftCrane]()
+    {
+        liftCrane->setChecked(true);
+        PhysicsPickCrane = true;
+        for(int v=0; v<2; v++) glWidgetViews[v]->PointerSelect = true;
+        SetViewsOverlay(tr("Crane: click the node the vehicle hangs at"));
+    };
+    QObject::connect(buttons["crane"], &QToolButton::clicked, this, startPick);
+    QObject::connect(pick, &QPushButton::clicked, this, startPick);
+    PhysicsCranePicked = [this, craneNode](int node)
+    {
+        for(int v=0; v<2; v++) glWidgetViews[v]->PointerSelect = false;
+        SetViewsOverlay(QString());
+        if(node >= 0 && node < CurrentNodeBeam->Nodes.size()) craneNode->setText(CurrentNodeBeam->Nodes.at(node).NodeName);
+    };
+    auto view = [this, refresh](QToolButton *b, bool RoRPhysicsSim::*flag)
+    {
+        QObject::connect(b, &QToolButton::toggled, this, [this, flag, refresh](bool on) { Physics->*flag = on; refresh(); });
+        Physics->*flag = b->isChecked();
+    };
+    view(buttons["travel"], &RoRPhysicsSim::ShowTravel);
+    view(buttons["stress"], &RoRPhysicsSim::ShowStress);
+    view(buttons["load"], &RoRPhysicsSim::ShowLoad);
+    view(buttons["ghost"], &RoRPhysicsSim::ShowGhost);
+    view(buttons["forces"], &RoRPhysicsSim::ShowForces);
+    view(buttons["graph"], &RoRPhysicsSim::ShowGraph);
+
+    QObject::connect(buttons["apply"], &QToolButton::clicked, this, [this, refresh]()
+    {
+        RoRPhysicsSim *s = Physics;
+        if(!s || !s->Valid) return;
+        if(QMessageBox::question(this, tr("Use rest position"),
+               tr("Move the nodes of the vehicle to the simulated position?\n(The tyres stay at the height of the editor; Ctrl+Z undoes it.)")) != QMessageBox::Yes) return;
+        NodeBeam *nb = CurrentNodeBeam;
+        int moved = 0;
+        for(const PhysNode &n : s->N)
+        {
+            if(n.Editor < 0 || n.Editor >= nb->Nodes.size()) continue;
+            const QVector3D p = n.P + s->Up*s->Gap;
+            Node &e = nb->Nodes[n.Editor];
+            e.locX = p.x(); e.locY = p.y(); e.locZ = p.z();
+            moved++;
+        }
+        nb->TextBoxoutdated = 1;
+        nb->Editing3D_CalculateSelectionCenter();
+        UndoCheckpoint();
+        PhysicsBuild();
+        ui->statusBar->showMessage(tr("Physics: %1 nodes moved to the rest position").arg(moved));
+        refresh();
+    });
+    QObject::connect(buttons["report"], &QToolButton::clicked, this, [this, massLabel, shocks, loads, impact]()
+    {
+        if(!Physics || !Physics->Valid) return;
+        const QString file = QFileDialog::getSaveFileName(this, tr("Save physics report"), QString(), tr("Text (*.txt)"));
+        if(file.isEmpty()) return;
+        QFile f(file);
+        if(!f.open(QIODevice::WriteOnly | QIODevice::Text)) return;
+        QTextStream out(&f);
+        auto plain = [](const QString &html) { QTextDocument d; d.setHtml(QString(html).replace("</tr>", "</tr>\n").replace("</td>", "</td>\t")); return d.toPlainText(); };
+        out << "NodeBeam Editor - physics test (RoR rules)\n" << CurrentNodeBeam->RoRExtra.Info.SourceFile << "\n\n";
+        out << "Mass\n" << plain(massLabel->text()) << "\n\nShock travel\n";
+        for(int i=0; i<shocks->topLevelItemCount(); i++)
+        {
+            QTreeWidgetItem *it = shocks->topLevelItem(i);
+            out << it->text(0) << "\t" << it->text(1) << "\t" << it->text(2) << "\t" << it->text(3) << "\n";
+        }
+        out << "\nWheel and axle loads\n" << plain(loads->text()) << "\n\nResult\n" << plain(impact->text()) << "\n";
+        ui->statusBar->showMessage(tr("Physics report saved: %1").arg(file));
+    });
+    QObject::connect(selDeformed, &QPushButton::clicked, this, [this]()
+    {
+        if(!Physics || !Physics->Valid) return;
+        NodeBeam *nb = CurrentNodeBeam;
+        nb->SelectedBeams.clear();
+        for(const PhysBeam &b : Physics->B) if(b.Deformed && b.Editor >= 0) nb->SelectedBeams.append(b.Editor);
+        ui->statusBar->showMessage(tr("Physics: %1 deformed beams selected").arg(nb->SelectedBeams.size()));
+        RefreshGLViews();
+    });
+    QObject::connect(selBump, &QPushButton::clicked, this, [this]()
+    {
+        if(!Physics || !Physics->Valid) return;
+        QStringList names;
+        for(const PhysShock &sh : Physics->S)
+            if(sh.MaxRatio >= 0.999f) { const PhysBeam &b = Physics->B.at(sh.Beam); names << Physics->N.at(b.A).Name << Physics->N.at(b.B).Name; }
+        if(names.isEmpty()) { ui->statusBar->showMessage(tr("Physics: no shock hit its bump stop")); return; }
+        SelectRoRNodes(names);
+        RefreshGLViews();
+    });
+    QObject::connect(speed, &QSlider::valueChanged, this, [speedLabel](int v) { speedLabel->setText(QString("%1x").arg(v/100.0, 0, 'f', 2)); });
+    for(QLineEdit *e : { gravity, height }) QObject::connect(e, &QLineEdit::editingFinished, this, applySettings);
+    QObject::connect(ground, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applySettings);
+    QObject::connect(rope, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applySettings);
+
+    /* Tab open: show the simulated vehicle; tab left: pause, editor geometry again */
+    QObject::connect(ui->EditorTab, &QTabWidget::currentChanged, this, [this, refresh](int)
+    {
+        const bool on = ui->EditorTab->currentWidget() == PhysicsTopPage;
+        if(on == Physics->Shown) return;
+        Physics->Shown = on;
+        if(on)
+        {
+            ui->tabWidget->setCurrentWidget(PhysicsLeftPage);
+            //the vehicle may have changed since the last visit
+            PhysicsBuild();
+            refresh();
+        }
+        else
+        {
+            PhysicsRun = 0;
+            PhysicsPickCrane = false;
+            RefreshGLViews();
+        }
+    });
 }
