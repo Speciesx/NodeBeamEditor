@@ -8302,14 +8302,17 @@ void MainWindow::BuildPhysicsTabs()
         RoRPhysicsSim *s = Physics;
         if(!s || !s->Valid) return;
         int row = 0;
-        auto header = [&](const QString &t)
+        std::function<void(const QString&)> header;
+        header = [&row, partsGrid](const QString &t)
         {
             QLabel *l = new QLabel("<small>" + t + "</small>");
             l->setStyleSheet("color: #666;");
             partsGrid->addWidget(l, row++, 0, 1, 5);
         };
         //get / set the state of one row
-        auto addRow = [&](const QString &name, int count, float *color, std::function<int()> get, std::function<void(int)> set)
+        /* (explicit std::function: MSVC refuses an auto lambda here) */
+        std::function<void(const QString&, int, float*, std::function<int()>, std::function<void(int)>)> addPartRow;
+        addPartRow = [this, &row, partsGrid, refresh](const QString &name, int count, float *color, std::function<int()> get, std::function<void(int)> set)
         {
             const int st = get();
             QToolButton *eye = new QToolButton;
@@ -8380,8 +8383,9 @@ void MainWindow::BuildPhysicsTabs()
         for(int p=0; p<RoRPhysicsSim::PartCount; p++)
         {
             if(!partCount.at(p)) continue;
-            addRow(partNames.at(p), partCount.at(p), s->PartColor[p],
-                   [this, p]() { return Physics->PartState[p]; }, [this, p](int k) { Physics->PartState[p] = k; });
+            std::function<int()> get = [this, p]() { return Physics->PartState[p]; };
+            std::function<void(int)> set = [this, p](int k) { Physics->PartState[p] = k; };
+            addPartRow(partNames.at(p), partCount.at(p), s->PartColor[p], get, set);
         }
         QHash<int, int> groupCount;
         for(const PhysNode &n : s->N) if(n.Group >= 0) groupCount[n.Group]++;
@@ -8393,8 +8397,9 @@ void MainWindow::BuildPhysicsTabs()
             {
                 if(!groupCount.value(g)) continue;
                 const QString name = groups.at(g).NodeGroupName.isEmpty() ? tr("group %1").arg(g) : groups.at(g).NodeGroupName;
-                addRow(name, groupCount.value(g), nullptr,
-                       [this, g]() { return Physics->GroupState.value(g, 0); }, [this, g](int k) { Physics->GroupState[g] = k; });
+                std::function<int()> get = [this, g]() { return Physics->GroupState.value(g, 0); };
+                std::function<void(int)> set = [this, g](int k) { Physics->GroupState[g] = k; };
+                addPartRow(name, groupCount.value(g), nullptr, get, set);
             }
         }
         partsBox->setVisible(row > 0);
