@@ -384,6 +384,8 @@ private:
     QLabel *RoRModeChip = nullptr;
     QLabel *RoRBeamLegend = nullptr;       //Beams tab: meaning of the RoR beam options
     void SetRoRMode(bool on);
+    /* Nodes and Beams in one tab "Structure": Select, Nodes, Beams, Transform, then the tool options */
+    void BuildStructureTab();
 
     /* Wheels tab: add RoR wheels and axles by picking nodes */
     QWidget *RoRWheelPanel = nullptr;

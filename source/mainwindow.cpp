@@ -703,6 +703,7 @@ MainWindow::MainWindow(QWidget *parent) :
         ui->label_7grids->show();
         ui->spinBox_grids->show();
     }
+    BuildStructureTab();
     BuildAlignPanel();
     ui->spinBox_grids->setSuffix(" cm");
     ui->spinBox_grids->setToolTip(tr("Grid size: fine grid of the views and step of Snap to grid"));
@@ -3048,6 +3049,14 @@ void MainWindow::on_toolButton_6_clicked()
 /* Turn all tools off except buttoni */
 void MainWindow::ButtsUp(int buttoni)
 {
+    //50: a beam tool was switched on; every other tool ends adding beams
+    if(buttoni != 50)
+        for(QToolButton *bt : { ui->toolButton_8, ui->toolButton_9 })
+            if(bt->isChecked())
+            {
+                bt->setChecked(false);
+                if(bt == ui->toolButton_8) on_toolButton_8_clicked(); else on_toolButton_9_clicked();
+            }
     if(buttoni != 7 && PointerSelectButton)
     {
         PointerSelectButton->setChecked(0);
@@ -6556,6 +6565,8 @@ static QIcon RoRCreateIcon(const QString &name)
         {"cwarn", "p 18 4 33 31 3 31 18 4;l 18 13 18 22;c 18 26 1"},
         {"cinfo", "c 18 18 13;l 18 16 18 26;c 18 11 1"},
         {"chigh", "c 18 18 5;l 18 3 18 9;l 18 27 18 33;l 3 18 9 18;l 27 18 33 18;l 8 8 12 12;l 28 28 24 24;l 28 8 24 12;l 8 28 12 24"},
+        {"spicker", "c 15 15 9;l 22 22 31 31;c 15 15 2"},
+        {"sorg", "c 7 8 2;c 7 18 2;c 7 28 2;l 12 8 30 8;l 12 18 26 18;l 12 28 30 28"},
         {"peye", "p 2 18 10 10 18 7 26 10 34 18 26 26 18 29 10 26 2 18;c 18 18 5"},
         {"phand", "p 11 30 8 20 9 17 12 19 13 22 13 8 15 6 17 8 17 18 17 5 19 3 21 5 21 18 21 7 23 5 25 7 25 19 25 10 27 9 29 11 28 24 24 30 11 30"},
     };
@@ -6914,6 +6925,113 @@ void MainWindow::FinishRoRCreate()
     UndoCheckpoint();
     if(index >= 0) SelectRoRElement(kind, index, false);
     RefreshGLViews();
+}
+
+/* ===== Structure tab: the Nodes and the Beams tab in one =====
+   Groups in the order of the work: Select, Nodes, Beams, Transform; then the
+   options of the active tool (stack), the align tools and the display options. */
+void MainWindow::BuildStructureTab()
+{
+    QWidget *tab = ui->tab;
+    const int bw = 64, bh = 78, gap = 3;
+    int x = 0;
+    auto place = [&](QToolButton *b, const QString &text, const QString &tip = QString())
+    {
+        b->setParent(tab);
+        b->setGeometry(x, 0, bw, bh);
+        b->setIconSize(QSize(40, 40));
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        if(!text.isEmpty()) b->setText(text);
+        if(!tip.isEmpty()) b->setToolTip(tip);
+        b->show();
+        x += bw + gap;
+    };
+    auto stack3 = [&](const QList<QWidget*> &ws, int w)
+    {
+        int y = 0;
+        for(QWidget *wd : ws)
+        {
+            wd->setParent(tab);
+            wd->setGeometry(x, y, w, 24);
+            wd->show();
+            y += 27;
+        }
+        x += w + gap;
+    };
+    int groupStart = 0;
+    auto endGroup = [&](const QString &title)
+    {
+        QLabel *t = new QLabel(title, tab);
+        t->setAlignment(Qt::AlignCenter);
+        t->setStyleSheet("color: #555; border-top: 1px solid #d6d6d6;");
+        t->setGeometry(groupStart, bh + 2, x - gap - groupStart, 16);
+        t->show();
+        QFrame *sep = new QFrame(tab);
+        sep->setFrameShape(QFrame::VLine);
+        sep->setFrameShadow(QFrame::Sunken);
+        sep->setGeometry(x + 2, 2, 3, bh + 14);
+        sep->show();
+        x += 10;
+        groupStart = x;
+    };
+    //Select
+    place(PointerSelectButton, tr("Select"));
+    place(ui->toolButton_6, tr("Rect. Sel."), tr("Rectangle select"));
+    place(ui->toolButton_31, tr("Picker"), tr("Node picker: pick nodes by name or number"));
+    ui->toolButton_31->setIcon(RoRCreateIcon("spicker"));
+    endGroup(tr("Select"));
+    //Nodes
+    place(ui->toolButton, tr("Add"), tr("Add nodes"));
+    place(ui->toolButton_5, tr("Duplicate"), tr("Duplicate the selected nodes"));
+    place(ui->toolButton_7, tr("Delete"), tr("Delete the selected nodes (with their beams)"));
+    stack3({ui->toolButton_16, ui->toolButton_14, ui->toolButton_15}, 64);
+    endGroup(tr("Nodes"));
+    //Beams (from the former Beams tab)
+    place(ui->toolButton_8, tr("Single"), tr("Add single beams: click two nodes"));
+    place(ui->toolButton_9, tr("Chain"), tr("Add beams in a chain: each click connects to the last node"));
+    place(ui->toolButton_10, tr("Delete"), tr("Delete the selected beams"));
+    {
+        QLabel *gl = new QLabel(tr("Group"), tab);
+        gl->setStyleSheet("color: #555;");
+        gl->setGeometry(x, 0, 120, 18);
+        gl->show();
+        ui->comboBox->setParent(tab);
+        ui->comboBox->setGeometry(x, 20, 120, 24);
+        ui->comboBox->setToolTip(tr("Beam group of new beams"));
+        ui->comboBox->show();
+        ui->toolButton_12->setParent(tab);
+        ui->toolButton_12->setGeometry(x, 48, 120, 26);
+        ui->toolButton_12->setText(tr("Assign group"));
+        ui->toolButton_12->setToolTip(tr("Put the selected beams into this group"));
+        ui->toolButton_12->setToolButtonStyle(Qt::ToolButtonTextOnly);
+        ui->toolButton_12->show();
+        x += 120 + gap;
+    }
+    place(ui->toolButton_11, tr("Options"), tr("Options (arguments) of the selected beams"));
+    endGroup(tr("Beams"));
+    //Transform
+    place(ui->toolButton_2, tr("Move"));
+    place(ui->toolButton_3, tr("Scale"));
+    place(ui->toolButton_4, tr("Rotate"));
+    place(ui->toolButton_36, tr("Organize"), tr("Organize nodes"));
+    ui->toolButton_36->setIcon(RoRCreateIcon("sorg"));
+    endGroup(tr("Transform"));
+    //options of the active tool (Move values, Array, Mirror, ...); the align tools
+    //and the display options follow (BuildAlignPanel places them after it)
+    ui->stackedWidget->move(x, -1);
+    ui->frame_2->move(x + 400, ui->frame_2->y());
+    //one tool at a time: a beam tool ends the node tools and the other way round
+    for(QToolButton *bt : { ui->toolButton_8, ui->toolButton_9 })
+        QObject::connect(bt, &QToolButton::clicked, this, [this](bool on) { if(on) { ButtsUp(50); ui->stackedWidget->setCurrentWidget(ui->page_3); } });
+    //the Beams tab is empty now
+    const int b = ui->EditorTab->indexOf(ui->tab_2);
+    if(b >= 0) ui->EditorTab->removeTab(b);
+    const int n = ui->EditorTab->indexOf(ui->tab);
+    if(n >= 0)
+    {
+        ui->EditorTab->setTabText(n, tr("Structure"));
+        ui->EditorTab->setTabToolTip(n, tr("Nodes and beams: select, add, delete, transform"));
+    }
 }
 
 /* ===== Nodes tab: align tools for the 2D views (like the constraints of Creo drawings) =====
