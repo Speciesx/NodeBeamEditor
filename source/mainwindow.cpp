@@ -4947,7 +4947,7 @@ void MainWindow::UpdateRoREngine()
         const bool marked = (DrivetrainHighlight == key);
         box->setStyleSheet(QString("QFrame#dtBlock { background: %1; border: %2; border-radius: 5px; }")
                            .arg(present ? "#ffffff" : "#fbfbfb",
-                                marked ? "2px solid #2f7fc1" : (present ? "1px solid #c9c9c9" : "1px dashed #b5b5b5")));
+                                marked ? "2px solid #2f7fc1" : (present ? "1px solid #c9c9c9" : "1px solid #d4d4d4")));
         QVBoxLayout *bl = new QVBoxLayout(box);
         bl->setContentsMargins(9, 6, 9, 8);
         bl->setSpacing(4);
@@ -5005,7 +5005,7 @@ void MainWindow::UpdateRoREngine()
         if(line < 0)
         {
             le->setPlaceholderText(QString(QChar(0x2013)));
-            le->setStyleSheet("QLineEdit { border: 1px dashed #a9a9a9; background: #ffffff; }");
+            le->setStyleSheet("QLineEdit { border: 1px solid #d0d0d0; background: #fafafa; color: #888; }");
             le->setToolTip(tr("Not in the vehicle - a value typed in adds %1").arg(d.name));
         }
         QWidget *w = le;
@@ -5549,7 +5549,7 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
     }
     row->addSpacing(10);
     QLabel *legend = new QLabel(tr("<span style='color:#2a9d4b'>&#9679;</span> blue: in the vehicle, its value below<br>"
-                                   "<b style='color:#2f7fc1'>+</b> dashed: not in the vehicle - click adds it<br>"
+                                   "<b style='color:#2f7fc1'>+</b> grey: not in the vehicle - click adds it<br>"
                                    "Click: the block in the panel on the left"));
     legend->setStyleSheet("color: #555;");
     row->addWidget(legend);
@@ -5584,7 +5584,7 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
             }
             p.first->setText(tr(d.label.toUtf8().constData()) + "\n" + (line >= 0 ? value : QString("+ ") + tr("add")));
             p.first->setStyleSheet(line >= 0 ? "QToolButton { border: 2px solid #2f7fc1; background: #dbe9f6; color: #1d1d1d; border-radius: 4px; }"
-                                             : "QToolButton { border: 1px dashed #9a9a9a; background: #fafafa; color: #555; border-radius: 4px; }"
+                                             : "QToolButton { border: 1px solid #cdcdcd; background: #fafafa; color: #666; border-radius: 4px; }"
                                                "QToolButton:hover { background: #eef4fb; }");
             p.first->setToolTip(line >= 0 ? tr("%1: %2\nClick: edit in the panel on the left, right click: remove").arg(d.title, nb->RoRLine(line).trimmed())
                                           : tr("%1 is not in the vehicle\nClick: add it with RoR default values").arg(d.title));
@@ -5656,7 +5656,8 @@ QWidget *MainWindow::BuildRoRDisplayPage()
         QGroupBox *box = new QGroupBox(title);
         box->setToolTip(help);
         QGridLayout *grid = new QGridLayout(box);
-        grid->setContentsMargins(6, 0, 6, 0);
+        grid->setContentsMargins(6, 12, 6, 2);   //below the title (it was drawn over the first row)
+        grid->setVerticalSpacing(0);
         grid->setHorizontalSpacing(10);
         grid->setVerticalSpacing(0);
         mainLayout->addWidget(box);
@@ -6204,7 +6205,7 @@ void MainWindow::BuildRoRWheelPanel()
     }
     row->addSpacing(10);
     QLabel *legend = new QLabel(tr("<span style='color:#2a9d4b'>&#9679;</span> blue: in the vehicle, count below<br>"
-                                   "<b style='color:#2f7fc1'>+</b> dashed: missing - click starts picking the nodes<br>"
+                                   "<b style='color:#2f7fc1'>+</b> grey: missing - click starts picking the nodes<br>"
                                    "Click: the block in the panel on the left"));
     legend->setStyleSheet("color: #555;");
     row->addWidget(legend);
@@ -6221,7 +6222,7 @@ void MainWindow::BuildRoRWheelPanel()
             b->setText(sec + "\n" + (n ? what : QString("+ ") + tr("add")));
             b->setStyleSheet(n ? "QToolButton { border: 2px solid #2f7fc1; background: #dbe9f6; color: #1d1d1d; border-radius: 4px; }"
                                  "QToolButton:checked { background: #ffe8a8; }"
-                               : "QToolButton { border: 1px dashed #9a9a9a; background: #fafafa; color: #555; border-radius: 4px; }"
+                               : "QToolButton { border: 1px solid #cdcdcd; background: #fafafa; color: #666; border-radius: 4px; }"
                                  "QToolButton:hover { background: #eef4fb; } QToolButton:checked { background: #ffe8a8; }");
             b->setToolTip(n ? tr("%1 in the vehicle\nClick: the block on the left (add more there)").arg(sec)
                             : (sec == "axles" ? tr("No axles yet\nClick: then click two wheels in the 3D view")
@@ -6391,7 +6392,7 @@ static QVector<QStringList> RoRCreateFields(const QString &tab)
                                      {"turbo_torque", "Turbo torque (Nm)", "430"}, {"turbo_rpm", "Turbo from rpm", "3200"} };
     if(tab == "Hydraulics") return { {"spring", "Spring", "150000"}, {"damp", "Damping", "20000"}, {"short", "Shortbound", "0.3"}, {"long", "Longbound", "0.3"},
                                      {"factor", "Hydro factor", "0.2"}, {"rate", "Command rate", "0.1"}, {"cshort", "Command short", "0.7"}, {"clong", "Command long", "1.3"},
-                                     {"keyS", "Key short (command)", "1"}, {"keyL", "Key long (command)", "2"} };
+                                     {"keyS", "Key short", "1"}, {"keyL", "Key long", "2"} };
     if(tab == "Lights & Sounds") return { {"flaresize", "Flare size", "-1"}, {"sound", "Sound", "tracks/default_diesel"} };
     if(tab == "Hooks & Ropes") return { {"hookrange", "Hook range", "0.4"}, {"tielen", "Tie max length", "1.5"}, {"group", "Ropable group", "-1"} };
     if(tab == "Meshes") return { {"mesh", "Mesh", "MESH.mesh"}, {"material", "Material name", "mymaterial"}, {"texture", "Texture", "mytexture.png"} };
@@ -6613,15 +6614,22 @@ void MainWindow::BuildRoRCreateTabs()
                 QLineEdit *e = new QLineEdit(fields.at(f).at(2));
                 e->setMaximumWidth(fields.at(f).at(2).size() > 8 ? 150 : 80);
                 l->addWidget(lab);
-                l->addWidget(e);
                 if(fields.at(f).at(0).startsWith("key"))
                 {
-                    //the keys RoR uses for this command number
+                    //command number and the keys RoR uses for it, side by side (no third row)
+                    lab->setToolTip(tr("Command number of new commands"));
+                    e->setMaximumWidth(44);
+                    QHBoxLayout *kl = new QHBoxLayout;
+                    kl->setSpacing(4);
                     QLabel *keys = new QLabel(RoRCommandKey(e->text()));
                     keys->setStyleSheet("color: #1f5f99;");
                     QObject::connect(e, &QLineEdit::textChanged, keys, [keys](const QString &t) { keys->setText(RoRCommandKey(t)); });
-                    l->addWidget(keys);
+                    kl->addWidget(e);
+                    kl->addWidget(keys);
+                    kl->addStretch();
+                    l->addLayout(kl);
                 }
+                else l->addWidget(e);
                 grid->addWidget(box, 1 + f/5, f%5);
                 RoRCreateValues.insert(fields.at(f).at(0), e);
             }
@@ -9422,6 +9430,21 @@ static QIcon ViewBarIcon(const QString &kind)
     return QIcon(pm);
 }
 
+/* Frame over the OpenGL view with round corners: the view cannot show
+   through a child widget, so what lies outside the corners is cut away
+   (else the corners are black on Windows) */
+struct RoundedOverlayFrame : public QFrame
+{
+    using QFrame::QFrame;
+    void resizeEvent(QResizeEvent *e) override
+    {
+        QFrame::resizeEvent(e);
+        QPainterPath path;
+        path.addRoundedRect(QRectF(rect()), 5, 5);
+        setMask(QRegion(path.toFillPolygon().toPolygon()));
+    }
+};
+
 void MainWindow::BuildViewBar()
 {
     //settings
@@ -9458,10 +9481,10 @@ void MainWindow::BuildViewBar()
     /* The bar: floats at the top of the 3D view */
     GLWidget *view = glWidgetViews[0];
     view->OverlayTop = 44;
-    QFrame *bar = new QFrame(view);
+    QFrame *bar = new RoundedOverlayFrame(view);
     ViewBar = bar;
     bar->setObjectName("viewBar");
-    bar->setStyleSheet("QFrame#viewBar { background: rgba(247,247,247,235); border: 1px solid #b0b0b0; border-radius: 5px; }"
+    bar->setStyleSheet("QFrame#viewBar { background: #f7f7f7; border: 1px solid #b0b0b0; border-radius: 5px; }"
                        "QToolButton { border: 1px solid #cfcfcf; background: #ffffff; border-radius: 3px; padding: 1px 4px; font-weight: 600; }"
                        "QToolButton:hover { background: #eef4fb; }"
                        "QToolButton:checked { border: 2px solid #2f7fc1; background: #dbe9f6; }"
@@ -10025,7 +10048,7 @@ QWidget *MainWindow::BuildListTopPage(int which)
     }
     row->addSpacing(10);
     QLabel *legend = new QLabel(tr("<span style='color:#2a9d4b'>&#9679;</span> blue: in the vehicle, count / value below<br>"
-                                   "<b style='color:#2f7fc1'>+</b> dashed: missing - click starts picking the nodes<br>"
+                                   "<b style='color:#2f7fc1'>+</b> grey: missing - click starts picking the nodes<br>"
                                    "Click: the block in the panel on the left, right click: more"));
     legend->setStyleSheet("color: #555;");
     row->addWidget(legend);
@@ -10063,7 +10086,7 @@ QWidget *MainWindow::BuildListTopPage(int which)
             const bool present = count > 0;
             p.first->setText(tr(d.label.toUtf8().constData()) + "\n" + (present ? value.trimmed() : QString("+ ") + tr("add")));
             p.first->setStyleSheet(present ? "QToolButton { border: 2px solid #2f7fc1; background: #dbe9f6; color: #1d1d1d; border-radius: 4px; }"
-                                           : "QToolButton { border: 1px dashed #9a9a9a; background: #fafafa; color: #555; border-radius: 4px; }"
+                                           : "QToolButton { border: 1px solid #cdcdcd; background: #fafafa; color: #666; border-radius: 4px; }"
                                              "QToolButton:hover { background: #eef4fb; }");
             p.first->setToolTip(present ? tr("%1 in the vehicle\nClick: the block on the left, right click: add / remove").arg(d.title)
                                         : (d.spec.isEmpty() ? tr("%1: none yet\nClick: the block on the left").arg(d.title)
@@ -10122,7 +10145,7 @@ void MainWindow::UpdateListPanel(int which)
         const bool mark = ListHighlight[which] == d.key;
         if(mark) marked = box;
         box->setStyleSheet(QString("QFrame#lsBlock { background: %1; border: %2; border-radius: 5px; }")
-                           .arg(present ? "#ffffff" : "#fbfbfb", mark ? "2px solid #2f7fc1" : (present ? "1px solid #c9c9c9" : "1px dashed #b5b5b5")));
+                           .arg(present ? "#ffffff" : "#fbfbfb", mark ? "2px solid #2f7fc1" : (present ? "1px solid #c9c9c9" : "1px solid #d4d4d4")));
         QVBoxLayout *bl = new QVBoxLayout(box);
         bl->setContentsMargins(9, 6, 9, 8);
         bl->setSpacing(4);
@@ -10373,7 +10396,7 @@ void MainWindow::UpdateWheelsPanel()
         const bool mark = WheelsHighlight == key;
         if(mark) marked = box;
         box->setStyleSheet(QString("QFrame#whBlock { background: %1; border: %2; border-radius: 5px; }")
-                           .arg(count ? "#ffffff" : "#fbfbfb", mark ? "2px solid #2f7fc1" : (count ? "1px solid #c9c9c9" : "1px dashed #b5b5b5")));
+                           .arg(count ? "#ffffff" : "#fbfbfb", mark ? "2px solid #2f7fc1" : (count ? "1px solid #c9c9c9" : "1px solid #d4d4d4")));
         QVBoxLayout *bl = new QVBoxLayout(box);
         bl->setContentsMargins(9, 6, 9, 8);
         bl->setSpacing(4);
