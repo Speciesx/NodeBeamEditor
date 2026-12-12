@@ -263,6 +263,11 @@ private:
     void BindRoRTexture(const RoRMaterialTexture &t, float alpha);
     void UnbindRoRTexture();
     GLboolean RoRTextureWasOn = GL_FALSE;
+    /* Textures uploaded by this view (image cache key -> GL id). Each image
+       is uploaded once; freed when the vehicle's textures change. */
+    QHash<qint64, GLuint> RoRTexIds;
+    quint32 RoRTexGen = 0;
+    void FreeRoRTextures();
     /* construction planes, rotation centre */
     void DrawWorkPlanes();
     void DrawRotatePivot();

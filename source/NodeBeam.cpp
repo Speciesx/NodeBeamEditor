@@ -1863,6 +1863,7 @@ QString NodeBeam::LoadRoRMeshes(const QStringList &folders)
 {
     RoRMeshes.clear();
     RoRTextures.clear();
+    RoRTexturesGen++;
     QStringList needed;
     for(int i=0; i<RoRExtra.MeshMarkers.size(); i++)
     {
@@ -1947,6 +1948,7 @@ QString NodeBeam::LoadRoRMeshes(const QStringList &folders)
 QString NodeBeam::LoadRoRTextures(const QStringList &roots)
 {
     RoRTextures.clear();
+    RoRTexturesGen++;
     QStringList materials;
     auto need = [&materials](const QString &m) { const QString l = m.trimmed().toLower(); if(!l.isEmpty() && !materials.contains(l)) materials << l; };
     for(auto it = RoRMeshes.constBegin(); it != RoRMeshes.constEnd(); ++it)
@@ -2074,15 +2076,21 @@ QString NodeBeam::LoadRoRTextures(const QStringList &roots)
         }
     }
     int shown = 0;
+    QHash<QString, QImage> opaque;    //texture name -> image without alpha, shared by its materials
     for(auto it = RoRTextures.begin(); it != RoRTextures.end(); ++it)
     {
         const QString tex = it.value().Texture.toLower();
         if(!decoded.contains(tex)) continue;
-        it.value().Image = decoded.value(tex);
         it.value().Source = sources.value(tex);
-        //opaque unless the material lets light through
+        //opaque unless the material lets light through. Materials with the
+        //same texture share one image, so the 3D view uploads it only once.
         if(!it.value().AlphaTest && !it.value().Blend)
-            it.value().Image = it.value().Image.convertToFormat(QImage::Format_RGB32).convertToFormat(QImage::Format_ARGB32);
+        {
+            if(!opaque.contains(tex))
+                opaque.insert(tex, decoded.value(tex).convertToFormat(QImage::Format_RGB32).convertToFormat(QImage::Format_ARGB32));
+            it.value().Image = opaque.value(tex);
+        }
+        else it.value().Image = decoded.value(tex);
         shown++;
     }
     for(auto it = RoRTextures.begin(); it != RoRTextures.end(); )

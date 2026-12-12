@@ -135,6 +135,7 @@ GLWidget::GLWidget(QGLContext *context, QWidget *parent,
 
 GLWidget::~GLWidget()
 {
+    if(!RoRTexIds.isEmpty() && isValid()) { makeCurrent(); FreeRoRTextures(); }
     VAO.release();
     VAO.destroy();
 }
@@ -5170,13 +5171,40 @@ void GLWidget::DrawPhysicsOverlay()
     glPopMatrix();
 }
 
-/* Texture of a RoR material for the next triangles. Qt keeps the texture
-   in the context (by the image's key): uploaded only once. Not flipped:
+#ifndef GL_GENERATE_MIPMAP
+#define GL_GENERATE_MIPMAP 0x8191
+#endif
+
+/* Texture of a RoR material for the next triangles. Uploaded once per image
+   and kept by this view (QGLWidget::bindTexture's cache holds only 64 MB:
+   with many textures it dropped them and uploaded them again every frame,
+   which got slower and slower until the graphics driver reset). Not flipped:
    OGRE's v = 0 is the top row of the image, like the first row uploaded. */
 void GLWidget::BindRoRTexture(const RoRMaterialTexture &t, float alpha)
 {
-    const GLuint id = bindTexture(t.Image, GL_TEXTURE_2D, GL_RGBA,
-                                  QGLContext::LinearFilteringBindOption | QGLContext::MipmapBindOption);
+    if(NBPointer && RoRTexGen != NBPointer->RoRTexturesGen)
+    {
+        FreeRoRTextures();
+        RoRTexGen = NBPointer->RoRTexturesGen;
+    }
+    GLuint id = RoRTexIds.value(t.Image.cacheKey(), 0);
+    if(!id)
+    {
+        QImage img = t.Image.convertToFormat(QImage::Format_RGBA8888);
+        GLint maxSize = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
+        if(maxSize > 0 && (img.width() > maxSize || img.height() > maxSize))
+            img = img.scaled(maxSize, maxSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        glGenTextures(1, &id);
+        glBindTexture(GL_TEXTURE_2D, id);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_GENERATE_MIPMAP, GL_TRUE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, img.width(), img.height(), 0,
+                     GL_RGBA, GL_UNSIGNED_BYTE, img.constBits());
+        RoRTexIds.insert(t.Image.cacheKey(), id);
+    }
     RoRTextureWasOn = glIsEnabled(GL_TEXTURE_2D);
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, id);
@@ -5188,6 +5216,13 @@ void GLWidget::BindRoRTexture(const RoRMaterialTexture &t, float alpha)
         glEnable(GL_ALPHA_TEST);
         glAlphaFunc(GL_GREATER, 0.5f*alpha); //the texture's alpha, times the opacity of the vertices
     }
+}
+
+/* Frees the uploaded textures (context must be current) */
+void GLWidget::FreeRoRTextures()
+{
+    for(GLuint id : RoRTexIds) glDeleteTextures(1, &id);
+    RoRTexIds.clear();
 }
 
 void GLWidget::UnbindRoRTexture()
