@@ -4575,8 +4575,7 @@ void MainWindow::UpdateRoRAll()
     UpdateRoRIssues();
     UpdateRoRInfo();
     UpdateRoREngine();
-    UpdateListPanel(0);
-    UpdateListPanel(1);
+    for(int i=0; i<ListTabCount; i++) UpdateListPanel(i);
     UpdateWheelsPanel();
     UpdateRoRVehicle();
     UpdateSectionUI();
@@ -5641,7 +5640,7 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
         {
             LeftStackWidget->setCurrentWidget(panel);
             if(top == DrivetrainTopPage) UpdateRoREngine();
-            else if(top == ListTopPages[0] || top == ListTopPages[1]) UpdateListPanel(top == ListTopPages[0] ? 0 : 1);
+            else if(ListIndexOfTop(top) >= 0) UpdateListPanel(ListIndexOfTop(top));
             else if(panel == RoRWheelsView) UpdateWheelsPanel();
         }
         //what was lit up belongs to the tab it was clicked in
@@ -5651,12 +5650,13 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
             CurrentNodeBeam->RoRGlowNodes.clear();
             ChecksGlowItem = nullptr;
             if(RoRIssueTree) RoRIssueTree->clearSelection();
-            if(top == ListTopPages[0] || top == ListTopPages[1]) UpdateListPanel(top == ListTopPages[0] ? 0 : 1);
+            if(ListIndexOfTop(top) >= 0) UpdateListPanel(ListIndexOfTop(top));
             RefreshGLViews();
         }
+        bool listShown = false;
+        for(int i=0; i<ListTabCount; i++) if(ListViews[i] && LeftStackWidget->currentWidget() == ListViews[i]) listShown = true;
         if(panel) {}
-        else if(LeftStackWidget->currentWidget() == RoREngineView || LeftStackWidget->currentWidget() == ListViews[0]
-                || LeftStackWidget->currentWidget() == ListViews[1] || LeftStackWidget->currentWidget() == SectionLeftPage
+        else if(LeftStackWidget->currentWidget() == RoREngineView || listShown || LeftStackWidget->currentWidget() == SectionLeftPage
                 || LeftStackWidget->currentWidget() == RoRChecksPage || LeftStackWidget->currentWidget() == RoRWheelsView)
             LeftStackWidget->setCurrentWidget(ui->tabWidget);
     });
@@ -6585,21 +6585,25 @@ static QIcon RoRCreateIcon(const QString &name)
     return QIcon(pm);
 }
 
+static int ListTabIndex(const QString &tab);
+
 void MainWindow::BuildRoRCreateTabs()
 {
     const QVector<RoRCreateSpec> &specs = RoRCreateSpecs();
     const QStringList tabs = {"Drivetrain", "Hydraulics", "Lights & Sounds", "Hooks & Ropes", "Cameras", "Meshes", "Aircraft", "Boat"};
     for(const QString &tab : tabs)
     {
-        if(tab == "Drivetrain" || tab == "Aircraft" || tab == "Boat")
+        if(tab == "Drivetrain" || ListTabIndex(tab) >= 0)
         {
             //what the vehicle has; editing in the panel on the left (no tabs there)
             QWidget *top;
             if(tab == "Drivetrain") top = DrivetrainTopPage = BuildDrivetrainTopPage();
-            else top = BuildListTopPage(tab == "Aircraft" ? 0 : 1);
+            else top = BuildListTopPage(ListTabIndex(tab));
             top->setProperty("rorTab", tab);
             const int at = ui->EditorTab->indexOf(RoRDisplayTab);
-            ui->EditorTab->insertTab(at < 0 ? ui->EditorTab->count() : at, top, tr(tab.toUtf8().constData()));
+            QString title = tr(tab.toUtf8().constData());
+            title.replace("&", "&&");   //"Lights & Sounds": no shortcut letter
+            ui->EditorTab->insertTab(at < 0 ? ui->EditorTab->count() : at, top, title);
             RoRCreatePages.append(top);
             ui->EditorTab->setTabVisible(ui->EditorTab->indexOf(top), RoRMode && RoRVehicleTabMode(tab) > 0);
             continue;
@@ -9919,7 +9923,9 @@ struct ListCol
     QStringList options;
     QString altSection;      //older section with other positions (turboprops)
     int altTok;
+    QString field;           //value for new entries this column gives (RoRCreateFields key)
 };
+/* Nodes column ('n'): tok = number of nodes, width = index of the first node */
 struct ListDef
 {
     QString key, label, title, icon, group, spec;
@@ -9927,11 +9933,20 @@ struct ListDef
     QVector<ListCol> cols;
     int valueTok;            //value shown on the top button (-1: count only)
     QString unit;
+    bool (*match)(const QStringList &tok, const QString &section);   //lines of a shared section (flares, props)
 };
+
+static const QStringList &ListTabNames()
+{
+    static const QStringList n = {"Aircraft", "Boat", "Hydraulics", "Lights & Sounds", "Hooks & Ropes", "Cameras", "Meshes"};
+    return n;
+}
+static QString ListTabName(int which) { return ListTabNames().value(which); }
+static int ListTabIndex(const QString &tab) { return ListTabNames().indexOf(tab); }
 
 static const QVector<ListDef> &ListDefs(int which)
 {
-    static QVector<ListDef> aircraft, boat;
+    static QVector<ListDef> aircraft, boat, hydraulics, lights, hooks, cameras, meshes;
     if(aircraft.isEmpty())
     {
         const QStringList surfaces = {"n (none)", "a (aileron right)", "b (aileron left)", "f (flap)", "e (elevator)", "r (rudder)",
@@ -9958,7 +9973,103 @@ static const QVector<ListDef> &ListDefs(int which)
             {"buoyancy", "Buoyant skin", "Buoyant skin (cab option)", "float", "Buoyancy", "", {}, {}, -1, ""},
         };
     }
-    return which == 0 ? aircraft : boat;
+    if(hydraulics.isEmpty())
+    {
+        typedef QVector<ListCol> C;
+        auto N = [](int count, int first = 0) { return ListCol{"Nodes", count, first, 'n', {}, "", -1, ""}; };
+        auto E = [](const QString &h, int tok, int w = 46, const QString &field = QString(), const QString &alt = QString(), int altTok = -1)
+        { return ListCol{h, tok, w, 'e', {}, alt, altTok, field}; };
+        auto T = [](const QString &h, int tok, int w = 90, const QString &field = QString(), const QString &alt = QString(), int altTok = -1)
+        { return ListCol{h, tok, w, 't', {}, alt, altTok, field}; };
+        //flare type: 6th value (flares) or 7th (flares2)
+        auto flareType = [](const QStringList &t, const QString &sec) { const QString v = t.value(sec == "flares2" ? 6 : 5); return v.isEmpty() ? QString("f") : v; };
+        static auto flareTypeS = flareType;
+        hydraulics = {
+            {"shocks", "shocks", "Shocks", "spring", "Suspension", "shocks", {"shocks"},
+             C{N(2), E("Spring", 2, 54, "spring"), E("Damping", 3, 46, "damp"), E("Short", 4, 34, "short"), E("Long", 5, 34, "long"),
+               E("Precomp", 6, 34), T("Options", 7, 40)}, -1, "", nullptr},
+            {"shocks2", "shocks2", "Shocks2 (in / out)", "spring2", "Suspension", "shocks2", {"shocks2"},
+             C{N(2), E("Spring in", 2, 54, "spring"), E("Damp in", 3, 46, "damp"), E("Spring out", 6, 54), E("Damp out", 7, 46),
+               E("Short", 10, 34, "short"), E("Long", 11, 34, "long"), E("Precomp", 12, 34)}, -1, "", nullptr},
+            {"shocks3", "shocks3", "Shocks3 (slow / fast)", "spring3", "Suspension", "shocks3", {"shocks3"},
+             C{N(2), E("Spring in", 2, 54, "spring"), E("Damp in", 3, 46, "damp"), E("Spring out", 7, 54), E("Damp out", 8, 46),
+               E("Short", 12, 34, "short"), E("Long", 13, 34, "long")}, -1, "", nullptr},
+            {"hydros", "hydros", "Hydros (steering)", "hydro", "Hydraulics", "hydros", {"hydros"},
+             C{N(2), E("Factor", 2, 50, "factor"), T("Options", 3, 40)}, -1, "", nullptr},
+            {"commands", "commands2", "Commands", "command", "Hydraulics", "commands2", {"commands2", "commands"},
+             C{N(2), E("Rate short", 2, 40, "rate", "commands", 2), E("Rate long", 3, 40, "", "commands", 2),
+               E("Short", 4, 34, "cshort", "commands", 3), E("Long", 5, 34, "clong", "commands", 4),
+               E("Key short", 6, 30, "keyS", "commands", 5), E("Key long", 7, 30, "keyL", "commands", 6), T("Options", 8, 40, "", "commands", 7)}, -1, "", nullptr},
+            {"animators", "animators", "Animators", "anim", "Hydraulics", "animators", {"animators"},
+             C{N(2), E("Factor", 2, 50), T("Option", 3, 70)}, -1, "", nullptr},
+            {"rotators", "rotators", "Rotators", "rotator", "Other", "rotators", {"rotators", "rotators2"},
+             C{N(10), E("Rate", 10, 40, "rate"), E("Key left", 11, 30, "keyS"), E("Key right", 12, 30, "keyL")}, -1, "", nullptr},
+            {"triggers", "triggers", "Triggers", "trigger", "Other", "triggers", {"triggers"},
+             C{N(2), E("Contract", 2, 40), E("Expand", 3, 40), E("Key short", 4, 30, "keyS"), E("Key long", 5, 30, "keyL"), T("Options", 6, 40)}, -1, "", nullptr},
+        };
+        auto light = [&](const QString &key, const QString &label, const QString &title, const QString &spec, bool (*m)(const QStringList &, const QString &))
+        {
+            return ListDef{key, label, title, "flare", "Lights", spec, {"flares", "flares2"},
+                           C{N(3), E("Offset X", 3, 40), E("Offset Y", 4, 40), E("Size", 8, 34, "flaresize", "flares2", 9),
+                             T("Material", 9, 90, "", "flares2", 10)}, -1, "", m};
+        };
+        lights = {
+            light("headlight", "Headlight", "Headlights", "headlight", [](const QStringList &t, const QString &s) { return flareTypeS(t, s) == "f"; }),
+            light("brake", "Brake light", "Brake lights", "brake light", [](const QStringList &t, const QString &s) { return flareTypeS(t, s) == "b"; }),
+            light("blinkl", "Left blinker", "Left blinkers", "left blinker", [](const QStringList &t, const QString &s) { return flareTypeS(t, s) == "l"; }),
+            light("blinkr", "Right blinker", "Right blinkers", "right blinker", [](const QStringList &t, const QString &s) { return flareTypeS(t, s) == "r"; }),
+            light("reverse", "Reverse", "Reverse lights", "reverse", [](const QStringList &t, const QString &s) { return flareTypeS(t, s) == "R"; }),
+            {"otherlights", "Other lights", "Other lights (user, ...)", "flare", "Lights", "", {"flares", "flares2"},
+             C{N(3), T("Type", 5, 30, "", "flares2", 6), E("Control", 6, 30, "", "flares2", 7), E("Size", 8, 34, "", "flares2", 9)}, -1, "",
+             [](const QStringList &t, const QString &s) { const QString v = flareTypeS(t, s); return v != "f" && v != "b" && v != "l" && v != "r" && v != "R"; }},
+            {"beacon", "Beacon", "Beacons (props)", "beacon", "Lights", "beacon", {"props"},
+             C{N(3), E("Offset X", 3, 40), E("Offset Y", 4, 40), E("Offset Z", 5, 40)}, -1, "",
+             [](const QStringList &t, const QString &) { return t.value(9).toLower().startsWith("beacon"); }},
+            {"exhausts", "Exhaust", "Exhausts", "exhaust", "Effects", "exhaust", {"exhausts"},
+             C{N(2), E("Factor", 2, 40), T("Material", 3, 120)}, -1, "", nullptr},
+            {"particles", "Particles", "Particles", "particles", "Effects", "particles", {"particles"},
+             C{N(2), T("System", 2, 160)}, -1, "", nullptr},
+            {"sounds", "Sound", "Sounds", "sound", "Sound", "sound", {"soundsources", "soundsources2"},
+             C{N(1), T("Sound", 1, 170, "sound", "soundsources2", 2)}, -1, "", nullptr},
+        };
+        hooks = {
+            {"hooks", "Hook", "Hooks", "hook", "Pulling", "hook", {"hooks"}, C{N(1), T("Option", 1, 80), T("Value", 2, 60)}, -1, "", nullptr},
+            {"ties", "Tie", "Ties", "tie", "Pulling", "tie", {"ties"},
+             C{N(1), E("Max length", 1, 40, "tielen"), E("Rate", 2, 36), E("Short", 3, 34), E("Long", 4, 34), E("Group", 7, 30)}, -1, "", nullptr},
+            {"ropes", "Rope", "Ropes", "rope", "Pulling", "rope", {"ropes"}, C{N(2), T("Options", 2, 40)}, -1, "", nullptr},
+            {"ropables", "Ropable", "Ropables", "ropable", "Pulling", "ropable", {"ropables"}, C{N(1), E("Group", 1, 30, "group"), E("Multi lock", 2, 30)}, -1, "", nullptr},
+            {"slidenodes", "Slide node", "Slide nodes", "slide", "Guiding", "slidenode", {"slidenodes"}, C{N(1)}, -1, "", nullptr},
+            {"railgroups", "Rail group", "Rail groups", "rail", "Guiding", "railgroup", {"railgroups"}, C{N(60, 1), T("ID", 0, 40)}, -1, "", nullptr},
+            {"lockgroups", "Lock group", "Lock groups", "lock", "Other", "lockgroup", {"lockgroups"}, C{N(60, 1), T("ID", 0, 40)}, -1, "", nullptr},
+            {"fixes", "Fix", "Fixed nodes", "fix", "Other", "fix", {"fixes"}, C{N(1)}, -1, "", nullptr},
+        };
+        cameras = {
+            {"cameras", "Camera", "Cameras (center, back, left)", "camera", "Vehicle", "camera", {"cameras"}, C{N(3)}, -1, "", nullptr},
+            {"cinecam", "Cinecam", "Cinecams", "cinecam", "Vehicle", "cinecam", {"cinecam"},
+             C{N(8, 3), E("X", 0, 40), E("Y", 1, 40), E("Z", 2, 40), E("Spring", 11, 46), E("Damping", 12, 46)}, -1, "", nullptr},
+            {"extcamera", "Ext. camera", "External camera", "extcam", "Extra", "extcamera", {"@extcamera"},
+             C{T("Mode", 1, 70), T("Node", 2, 40)}, -1, "", nullptr},
+            {"videocamera", "Video camera", "Video cameras", "video", "Extra", "videocam", {"videocamera"},
+             C{N(3), E("FOV", 11, 34), E("Width", 12, 40), E("Height", 13, 40), T("Material", 18, 80)}, -1, "", nullptr},
+            {"camerarail", "Camera rail", "Camera rail", "camrail", "Extra", "camerarail", {"camerarail"}, C{N(1)}, -1, "", nullptr},
+        };
+        meshes = {
+            {"props", "Prop", "Props", "prop", "Parts", "prop", {"props"},
+             C{N(3), E("Off X", 3, 36), E("Off Y", 4, 36), E("Off Z", 5, 36), E("Rot X", 6, 30), E("Rot Y", 7, 30), E("Rot Z", 8, 30), T("Mesh", 9, 110, "mesh")}, -1, "",
+             [](const QStringList &t, const QString &) { const QString m = t.value(9).toLower(); return !m.startsWith("beacon") && !m.contains("dashboard"); }},
+            {"flexbodies", "Flexbody", "Flexbodies", "flexbody", "Parts", "flexbody", {"flexbodies"},
+             C{N(3), E("Off X", 3, 36), E("Off Y", 4, 36), E("Off Z", 5, 36), E("Rot X", 6, 30), E("Rot Y", 7, 30), E("Rot Z", 8, 30), T("Mesh", 9, 110, "mesh")}, -1, "",
+             [](const QStringList &t, const QString &) { return !t.value(0).toLower().startsWith("forset") && t.size() >= 10; }},
+            {"dashboard", "Dashboard", "Dashboard (props)", "dash", "Parts", "dashboard", {"props"},
+             C{N(3), E("Off X", 3, 36), E("Off Y", 4, 36), E("Off Z", 5, 36)}, -1, "",
+             [](const QStringList &t, const QString &) { return t.value(9).toLower().contains("dashboard"); }},
+            {"materials", "Material", "Managed materials", "material", "Material", "material", {"managedmaterials"},
+             C{T("Name", 0, 110, "material"), T("Type", 1, 120), T("Texture", 2, 110, "texture")}, -1, "", nullptr},
+            {"cab", "Skin (cab)", "Skin triangles (cab)", "cab", "Skin", "cab", {"cab"}, C{}, -1, "", nullptr},
+        };
+    }
+    static const QVector<ListDef> *all[] = { &aircraft, &boat, &hydraulics, &lights, &hooks, &cameras, &meshes };
+    return *all[qBound(0, which, 6)];
 }
 
 static const ListDef &ListDefOf(int which, const QString &key)
@@ -9968,12 +10079,28 @@ static const ListDef &ListDefOf(int which, const QString &key)
     return d.first();
 }
 
-/* Lines of an entry type: (line, section) in file order */
+/* Lines of an entry type: (line, section) in file order; "@name" is a directive */
 static QVector<QPair<int, QString>> ListLines(NodeBeam *nb, const ListDef &d)
 {
     QVector<QPair<int, QString>> out;
     for(const QString &sec : d.sections)
-        for(int l : nb->RoRSectionLineNumbers(sec)) out << qMakePair(l, sec);
+    {
+        if(sec.startsWith('@'))
+        {
+            const int l = nb->RoRFindDirective(sec.mid(1));
+            if(l >= 0) out << qMakePair(l, sec);
+            continue;
+        }
+        for(int l : nb->RoRSectionLineNumbers(sec))
+        {
+            if(d.match)
+            {
+                const QStringList tok = RoRTokenize(nb->RoRLine(l)).tok;
+                if(tok.isEmpty() || !d.match(tok, sec)) continue;
+            }
+            out << qMakePair(l, sec);
+        }
+    }
     std::sort(out.begin(), out.end());
     return out;
 }
@@ -9994,6 +10121,13 @@ static int ListSpecIndex(const QString &tab, const QString &label)
     return -1;
 }
 
+int MainWindow::ListIndexOfTop(QWidget *top) const
+{
+    if(!top) return -1;
+    for(int i=0; i<ListTabCount; i++) if(ListTopPages[i] == top) return i;
+    return -1;
+}
+
 QWidget *MainWindow::LeftPanelOfTop(QWidget *top) const
 {
     if(!top) return nullptr;
@@ -10001,13 +10135,14 @@ QWidget *MainWindow::LeftPanelOfTop(QWidget *top) const
     if(top == SectionTopPage) return SectionLeftPage;
     if(top == ChecksTopPage) return RoRChecksPage;
     if(top == ui->tab_4 && RoRMode) return RoRWheelsView;   //Wheels in RoR mode
-    for(int i=0; i<2; i++) if(top == ListTopPages[i]) return ListViews[i];
+    const int list = ListIndexOfTop(top);
+    if(list >= 0) return ListViews[list];
     return nullptr;
 }
 
 QWidget *MainWindow::BuildListTopPage(int which)
 {
-    const QString tab = which == 0 ? "Aircraft" : "Boat";
+    const QString tab = ListTabName(which);
     /* the panel on the left */
     ListViews[which] = new QScrollArea;
     ListViews[which]->setWidgetResizable(true);
@@ -10132,6 +10267,7 @@ QWidget *MainWindow::BuildListTopPage(int which)
                 else value = QString::number(count);
             }
             const bool present = count > 0;
+            if(d.key == "otherlights") p.first->setVisible(present);   //cannot be added here
             p.first->setText(tr(d.label.toUtf8().constData()) + "\n" + (present ? value.trimmed() : QString("+ ") + tr("add")));
             p.first->setStyleSheet(present ? "QToolButton { border: 2px solid #2f7fc1; background: #dbe9f6; color: #1d1d1d; border-radius: 4px; }"
                                            : "QToolButton { border: 1px solid #cdcdcd; background: #fafafa; color: #666; border-radius: 4px; }"
@@ -10147,7 +10283,7 @@ QWidget *MainWindow::BuildListTopPage(int which)
 void MainWindow::ShowListBlock(int which, const QString &key)
 {
     ListHighlight[which] = key;
-    setProperty(which == 0 ? "listScroll0" : "listScroll1", true);
+    setProperty(QString("listScroll%1").arg(which).toLatin1().constData(), true);
     QWidget *top = ListTopPages[which];
     if(top && ui->EditorTab->currentWidget() != top)
     {
@@ -10165,7 +10301,7 @@ void MainWindow::UpdateListPanel(int which)
     //only while it is shown (cheap otherwise)
     if(!LeftStackWidget || LeftStackWidget->currentWidget() != view) return;
     NodeBeam *nb = CurrentNodeBeam;
-    const QString tab = which == 0 ? "Aircraft" : "Boat";
+    const QString tab = ListTabName(which);
     const int scroll = view->verticalScrollBar()->value();
     QWidget *page = new QWidget;
     QVBoxLayout *v = new QVBoxLayout(page);
@@ -10182,12 +10318,16 @@ void MainWindow::UpdateListPanel(int which)
     }
     auto refresh = [this]() { QTimer::singleShot(0, this, [this]() { UpdateRoRAll(); RefreshGLViews(); UndoCheckpoint(); }); };
     QFrame *marked = nullptr;
+    int shownBlocks = 0;
     for(const ListDef &d : ListDefs(which))
     {
         const bool buoy = d.key == "buoyancy";
         const auto lines = buoy ? QVector<QPair<int, QString>>() : ListLines(nb, d);
         const int buoyant = buoy ? BuoyantTriangles(nb) : 0;
         const bool present = buoy ? buoyant > 0 : !lines.isEmpty();
+        //Hydraulics ... Meshes: a missing type only after its button was clicked
+        if(which >= 2 && !present && ListHighlight[which] != d.key) continue;
+        shownBlocks++;
         QFrame *box = new QFrame;
         box->setObjectName("lsBlock");
         const bool mark = ListHighlight[which] == d.key;
@@ -10252,6 +10392,26 @@ void MainWindow::UpdateListPanel(int which)
             v->addWidget(box);
             continue;
         }
+        if(d.cols.isEmpty())   //skin: too many lines for a table
+        {
+            QLabel *info = new QLabel(tr("%1 skin triangles. Options of the triangles: Beams and Boat tab; the triangles are drawn in the 3D view.").arg(lines.size()));
+            info->setWordWrap(true);
+            info->setStyleSheet("color: #555;");
+            bl->addWidget(info);
+            QHBoxLayout *ab = new QHBoxLayout;
+            QPushButton *add = new QPushButton(tr("+ Triangle (pick 3 nodes)"));
+            ab->addWidget(add);
+            ab->addStretch();
+            bl->addLayout(ab);
+            const QString key = d.key;
+            QObject::connect(add, &QPushButton::clicked, this, [this, which, key, tab]()
+            {
+                ListHighlight[which] = key;
+                StartRoRCreate(ListSpecIndex(tab, ListDefOf(which, key).spec));
+            });
+            v->addWidget(box);
+            continue;
+        }
         QGridLayout *g = new QGridLayout;
         g->setHorizontalSpacing(6);
         g->setVerticalSpacing(3);
@@ -10273,7 +10433,9 @@ void MainWindow::UpdateListPanel(int which)
             num->setChecked(nb->RoRGlowLine == line);
             num->setToolTip(tr("Light it up in 3D and select its nodes (line %1); click again: off").arg(line + 1));
             g->addWidget(num, r + 1, 0);
-            int nodeCount = 0;
+            int nodeCount = 0, nodeFirst = 0;
+            num->setToolTip(tr("Line %1: %2").arg(line + 1).arg(nb->RoRLine(line).trimmed()));
+            QVector<QPair<QString, QString>> newValues;   //values for new entries from this row
             for(int c=0; c<d.cols.size(); c++)
             {
                 const ListCol &col = d.cols.at(c);
@@ -10281,12 +10443,14 @@ void MainWindow::UpdateListPanel(int which)
                 {
                     //nodes: in the tooltip of the number (keeps the table narrow)
                     nodeCount = col.tok;
+                    nodeFirst = col.width;
                     num->setToolTip(tr("Nodes: %1\nClick: light it up in 3D and select its nodes (line %2); again: off")
-                                    .arg(tok.mid(0, col.tok).join(", ")).arg(line + 1));
+                                    .arg(tok.mid(nodeFirst, col.tok).join(", ")).arg(line + 1));
                     continue;
                 }
                 const int k = (!col.altSection.isEmpty() && col.altSection == sec && col.altTok >= 0) ? col.altTok : col.tok;
                 const QString value = tok.value(k);
+                if(!col.field.isEmpty() && !value.isEmpty()) newValues << qMakePair(col.field, value);
                 auto store = [this, line, k, value, refresh](const QString &text) -> bool
                 {
                     const QString t = text.trimmed();
@@ -10329,11 +10493,14 @@ void MainWindow::UpdateListPanel(int which)
                     g->addWidget(le, r + 1, c + 2);
                 }
             }
-            //select the nodes of the row
-            const QStringList nodes = tok.mid(0, nodeCount);
-            QObject::connect(num, &QToolButton::clicked, this, [this, nodes, line, which]()
+            //select the nodes of the row (only node names: rail groups list "up to 60")
+            QStringList nodes;
+            for(QString n : tok.mid(nodeFirst, nodeCount)) { if(n.startsWith('-')) n.remove(0, 1); if(!n.isEmpty()) nodes << n; }
+            QObject::connect(num, &QToolButton::clicked, this, [this, nodes, line, which, newValues]()
             {
                 NodeBeam *nb = CurrentNodeBeam;
+                //new entries take the values of this row
+                for(const auto &f : newValues) if(QLineEdit *e = RoRCreateValues.value(f.first)) e->setText(f.second);
                 //light it up in 3D (click again: off)
                 const bool off = nb->RoRGlowLine == line;
                 nb->RoRGlowLine = off ? -1 : line;
@@ -10356,20 +10523,31 @@ void MainWindow::UpdateListPanel(int which)
             del->setFixedSize(24, 24);
             del->setToolTip(tr("Remove this line (Undo: Ctrl+Z)"));
             g->addWidget(del, r + 1, 1);   //next to the number: always in view
-            QObject::connect(del, &QToolButton::clicked, this, [this, line]()
+            const bool withForset = sec == "flexbodies";
+            QObject::connect(del, &QToolButton::clicked, this, [this, line, withForset]()
             {
                 CurrentNodeBeam->RoRGlowLine = -1;
                 CurrentNodeBeam->RoRGlowNodes.clear();
-                CurrentNodeBeam->RoRRemoveLines(QVector<int>() << line);
+                QVector<int> rm = QVector<int>() << line;
+                //a flexbody goes with its forset line
+                if(withForset && CurrentNodeBeam->RoRLine(line + 1).trimmed().toLower().startsWith("forset")) rm << line + 1;
+                CurrentNodeBeam->RoRRemoveLines(rm);
                 QTimer::singleShot(0, this, [this]() { UpdateRoRAll(); RefreshGLViews(); UndoCheckpoint(); });
             });
         }
         g->setColumnStretch(d.cols.size() + 3, 1);
         bl->addLayout(g);
+        if(d.spec.isEmpty() || ListSpecIndex(tab, d.spec) < 0)   //no way to add it here (other lights)
+        {
+            g->setColumnStretch(d.cols.size() + 3, 1);
+            v->addWidget(box);
+            continue;
+        }
         QHBoxLayout *ab = new QHBoxLayout;
         const RoRCreateSpec spec = RoRCreateSpecs().value(ListSpecIndex(tab, d.spec));
-        QPushButton *add = new QPushButton(tr("+ Add (pick %1 nodes)").arg(spec.steps.size()));
-        add->setToolTip(spec.tip + "\n" + tr("Click: %1").arg(spec.steps.join(", ")));
+        QPushButton *add = new QPushButton(spec.steps.isEmpty() ? tr("+ Add") : spec.steps.size() == 1 ? tr("+ Add (pick 1 node)")
+                                                                : tr("+ Add (pick %1 nodes)").arg(spec.steps.size()));
+        add->setToolTip(spec.tip + (spec.steps.isEmpty() ? QString() : "\n" + tr("Click: %1").arg(spec.steps.join(", "))));
         ab->addWidget(add);
         ab->addStretch();
         bl->addLayout(ab);
@@ -10380,6 +10558,13 @@ void MainWindow::UpdateListPanel(int which)
             StartRoRCreate(ListSpecIndex(tab, ListDefOf(which, key).spec));
         });
         v->addWidget(box);
+    }
+    if(!shownBlocks)
+    {
+        QLabel *l = new QLabel(tr("The vehicle has none of these yet.\n\nClick a type above, then the nodes in the 3D view."));
+        l->setWordWrap(true);
+        l->setStyleSheet("color: #555;");
+        v->addWidget(l);
     }
     v->addStretch();
     view->setWidget(page);
@@ -10396,7 +10581,8 @@ void MainWindow::UpdateListPanel(int which)
         splitter->setSizes(QList<int>() << want << total - want);
     });
     view->verticalScrollBar()->setValue(scroll);
-    const char *prop = which == 0 ? "listScroll0" : "listScroll1";
+    const QByteArray propName = QString("listScroll%1").arg(which).toLatin1();
+    const char *prop = propName.constData();
     if(property(prop).toBool() && marked)
     {
         setProperty(prop, false);

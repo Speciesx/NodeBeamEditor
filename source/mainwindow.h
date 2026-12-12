@@ -333,9 +333,13 @@ private:
     void AddRecentFile(const QString &fileName);      //recently opened (10)
     void OpenRecentFile(const QString &path);
     /* Aircraft (0) and Boat (1): top tab with what the vehicle has, panel on the left */
-    QWidget *ListTopPages[2] = { nullptr, nullptr };
-    QScrollArea *ListViews[2] = { nullptr, nullptr };
-    QString ListHighlight[2];
+    /* Tabs on top with a list panel on the left, like Drivetrain:
+       0 Aircraft, 1 Boat, 2 Hydraulics, 3 Lights & Sounds, 4 Hooks & Ropes, 5 Cameras, 6 Meshes */
+    enum { ListTabCount = 7 };
+    QWidget *ListTopPages[ListTabCount] = {};
+    QScrollArea *ListViews[ListTabCount] = {};
+    QString ListHighlight[ListTabCount];
+    int ListIndexOfTop(QWidget *top) const;
     QWidget *BuildListTopPage(int which);
     void UpdateListPanel(int which);
     void ShowListBlock(int which, const QString &key);
