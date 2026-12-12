@@ -6012,8 +6012,10 @@ void MainWindow::FinishRoRCreate()
     switch(s.mode)
     {
     case 'D':
-        if(nb->RoRFindDirective(s.section) >= 0) { fail(tr("%1 is already in the file (edit it in the text)").arg(s.section)); return; }
-        at = nb->RoRInsertDirective(fill(s.tmpl), false, false);
+        //already in the file: the line gets the new values (speedlimiter, ABS, ...)
+        at = nb->RoRFindDirective(s.section);
+        if(at >= 0) nb->RoRReplaceLine(at, fill(s.tmpl), false);
+        else at = nb->RoRInsertDirective(fill(s.tmpl), false, false);
         break;
     case 'O':
     case 'I':
@@ -7953,6 +7955,7 @@ void MainWindow::BuildPhysicsTabs()
     for(const Gm &g : gms)
         ground->addItem(QString("%1 (%2 / %3)").arg(tr(g.name)).arg(g.ms).arg(g.mc), QVariantList() << g.ms << g.mc << g.va << g.vs << g.t2);
     QLineEdit *gap = new QLineEdit("0.05");
+    gap->setToolTip(tr("Height above the ground at the start, 0 - 10 m"));
     QLineEdit *quiet = new QLineEdit("5");
     env->addWidget(new QLabel(tr("Gravity")), 0, 0); env->addWidget(gravity, 0, 1); env->addWidget(new QLabel("m/s²"), 0, 2);
     env->addWidget(new QLabel(tr("Ground")), 1, 0); env->addWidget(ground, 1, 1, 1, 2);
@@ -8055,7 +8058,7 @@ void MainWindow::BuildPhysicsTabs()
     };
     auto ensure = [this, applySettings, gap]() -> bool
     {
-        Physics->Gap = qBound(0.0f, gap->text().toFloat(), 2.0f);
+        Physics->Gap = qBound(0.0f, gap->text().toFloat(), 10.0f);
         if(!Physics->Valid && !PhysicsBuild()) return false;
         applySettings();
         return true;
@@ -8238,14 +8241,14 @@ void MainWindow::BuildPhysicsTabs()
     });
     QObject::connect(buttons["reset"], &QToolButton::clicked, this, [this, applySettings, gap, refresh]()
     {
-        Physics->Gap = qBound(0.0f, gap->text().toFloat(), 2.0f);
+        Physics->Gap = qBound(0.0f, gap->text().toFloat(), 10.0f);
         PhysicsBuild();
         applySettings();
         refresh();
     });
     QObject::connect(buttons["rest"], &QToolButton::clicked, this, [this, applySettings, gap, run, refresh]()
     {
-        Physics->Gap = qBound(0.0f, gap->text().toFloat(), 2.0f);
+        Physics->Gap = qBound(0.0f, gap->text().toFloat(), 10.0f);
         if(!PhysicsBuild()) { refresh(); return; }
         applySettings();
         run(2);
