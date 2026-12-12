@@ -8569,8 +8569,8 @@ void MainWindow::BuildPhysicsTabs()
         tool("reset", tr("Reset"), "preset", tr("Back to the editor geometry"), false) });
     group(tr("Test"), {
         tool("rest", tr("Rest position"), "prest", tr("Put the vehicle on the ground and let it settle: sag of the shocks under its own weight"), false),
-        tool("lift", tr("Lift"), "plift", tr("Lift the vehicle (whole or at the crane node) until its lowest point is at the height in the Lift section"), false),
-        tool("drop", tr("Drop"), "pdrop", tr("Drop from the height in the Lift section (lowest point above the ground); after Lift: let go"), false),
+        tool("lift", tr("Lift"), "plift", tr("Lift the vehicle (whole or at the crane node) until its lowest point is at the height above ground (Environment)"), false),
+        tool("drop", tr("Drop"), "pdrop", tr("Drop from the height above ground (Environment, lowest point); after Lift: let go"), false),
         tool("crane", tr("Crane at node"), "pcrane", tr("Choose the node the crane holds: click it in the 3D view"), false),
         tool("hand", tr("Hand"), "phand", tr("Grab a node of the vehicle with the mouse and pull it while the simulation runs"), true) });
     group(tr("Display"), {
@@ -8652,12 +8652,15 @@ void MainWindow::BuildPhysicsTabs()
                        {"snow", 0.65f, 0.4f, 2, 6, 0.004f}, {"metal", 0.7f, 0.4f, 3, 3, 0.001f}, {"ice", 0.3f, 0.2f, 1, 3, 0.0001f} };
     for(const Gm &g : gms)
         ground->addItem(QString("%1 (%2 / %3)").arg(tr(g.name)).arg(g.ms).arg(g.mc), QVariantList() << g.ms << g.mc << g.va << g.vs << g.t2);
-    QLineEdit *gap = new QLineEdit("0.05");
-    gap->setToolTip(tr("Height above the ground at the start, 0 - 10 m"));
+    //one height for Start, Reset, Lift and Drop (the start height did not reach a running simulation)
+    QLineEdit *height = new QLineEdit("0.30");
+    height->setToolTip(tr("Lowest point of the vehicle this high above the ground (0 - 20 m):\n"
+                          "Start, Reset, Lift and Drop. While the simulation runs, Enter puts the vehicle\n"
+                          "this high at once and lets it fall."));
     QLineEdit *quiet = new QLineEdit("5");
     env->addWidget(new QLabel(tr("Gravity")), 0, 0); env->addWidget(gravity, 0, 1); env->addWidget(new QLabel("m/s²"), 0, 2);
     env->addWidget(new QLabel(tr("Ground")), 1, 0); env->addWidget(ground, 1, 1, 1, 2);
-    env->addWidget(new QLabel(tr("Start above ground (Start, Reset)")), 2, 0); env->addWidget(gap, 2, 1); env->addWidget(new QLabel("m"), 2, 2);
+    env->addWidget(new QLabel(tr("Height above ground")), 2, 0); env->addWidget(height, 2, 1); env->addWidget(new QLabel("m"), 2, 2);
     env->addWidget(new QLabel(tr("Time step (like RoR, 2000 Hz)")), 3, 0); env->addWidget(new QLabel("0.5 ms"), 3, 1);
     env->addWidget(new QLabel(tr("At rest below")), 4, 0); env->addWidget(quiet, 4, 1); env->addWidget(new QLabel("mm/s"), 4, 2);
     lv->addLayout(env);
@@ -8696,14 +8699,13 @@ void MainWindow::BuildPhysicsTabs()
     QGridLayout *lg = new QGridLayout;
     QLineEdit *craneNode = new QLineEdit;
     QPushButton *pick = new QPushButton(QString(QChar(0x25CE)) + " " + tr("pick"));
-    QLineEdit *height = new QLineEdit("0.50");
     QComboBox *rope = new QComboBox;
     rope->addItem(tr("soft (0.5 MN/m)"), 500000.0);
     rope->addItem(tr("hard (5 MN/m)"), 5000000.0);
     lg->addWidget(new QLabel(tr("Node")), 0, 0); lg->addWidget(craneNode, 0, 1); lg->addWidget(pick, 0, 2);
-    height->setToolTip(tr("Lift and Drop: the lowest point of the vehicle this high above the ground (0 - 20 m)"));
-    lg->addWidget(new QLabel(tr("Height (lift, drop)")), 1, 0); lg->addWidget(height, 1, 1); lg->addWidget(new QLabel("m"), 1, 2);
-    lg->addWidget(new QLabel(tr("Rope")), 2, 0); lg->addWidget(rope, 2, 1, 1, 2);
+    lg->addWidget(new QLabel(tr("Rope")), 1, 0); lg->addWidget(rope, 1, 1, 1, 2);
+    QLabel *liftHint = new QLabel(tr("<small>Up to the height above ground (Environment).</small>"));
+    lg->addWidget(liftHint, 2, 0, 1, 3);
     lv->addLayout(lg);
     QHBoxLayout *lb = new QHBoxLayout;
     QPushButton *liftButton = new QPushButton(tr("Lift"));
@@ -8755,9 +8757,9 @@ void MainWindow::BuildPhysicsTabs()
         Physics->LiftHeight = qBound(0.0f, height->text().toFloat(), 20.0f);
         Physics->RopeK = float(rope->currentData().toDouble());
     };
-    auto ensure = [this, applySettings, gap]() -> bool
+    auto ensure = [this, applySettings, height]() -> bool
     {
-        Physics->Gap = qBound(0.0f, gap->text().toFloat(), 10.0f);
+        Physics->Gap = qBound(0.0f, height->text().toFloat(), 20.0f);
         if(!Physics->Valid && !PhysicsBuild()) return false;
         applySettings();
         return true;
@@ -8938,9 +8940,9 @@ void MainWindow::BuildPhysicsTabs()
         Physics->Run(20, quietSpeed());
         refresh();
     });
-    QObject::connect(buttons["reset"], &QToolButton::clicked, this, [this, applySettings, gap, refresh]()
+    QObject::connect(buttons["reset"], &QToolButton::clicked, this, [this, applySettings, height, refresh]()
     {
-        Physics->Gap = qBound(0.0f, gap->text().toFloat(), 10.0f);
+        Physics->Gap = qBound(0.0f, height->text().toFloat(), 20.0f);
         PhysicsBuild();
         applySettings();
         refresh();
@@ -9096,7 +9098,17 @@ void MainWindow::BuildPhysicsTabs()
         refresh();
     });
     QObject::connect(speed, &QSlider::valueChanged, this, [speedLabel](int v) { speedLabel->setText(QString("%1x").arg(v/100.0, 0, 'f', 2)); });
-    for(QLineEdit *e : { gravity, height }) QObject::connect(e, &QLineEdit::editingFinished, this, applySettings);
+    QObject::connect(gravity, &QLineEdit::editingFinished, this, applySettings);
+    //new height while the simulation exists: put the vehicle there at once (it falls if it runs)
+    QObject::connect(height, &QLineEdit::editingFinished, this, [this, applySettings, height, refresh]()
+    {
+        applySettings();
+        if(!Physics || !Physics->Valid) return;
+        Physics->Gap = qBound(0.0f, height->text().toFloat(), 20.0f);
+        if(Physics->LiftMode) { refresh(); return; }   //lifted: it goes to the new height on the rope
+        Physics->DropFromHeight();
+        refresh();
+    });
     QObject::connect(ground, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applySettings);
     QObject::connect(rope, QOverload<int>::of(&QComboBox::currentIndexChanged), this, applySettings);
 
