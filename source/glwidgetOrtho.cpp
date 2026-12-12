@@ -781,9 +781,7 @@ void GLWidgetOrtho::mousePressEvent(QMouseEvent *event)
                 YPointer1 = &locy;
                 ZPointer1 = &Zcoordinate;
 
-                int Node_id = NBPointer->AddNodeT(**XPointer2, **YPointer2, **ZPointer2,CurrentNodeGroup, NBPointer->CurrentNamePrefix);
-                emit NodeBeamUpdated();
-                emit JBEAM_AddNodeO();
+                AddViewNode();
                 updateGL();
 
             }
@@ -801,9 +799,7 @@ void GLWidgetOrtho::mousePressEvent(QMouseEvent *event)
                 YPointer1 = &locy;
                 ZPointer1 = &Zcoordinate;
 
-                int Node_id = NBPointer->AddNodeT(**XPointer2, **YPointer2, **ZPointer2,CurrentNodeGroup, NBPointer->CurrentNamePrefix);
-                emit NodeBeamUpdated();
-                emit JBEAM_AddNodeO();
+                AddViewNode();
                 updateGL();
 
             }
@@ -1850,4 +1846,26 @@ void GLWidgetOrtho::ViewAxes(QVector3D &horizontal, QVector3D &vertical)
     a = 0.0f; b = 1.0f;
     vertical = QVector3D(**XPointer2, **YPointer2, **ZPointer2);
     XPointer1 = x; YPointer1 = y; ZPointer1 = z;
+}
+
+/* Add the node at XPointer/YPointer (screen) and the view depth. Work plane
+   seen face-on: the node lies in it. Symmetric: its mirror image too. */
+void GLWidgetOrtho::AddViewNode()
+{
+    float v[3] = { **XPointer2, **YPointer2, **ZPointer2 };
+    float **ptr[3] = { XPointer2, YPointer2, ZPointer2 };
+    if(Planes && Planes->Work >= 0 && *ptr[Planes->Work] == &Zcoordinate) v[Planes->Work] = Planes->Offset[Planes->Work];
+    const int id = NBPointer->AddNodeT(v[0], v[1], v[2], CurrentNodeGroup, NBPointer->CurrentNamePrefix);
+    emit NodeBeamUpdated();
+    emit JBEAM_AddNodeO();
+    if(Planes && Planes->Symmetric >= 0 && id >= 0 && id < NBPointer->Nodes.size())
+    {
+        const int a = Planes->Symmetric;
+        if(!WorkPlane::AddMirrorNode(*NBPointer, id, a, Planes->Offset[a]).isEmpty())
+        {
+            TextOverlay = QString("Node added with its mirror image (plane %1)").arg(WorkPlane::Name(a));
+            emit NodeBeamUpdated();
+            emit JBEAM_AddNodeO();
+        }
+    }
 }

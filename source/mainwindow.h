@@ -14,6 +14,7 @@
 #include <QScrollArea>
 #include <QHash>
 #include <QFrame>
+#include "WorkPlanes.h"
 #include <QPointer>
 #include <QVBoxLayout>
 #include <QDialog>
@@ -402,6 +403,13 @@ private:
     QVector<int> SectionPicks;
     std::function<QVector<int>()> SectionCutBeams;
     void BuildSectionTabs();
+    /* Construction planes X/Y/Z and rotation centre: small bar in the 3D view */
+    WorkPlaneState WorkPlanes;
+    QWidget *ViewBar = nullptr;
+    QVector<std::function<void()>> ViewBarRefresh;
+    void BuildViewBar();
+    void ShowPlaneMenu(int axis, const QPoint &global);
+    void SaveWorkPlanes();
     void UpdateSectionUI();
     bool SectionPicked(int node);
     /* Projects and files */

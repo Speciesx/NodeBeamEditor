@@ -42,6 +42,7 @@
 
 #include <QGLWidget>
 #include "NodeBeam.h"
+#include "WorkPlanes.h"
 #include <QString>
 #include <QVector4D>
 #include <QGLBuffer>
@@ -177,6 +178,11 @@ public:
     float MeshOpacity;
     bool LoadRefMesh(QString filename);
 
+    /* Construction planes X/Y/Z and the rotation centre (shared, MainWindow) */
+    WorkPlaneState *Planes = nullptr;
+    int OverlayTop = 10;                     //top of the 2D section window (below the view bar)
+    int PlaneAt(const QPoint &pos);          //visible plane under the mouse (-1: none)
+
 public slots:
     void setXRotation(int angle);
     void setYRotation(int angle);
@@ -203,6 +209,7 @@ signals:
     void SectionChanged();             //a section was moved with the handle
     void ElementActivated(int kind, int index); //double click on a RoR element
     void ElementMoved(int kind, int index);     //a RoR element was moved with the move arrows
+    void PlaneContextMenu(int axis, QPoint global); //right click on a construction plane
 
 protected:
     void draw();
@@ -254,6 +261,16 @@ private:
     void BindRoRTexture(const RoRMaterialTexture &t, float alpha);
     void UnbindRoRTexture();
     GLboolean RoRTextureWasOn = GL_FALSE;
+    /* construction planes, rotation centre */
+    void DrawWorkPlanes();
+    void DrawRotatePivot();
+    bool PlaneRect(int axis, QVector3D &lo, QVector3D &hi);   //extent of a plane (vehicle + margin)
+    QVector3D UnprojectAt(const QPoint &pos, float ndcDepth);
+    void PickRotatePivot(const QPoint &pos);
+    void RotateViewBy(int dz, int dd);                       //rotate, keeping the pivot in place
+    QVector3D RotatePivot;
+    bool RotatePivotValid = false, RotatePivotShow = false;
+    QPoint RightPressPos;
     void Draw3DCursor_Scale();
     void DrawSlimCursor(bool rotate);   //scale/rotate cursor drawn thin like move
     void Draw3DCursor_Rotate();

@@ -50,6 +50,8 @@ class GLWidgetOrtho : public QGLWidget
     Q_OBJECT
 
 public:
+    WorkPlaneState *Planes = nullptr;   //construction planes (symmetric add, work plane)
+    void AddViewNode();                 //add the node clicked in the view (and its mirror image)
     bool PointerSelect = false;   //Select tool: click picks a node or beam
     /* World axes of the screen directions (horizontal, vertical) of this view */
     void ViewAxes(QVector3D &horizontal, QVector3D &vertical);

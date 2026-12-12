@@ -940,6 +940,7 @@ void GLWidget::paintGL()
     draw(); //draw nodes, beams, wheels, lines
     SectionClip(false);
     DrawSections();
+    DrawWorkPlanes();
 
     //Adjust the world matrix for 3D reference mesh
     m_worldmatrix.setToIdentity();
@@ -1881,6 +1882,11 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
             }
         }
     }
+    if(event->button() == Qt::RightButton) RightPressPos = event->pos();
+    //rotation starts: its centre (origin or the point under the mouse)
+    if(event->button() == Qt::RightButton
+       || (event->button() == Qt::MiddleButton && !(event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier))))
+        PickRotatePivot(event->pos());
     lastPos = event->pos();
     updateGL();
     if (event->buttons() & Qt::LeftButton) {
@@ -1916,6 +1922,15 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
                     qDebug() << "Beam added";
                     emit NodeBeamUpdated();
                     emit JBEAM_AddBeamO();
+                    //symmetric: the mirror image too (when both mirrored nodes exist)
+                    if(Planes && Planes->Symmetric >= 0
+                       && WorkPlane::AddMirrorBeam(*NBPointer, BeamNode1, BeamNode2, Planes->Symmetric, Planes->Offset[Planes->Symmetric], NBPointer->TempBeam.BeamGroupID))
+                    {
+                        TextOverlay.append(" + mirror image");
+                        emit NodeBeamUpdated();
+                        emit JBEAM_AddBeamO();
+                        updateGL();
+                    }
                 }
                 else
                 {
@@ -1937,6 +1952,7 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
                     PickedNode1=9999;
 
                     NBPointer->AddBeam(BeamNode1, BeamNode2, CurrentBeamGroup,1);
+                    const int added1 = BeamNode1, added2 = BeamNode2;
 
                     TextOverlay = "Beam added between nodes ";
                     TextOverlay.append(NBPointer->Nodes[BeamNode1].NodeName);
@@ -1949,6 +1965,14 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
                     qDebug() << "Beam added";
                     emit NodeBeamUpdated();
                     emit JBEAM_AddBeamO();
+                    if(Planes && Planes->Symmetric >= 0
+                       && WorkPlane::AddMirrorBeam(*NBPointer, added1, added2, Planes->Symmetric, Planes->Offset[Planes->Symmetric], NBPointer->TempBeam.BeamGroupID))
+                    {
+                        TextOverlay.append(" + mirror image");
+                        emit NodeBeamUpdated();
+                        emit JBEAM_AddBeamO();
+                        updateGL();
+                    }
                 }
                 else
                 {
@@ -2659,8 +2683,7 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
 
     } else if (event->buttons() & Qt::RightButton) {
 
-        setZRotation(zRot + 8 * dx);
-        setDRotation(dRot + 8 * dy);
+        RotateViewBy(8 * dx, 8 * dy);
 
     } else if (event->buttons() & Qt::MiddleButton) {
 
@@ -2691,11 +2714,7 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
             resizeGL(qRound(this->width()*devicePixelRatioF()), qRound(this->height()*devicePixelRatioF()));
             updateGL();
         }
-        else
-        {
-            setZRotation(zRot + 8 * dx);
-            setDRotation(dRot + 8 * dy);
-        }
+        else RotateViewBy(8 * dx, 8 * dy);
     }
     //qDebug()<< "3D view "<< event->pos();
     lastPos = event->pos();
@@ -2730,6 +2749,17 @@ void GLWidget::mouseReleaseEvent(QMouseEvent *event)
         }
         emit PhysicsContextMenu(best, mapToGlobal(event->pos()));
         return;
+    }
+    if(RotatePivotShow && (event->button() == Qt::RightButton || event->button() == Qt::MiddleButton))
+    {
+        RotatePivotShow = false;
+        updateGL();
+    }
+    //right click without dragging on a construction plane: its menu
+    if(event->button() == Qt::RightButton && (event->pos() - RightPressPos).manhattanLength() < 4)
+    {
+        const int axis = PlaneAt(event->pos());
+        if(axis >= 0) { emit PlaneContextMenu(axis, mapToGlobal(event->pos())); return; }
     }
     if(Physics && Physics->GrabNode >= 0)
     {
@@ -4598,8 +4628,11 @@ void GLWidget::DrawSection2D()
     if(own.isEmpty()) return;
     const QVector4D b = own.first();
     const QVector3D n = b.toVector3D();
-    QVector3D u, v;
-    SectionBasis(n, u, v);
+    /* Axes of the 2D view: up is the world's up (z; y for a horizontal cut),
+       right so that the view is not mirrored (looking against the normal) */
+    const QVector3D worldUp = qAbs(n.z()) > 0.9f ? QVector3D(0, 1, 0) : QVector3D(0, 0, 1);
+    QVector3D v = (worldUp - n*QVector3D::dotProduct(worldUp, n)).normalized();
+    QVector3D u = QVector3D::crossProduct(v, n).normalized();
     const QVector<QVector3D> pts = SectionCutPoints(NBPointer, *Sections, b);
     //beams lying in the plane (both nodes within 1 cm)
     QVector<QPair<QVector3D,QVector3D>> inPlane;
@@ -4621,7 +4654,7 @@ void GLWidget::DrawSection2D()
         p2 << l2.last().first << l2.last().second;
     }
     //window
-    const int W = 250, H = 200, X = xWidth - W - 10, Y = 10;
+    const int W = 250, H = 200, X = xWidth - W - 10, Y = OverlayTop;
     glMatrixMode(GL_PROJECTION);
     glPushMatrix();
     glLoadIdentity();
@@ -5091,4 +5124,237 @@ void GLWidget::UnbindRoRTexture()
     glDisable(GL_ALPHA_TEST);
     glBindTexture(GL_TEXTURE_2D, 0);
     if(!RoRTextureWasOn) glDisable(GL_TEXTURE_2D);
+}
+
+/* ===== Construction planes and rotation centre ===== */
+
+/* Extent of plane a: the vehicle's bounding box in the other two axes with
+   a margin (at least 2 x 2 m) */
+bool GLWidget::PlaneRect(int a, QVector3D &lo, QVector3D &hi)
+{
+    if(!Planes || a < 0 || a > 2) return false;
+    QVector3D mn(-1, -1, -1), mx(1, 1, 1);
+    if(NBPointer && !NBPointer->Nodes.isEmpty())
+    {
+        mn = mx = WorkPlane::Pos(NBPointer->Nodes.at(0));
+        for(const Node &n : NBPointer->Nodes)
+        {
+            const QVector3D p = WorkPlane::Pos(n);
+            for(int k=0; k<3; k++) { mn[k] = qMin(mn[k], p[k]); mx[k] = qMax(mx[k], p[k]); }
+        }
+    }
+    for(int k=0; k<3; k++)
+    {
+        const float c = 0.5f*(mn[k] + mx[k]), h = qMax(1.0f, 0.5f*(mx[k] - mn[k]) + 0.4f);
+        mn[k] = c - h; mx[k] = c + h;
+    }
+    mn[a] = mx[a] = Planes->Offset[a];
+    lo = mn; hi = mx;
+    return true;
+}
+
+void GLWidget::DrawWorkPlanes()
+{
+    if(!Planes) return;
+    const GLboolean lighting = glIsEnabled(GL_LIGHTING), tex = glIsEnabled(GL_TEXTURE_2D), cull = glIsEnabled(GL_CULL_FACE);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_FALSE);
+    for(int a=0; a<3; a++)
+    {
+        if(!Planes->Show[a]) continue;
+        QVector3D lo, hi;
+        if(!PlaneRect(a, lo, hi)) continue;
+        const int u = (a + 1) % 3, v = (a + 2) % 3;
+        auto corner = [&](bool cu, bool cv) { QVector3D p = lo; p[u] = cu ? hi[u] : lo[u]; p[v] = cv ? hi[v] : lo[v]; return p; };
+        const QVector3D c[4] = { corner(false, false), corner(true, false), corner(true, true), corner(false, true) };
+        const bool work = Planes->Work == a, sym = Planes->Symmetric == a;
+        glColor4f(0.91f, 0.63f, 0.24f, work ? 0.16f : 0.11f);
+        glBegin(GL_QUADS);
+        for(int k=0; k<4; k++) glVertex3f(c[k].x(), c[k].y(), c[k].z());
+        glEnd();
+        //work plane: grid (grid size of the Nodes tab)
+        if(work)
+        {
+            const float g = qMax(0.05f, GridSize*4.0f);
+            glColor4f(0.95f, 0.72f, 0.36f, 0.28f);
+            glLineWidth(1.0f);
+            glBegin(GL_LINES);
+            for(float t = std::ceil(lo[u]/g)*g; t <= hi[u]; t += g) { QVector3D p = lo; p[u] = t; QVector3D q = p; q[v] = hi[v]; glVertex3f(p.x(), p.y(), p.z()); glVertex3f(q.x(), q.y(), q.z()); }
+            for(float t = std::ceil(lo[v]/g)*g; t <= hi[v]; t += g) { QVector3D p = lo; p[v] = t; QVector3D q = p; q[u] = hi[u]; glVertex3f(p.x(), p.y(), p.z()); glVertex3f(q.x(), q.y(), q.z()); }
+            glEnd();
+        }
+        glColor4f(0.91f, 0.63f, 0.24f, 0.95f);
+        glLineWidth(sym ? 2.5f : 1.5f);
+        if(sym) { glEnable(GL_LINE_STIPPLE); glLineStipple(2, 0xF0F0); }
+        glBegin(GL_LINE_LOOP);
+        for(int k=0; k<4; k++) glVertex3f(c[k].x(), c[k].y(), c[k].z());
+        glEnd();
+        if(sym) glDisable(GL_LINE_STIPPLE);
+        QString label = WorkPlane::Name(a);
+        if(sym) label += " (symmetric)";
+        if(work) label += " (work plane)";
+        if(Planes->Offset[a] != 0.0f) label += QString(" %1 m").arg(Planes->Offset[a], 0, 'f', 3);
+        glColor4f(0.96f, 0.72f, 0.38f, 1.0f);
+        renderText3D(c[3].x(), c[3].y(), c[3].z(), label, QFont("Arial", 10, QFont::Bold));
+    }
+    glDepthMask(GL_TRUE);
+    glLineWidth(1.0f);
+    if(lighting) glEnable(GL_LIGHTING);
+    if(tex) glEnable(GL_TEXTURE_2D);
+    if(cull) glEnable(GL_CULL_FACE);
+    DrawRotatePivot();
+}
+
+/* Cross at the rotation centre while rotating */
+void GLWidget::DrawRotatePivot()
+{
+    if(!RotatePivotShow || !RotatePivotValid) return;
+    QPointF sp; float depth;
+    if(!ProjectToScreen(RotatePivot, sp, depth) || depth >= 1.0f) return;
+    glMatrixMode(GL_PROJECTION);
+    glPushMatrix();
+    glLoadIdentity();
+    glOrtho(0, xWidth, yHeight, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glPushMatrix();
+    glLoadIdentity();
+    const GLboolean dt = glIsEnabled(GL_DEPTH_TEST);
+    glDisable(GL_DEPTH_TEST);
+    glLineWidth(2.0f);
+    glColor4f(0.5f, 0.88f, 1.0f, 1.0f);
+    glBegin(GL_LINES);
+    glVertex2f(sp.x() - 12, sp.y()); glVertex2f(sp.x() + 12, sp.y());
+    glVertex2f(sp.x(), sp.y() - 12); glVertex2f(sp.x(), sp.y() + 12);
+    glEnd();
+    glBegin(GL_LINE_LOOP);
+    for(int k=0; k<24; k++) glVertex2f(sp.x() + 7*qCos(k*M_PI/12), sp.y() + 7*qSin(k*M_PI/12));
+    glEnd();
+    glLineWidth(1.0f);
+    if(dt) glEnable(GL_DEPTH_TEST);
+    glMatrixMode(GL_PROJECTION);
+    glPopMatrix();
+    glMatrixMode(GL_MODELVIEW);
+    glPopMatrix();
+}
+
+QVector3D GLWidget::UnprojectAt(const QPoint &pos, float ndcDepth)
+{
+    QMatrix4x4 modelview, projection;
+    GetViewMatrices(&modelview, &projection);
+    const QMatrix4x4 inv = (projection*modelview).inverted();
+    const QVector4D ndc(2.0f*pos.x()/qMax(1, xWidth) - 1.0f, 1.0f - 2.0f*pos.y()/qMax(1, yHeight), ndcDepth, 1.0f);
+    const QVector4D w = inv*ndc;
+    return qAbs(w.w()) > 1e-9f ? w.toVector3DAffine() : QVector3D();
+}
+
+/* Rotation centre for the rotation that starts: the origin, or what is drawn
+   under the mouse (nodes, beams, skin, meshes; nothing: the view centre as before) */
+void GLWidget::PickRotatePivot(const QPoint &pos)
+{
+    RotatePivotValid = false;
+    RotatePivotShow = false;
+    if(!Planes) return;
+    if(Planes->RotateCenter == 0)
+    {
+        RotatePivot = QVector3D(0, 0, 0);
+        RotatePivotValid = RotatePivotShow = true;
+        return;
+    }
+    makeCurrent();
+    paintGL();   //depth of the current view in the back buffer
+    /* lines are thin: the drawn point nearest to the mouse within 15 px */
+    const qreal dpr = devicePixelRatioF();
+    const int R = qRound(15*dpr), N = 2*R + 1;
+    const int px = qRound(pos.x()*dpr), py = qRound((yHeight - 1 - pos.y())*dpr);
+    const int wpx = qRound(xWidth*dpr), hpx = qRound(yHeight*dpr);
+    const int x0 = qBound(0, px - R, qMax(0, wpx - 1)), y0 = qBound(0, py - R, qMax(0, hpx - 1));
+    const int w = qMin(N, wpx - x0), h = qMin(N, hpx - y0);
+    if(w > 0 && h > 0)
+    {
+        QVector<GLfloat> depth(w*h, 1.0f);
+        glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        glReadPixels(x0, y0, w, h, GL_DEPTH_COMPONENT, GL_FLOAT, depth.data());
+        int best = -1, bestD = 1 << 30;
+        for(int j=0; j<h; j++)
+            for(int i=0; i<w; i++)
+            {
+                const GLfloat d = depth.at(j*w + i);
+                if(d >= 0.99999f || d <= 0.0f) continue;
+                const int dd = (x0 + i - px)*(x0 + i - px) + (y0 + j - py)*(y0 + j - py);
+                if(dd < bestD) { bestD = dd; best = j*w + i; }
+            }
+        if(best >= 0)
+        {
+            const int bx = x0 + best % w, by = y0 + best / w;
+            const QPoint at(qRound(bx/dpr), qRound(yHeight - 1 - by/dpr));
+            RotatePivot = UnprojectAt(at, 2.0f*depth.at(best) - 1.0f);
+            RotatePivotValid = RotatePivotShow = true;
+            return;
+        }
+    }
+    //nothing drawn there: the nearest node within 30 px
+    if(NBPointer)
+    {
+        float bestD = 30.0f;
+        for(const Node &n : NBPointer->Nodes)
+        {
+            QPointF sp; float z;
+            if(!ProjectToScreen(WorkPlane::Pos(n), sp, z) || z >= 1.0f) continue;
+            const float d = QLineF(sp, QPointF(pos)).length();
+            if(d < bestD) { bestD = d; RotatePivot = WorkPlane::Pos(n); RotatePivotValid = RotatePivotShow = true; }
+        }
+    }
+}
+
+/* Rotate the view; the pivot keeps its place on the screen */
+void GLWidget::RotateViewBy(int dz, int dd)
+{
+    QMatrix4x4 before;
+    before.rotate(xRot / 16.0f, 1, 0, 0);
+    before.rotate(zRot / 16.0f, 0, 0, 1);
+    int z = zRot + dz, d = dRot + dd;
+    qNormalizeAngle(z);
+    qNormalizeAngle(d);
+    zRot = z;
+    dRot = d;
+    xRot = dRot*(1-(zRot/5760));   //like setDRotation
+    if(RotatePivotValid)
+    {
+        QMatrix4x4 after;
+        after.rotate(xRot / 16.0f, 1, 0, 0);
+        after.rotate(zRot / 16.0f, 0, 0, 1);
+        const QVector3D off(ViewOffsetX, ViewOffsetY, ViewOffsetZ);
+        const QVector3D q = before.map(RotatePivot + off);
+        const QVector3D n = after.inverted().map(q) - RotatePivot;
+        ViewOffsetX = n.x(); ViewOffsetY = n.y(); ViewOffsetZ = n.z();
+    }
+    emit zRotationChanged(zRot);
+    updateGL();
+}
+
+/* Visible plane under the mouse (the nearest hit within its extent) */
+int GLWidget::PlaneAt(const QPoint &pos)
+{
+    if(!Planes) return -1;
+    const QVector3D a = UnprojectAt(pos, -1.0f), b = UnprojectAt(pos, 1.0f);
+    const QVector3D dir = b - a;
+    int best = -1;
+    float bestT = 1e30f;
+    for(int k=0; k<3; k++)
+    {
+        if(!Planes->Show[k] || qAbs(dir[k]) < 1e-9f) continue;
+        const float t = (Planes->Offset[k] - a[k])/dir[k];
+        if(t < 0.0f || t > 1.0f || t >= bestT) continue;
+        const QVector3D h = a + dir*t;
+        QVector3D lo, hi;
+        if(!PlaneRect(k, lo, hi)) continue;
+        bool inside = true;
+        for(int m=0; m<3; m++) if(m != k && (h[m] < lo[m] || h[m] > hi[m])) inside = false;
+        if(inside) { bestT = t; best = k; }
+    }
+    return best;
 }

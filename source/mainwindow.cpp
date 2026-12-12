@@ -12,6 +12,9 @@
 #include <QLabel>
 
 #include "mainwindow.h"
+#include <QMenu>
+#include <QButtonGroup>
+#include <QInputDialog>
 #include "RoRPhysics.h"
 #include <QFormLayout>
 #include <QGroupBox>
@@ -705,6 +708,7 @@ MainWindow::MainWindow(QWidget *parent) :
     ui->EditorTab->addTab(displayScroll, tr("Display"));
     BuildRoRCreateTabs();
     BuildSectionTabs();
+    BuildViewBar();
     BuildPhysicsTabs();
     /* Grid size into the snap options: it was on a page of the tool stack and
        vanished while Add (and other tools) showed their own page */
@@ -6223,7 +6227,6 @@ static QIcon RoRCreateIcon(const QString &name)
         {"view2d", "r 4 4 28 28;p 10 24 16 14 20 20 26 8"},
         {"measure", "p 4 26 26 4 32 10 10 32 4 26;l 10 20 13 23;l 14 16 17 19;l 18 12 21 15"},
         {"secselect", "l 18 2 18 34;r 6 8 8 8;r 22 20 8 8"},
-        {"export", "p 6 6 22 6 30 14 30 30 6 30 6 6;l 18 14 18 26;p 13 21 18 26 23 21"},
         {"alhoriz", "c 6 18 3;c 30 18 3;l 9 18 27 18;l 4 26 32 26"},
         {"alvert", "c 18 6 3;c 18 30 3;l 18 9 18 27;l 26 4 26 32"},
         {"alpara", "l 4 26 22 8;l 14 30 32 12"},
@@ -6854,8 +6857,7 @@ void MainWindow::BuildSectionTabs()
     group(tr("Tools"), {
         tool("view2d", tr("2D section"), "view2d", tr("Small 2D view onto the active section"), true),
         tool("measure", tr("Measure"), "measure", tr("Distance between two nodes (also in the plane)"), false),
-        tool("select", tr("Select"), "secselect", tr("Select the beams that are cut"), false),
-        tool("export", tr("Export"), "export", tr("Save the cut points as CSV"), false) });
+        tool("select", tr("Select"), "secselect", tr("Select the beams that are cut"), false) });
     row->addStretch();
     const int at = ui->EditorTab->indexOf(RoRDisplayTab);
     ui->EditorTab->insertTab(at < 0 ? ui->EditorTab->count() : at, SectionTopPage, tr("Section"));
@@ -7083,34 +7085,6 @@ void MainWindow::BuildSectionTabs()
             if(Section.Visible(QVector3D(nb->Nodes.at(i).locX, nb->Nodes.at(i).locY, nb->Nodes.at(i).locZ), 1e-4f)) nb->SelectedNodes << i;
         SetViewsOverlay(tr("%1 visible nodes selected").arg(nb->SelectedNodes.size()));
         RefreshGLViews();
-    });
-    QObject::connect(SectionButtons["export"], &QToolButton::clicked, this, [this]()
-    {
-        NodeBeam *nb = CurrentNodeBeam;
-        const QVector<QVector4D> bounds = Section.Bounds();
-        if(bounds.isEmpty()) { SetViewsOverlay(tr("No section is on")); return; }
-        const QString file = QFileDialog::getSaveFileName(this, tr("Export section"), QString(), tr("CSV (*.csv)"));
-        if(file.isEmpty()) return;
-        QFile f(file);
-        if(!f.open(QIODevice::WriteOnly | QIODevice::Text)) return;
-        QTextStream out(&f);
-        out << "plane;x;y;z;beam;node1;node2\n";
-        for(int b=0; b<bounds.size(); b++)
-            for(int i=0; i<nb->Beams.size(); i++)
-            {
-                const int a = nb->Beams.at(i).Node1GlobalID, c = nb->Beams.at(i).Node2GlobalID;
-                if(a < 0 || c < 0 || a >= nb->Nodes.size() || c >= nb->Nodes.size()) continue;
-                const QVector3D p(nb->Nodes.at(a).locX, nb->Nodes.at(a).locY, nb->Nodes.at(a).locZ);
-                const QVector3D q(nb->Nodes.at(c).locX, nb->Nodes.at(c).locY, nb->Nodes.at(c).locZ);
-                const float dp = QVector3D::dotProduct(bounds.at(b).toVector3D(), p) + bounds.at(b).w();
-                const float dq = QVector3D::dotProduct(bounds.at(b).toVector3D(), q) + bounds.at(b).w();
-                if((dp > 0.0f) == (dq > 0.0f) || dp == dq) continue;
-                const QVector3D x = p + (q - p)*(dp/(dp - dq));
-                if(!Section.Visible(x, 1e-3f)) continue;
-                out << b + 1 << ";" << x.x() << ";" << x.y() << ";" << x.z() << ";" << i << ";"
-                    << nb->Nodes.at(a).NodeName << ";" << nb->Nodes.at(c).NodeName << "\n";
-            }
-        SetViewsOverlay(tr("Section exported: %1").arg(QFileInfo(file).fileName()));
     });
     //list
     /* The list is rebuilt by UpdateSectionUI: never from inside a signal of
@@ -9114,4 +9088,267 @@ void MainWindow::BuildPhysicsTabs()
             RefreshGLViews();
         }
     });
+}
+
+/* ===== 3D view: rotation centre and construction planes (like Creo) ===== */
+
+static QIcon ViewBarIcon(const QString &kind)
+{
+    QPixmap pm(40, 40);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    auto pen = [&p](const QColor &c, double w) { QPen q(c, w); q.setCapStyle(Qt::RoundCap); q.setJoinStyle(Qt::RoundJoin); p.setPen(q); };
+    if(kind == "origin")
+    {
+        pen(QColor(210, 50, 50), 3); p.drawLine(20, 22, 36, 22);
+        pen(QColor(40, 160, 40), 3); p.drawLine(20, 22, 8, 32);
+        pen(QColor(50, 90, 230), 3); p.drawLine(20, 22, 20, 5);
+        p.setBrush(QColor(40, 40, 40)); pen(QColor(40, 40, 40), 1); p.drawEllipse(QPointF(20, 22), 3.5, 3.5);
+    }
+    else if(kind == "mouse")
+    {
+        p.setBrush(Qt::white); pen(QColor(40, 40, 40), 2);
+        QPolygonF arrow; arrow << QPointF(8, 5) << QPointF(26, 19) << QPointF(18, 21) << QPointF(23, 31) << QPointF(19, 33) << QPointF(14, 23) << QPointF(8, 29);
+        p.drawPolygon(arrow);
+        p.setBrush(Qt::NoBrush); pen(QColor(47, 127, 193), 2.5); p.drawEllipse(QPointF(30, 30), 6, 6);
+    }
+    else
+    {
+        //plane: orange parallelogram, oriented a little like the axis
+        QPolygonF q;
+        if(kind == "X") q << QPointF(10, 6) << QPointF(30, 12) << QPointF(30, 34) << QPointF(10, 28);
+        else if(kind == "Y") q << QPointF(5, 12) << QPointF(24, 6) << QPointF(35, 28) << QPointF(16, 34);
+        else q << QPointF(3, 22) << QPointF(20, 13) << QPointF(37, 22) << QPointF(20, 31);
+        p.setBrush(QColor(232, 160, 60, 110)); pen(QColor(199, 127, 29), 2); p.drawPolygon(q);
+    }
+    return QIcon(pm);
+}
+
+void MainWindow::BuildViewBar()
+{
+    //settings
+    QSettings *ini = AppSettings->appsett;
+    for(int a=0; a<3; a++)
+    {
+        WorkPlanes.Show[a] = ini->value(QString("work_planes/show_%1").arg(WorkPlane::Name(a)), false).toBool();
+        WorkPlanes.Offset[a] = ini->value(QString("work_planes/offset_%1").arg(WorkPlane::Name(a)), 0.0).toFloat();
+    }
+    WorkPlanes.RotateCenter = ini->value("work_planes/rotate_center", 1).toInt() == 0 ? 0 : 1;
+    WorkPlanes.Symmetric = qBound(-1, ini->value("work_planes/symmetric", -1).toInt(), 2);
+    WorkPlanes.Work = qBound(-1, ini->value("work_planes/work", -1).toInt(), 2);
+    for(int i=0; i<2; i++)
+    {
+        glWidgetViews[i]->Planes = &WorkPlanes;
+        QObject::connect(glWidgetViews[i], &GLWidget::PlaneContextMenu, this, [this](int axis, QPoint global) { ShowPlaneMenu(axis, global); });
+    }
+    for(int i=0; i<4; i++) glWidgetOViews[i]->Planes = &WorkPlanes;
+
+    /* The bar: floats at the top of the 3D view */
+    GLWidget *view = glWidgetViews[0];
+    view->OverlayTop = 44;
+    QFrame *bar = new QFrame(view);
+    ViewBar = bar;
+    bar->setObjectName("viewBar");
+    bar->setStyleSheet("QFrame#viewBar { background: rgba(247,247,247,235); border: 1px solid #b0b0b0; border-radius: 5px; }"
+                       "QToolButton { border: 1px solid #cfcfcf; background: #ffffff; border-radius: 3px; padding: 1px 4px; font-weight: 600; }"
+                       "QToolButton:hover { background: #eef4fb; }"
+                       "QToolButton:checked { border: 2px solid #2f7fc1; background: #dbe9f6; }"
+                       "QToolButton[plane=\"true\"]:checked { border: 2px solid #e8a03c; background: #fcefdc; }"
+                       "QLabel { color: #555; font-size: 11px; background: transparent; border: none; }");
+    QHBoxLayout *h = new QHBoxLayout(bar);
+    h->setContentsMargins(6, 3, 6, 3);
+    h->setSpacing(4);
+    h->addWidget(new QLabel(tr("Rotate about")));
+    QButtonGroup *center = new QButtonGroup(bar);
+    center->setExclusive(true);
+    const char *centerKinds[] = { "origin", "mouse" };
+    const QString centerTips[] = { tr("Rotation centre: origin of the coordinates"),
+                                   tr("Rotation centre: the point under the mouse when the rotation starts\n(empty space: the middle of the view)") };
+    QVector<QToolButton*> centerButtons, planeButtons;
+    for(int k=0; k<2; k++)
+    {
+        QToolButton *b = new QToolButton;
+        b->setIcon(ViewBarIcon(centerKinds[k]));
+        b->setIconSize(QSize(20, 20));
+        b->setCheckable(true);
+        b->setToolTip(centerTips[k]);
+        center->addButton(b, k);
+        h->addWidget(b);
+        centerButtons << b;
+        QObject::connect(b, &QToolButton::clicked, this, [this, k]() { WorkPlanes.RotateCenter = k; SaveWorkPlanes(); });
+    }
+    QFrame *sep = new QFrame;
+    sep->setFrameShape(QFrame::VLine);
+    sep->setStyleSheet("color: #c8c8c8;");
+    h->addSpacing(4);
+    h->addWidget(sep);
+    h->addSpacing(4);
+    h->addWidget(new QLabel(tr("Planes")));
+    for(int a=0; a<3; a++)
+    {
+        QToolButton *b = new QToolButton;
+        b->setProperty("plane", true);
+        b->setIcon(ViewBarIcon(WorkPlane::Name(a)));
+        b->setIconSize(QSize(16, 16));
+        b->setText(WorkPlane::Name(a));
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        b->setCheckable(true);
+        b->setToolTip(tr("Plane %1 on/off\nRight click: symmetric, mirror, align, offset, work plane").arg(WorkPlane::Name(a)));
+        b->setContextMenuPolicy(Qt::CustomContextMenu);
+        h->addWidget(b);
+        planeButtons << b;
+        QObject::connect(b, &QToolButton::toggled, this, [this, a](bool on)
+        {
+            if(WorkPlanes.Show[a] == on) return;
+            WorkPlanes.Show[a] = on;
+            SaveWorkPlanes();
+            RefreshGLViews();
+        });
+        QObject::connect(b, &QToolButton::customContextMenuRequested, this, [this, b, a](const QPoint &pos) { ShowPlaneMenu(a, b->mapToGlobal(pos)); });
+    }
+    ViewBarRefresh.append([this, centerButtons, planeButtons]()
+    {
+        centerButtons.at(WorkPlanes.RotateCenter == 0 ? 0 : 1)->setChecked(true);
+        for(int a=0; a<3; a++)
+        {
+            const QSignalBlocker block(planeButtons.at(a));
+            planeButtons.at(a)->setChecked(WorkPlanes.Show[a]);
+            QString t = WorkPlane::Name(a);
+            if(WorkPlanes.Symmetric == a) t += " sym";
+            if(WorkPlanes.Work == a) t += " work";
+            planeButtons.at(a)->setText(t);
+        }
+        if(ViewBar) ViewBar->adjustSize();
+    });
+    for(auto &f : ViewBarRefresh) f();
+
+    /* keep it centred at the top of the view */
+    struct Watcher : public QObject
+    {
+        std::function<void()> place;
+        bool eventFilter(QObject *, QEvent *e) override
+        {
+            if(e->type() == QEvent::Resize || e->type() == QEvent::Show || e->type() == QEvent::LayoutRequest) place();
+            return false;
+        }
+    };
+    Watcher *w = new Watcher;
+    w->setParent(bar);
+    w->place = [view, bar]() { bar->adjustSize(); bar->move(qMax(4, (view->width() - bar->width())/2), 6); bar->raise(); };
+    view->installEventFilter(w);
+    bar->installEventFilter(w);
+    w->place();
+    bar->show();
+}
+
+void MainWindow::SaveWorkPlanes()
+{
+    QSettings *ini = AppSettings->appsett;
+    for(int a=0; a<3; a++)
+    {
+        ini->setValue(QString("work_planes/show_%1").arg(WorkPlane::Name(a)), WorkPlanes.Show[a]);
+        ini->setValue(QString("work_planes/offset_%1").arg(WorkPlane::Name(a)), double(WorkPlanes.Offset[a]));
+    }
+    ini->setValue("work_planes/rotate_center", WorkPlanes.RotateCenter);
+    ini->setValue("work_planes/symmetric", WorkPlanes.Symmetric);
+    ini->setValue("work_planes/work", WorkPlanes.Work);
+    for(auto &f : ViewBarRefresh) f();
+}
+
+/* Menu of a construction plane (right click on it in the 3D view or on X/Y/Z in the bar) */
+void MainWindow::ShowPlaneMenu(int a, const QPoint &global)
+{
+    if(a < 0 || a > 2) return;
+    NodeBeam *nb = CurrentNodeBeam;
+    const QString name = WorkPlane::Name(a);
+    const float offset = WorkPlanes.Offset[a];
+    const int selected = nb->SelectedNodes.size();
+    QMenu menu(this);
+    QAction *title = menu.addAction(tr("Plane %1 (%1 = %2 m)").arg(name).arg(offset, 0, 'f', 3));
+    title->setEnabled(false);
+    menu.addSeparator();
+    QAction *sym = menu.addAction(tr("Create symmetric"));
+    sym->setCheckable(true);
+    sym->setChecked(WorkPlanes.Symmetric == a);
+    sym->setToolTip(tr("Nodes added in the views get their mirror image, beams too"));
+    QAction *mirror = menu.addAction(tr("Mirror selection at the plane"));
+    QAction *align = menu.addAction(tr("Align selection symmetric"));
+    QAction *onPlane = menu.addAction(tr("Put selection on the plane"));
+    for(QAction *x : { mirror, align, onPlane }) x->setEnabled(selected > 0);
+    menu.addSeparator();
+    QAction *off = menu.addAction(tr("Offset ..."));
+    QAction *work = menu.addAction(tr("Work plane (new nodes lie in it)"));
+    work->setCheckable(true);
+    work->setChecked(WorkPlanes.Work == a);
+    menu.addSeparator();
+    QAction *show = menu.addAction(WorkPlanes.Show[a] ? tr("Hide plane") : tr("Show plane"));
+    menu.setToolTipsVisible(true);
+    QAction *chosen = menu.exec(global);
+    if(!chosen) return;
+
+    auto finish = [this](const QString &message)
+    {
+        MainNodeBeamUpdated();
+        UpdateSelection();
+        UndoCheckpoint();
+        RefreshGLViews();
+        statusBar()->showMessage(message, 8000);
+    };
+    if(chosen == sym)
+    {
+        WorkPlanes.Symmetric = sym->isChecked() ? a : -1;
+        if(sym->isChecked()) WorkPlanes.Show[a] = true;
+        SaveWorkPlanes();
+        RefreshGLViews();
+        statusBar()->showMessage(sym->isChecked() ? tr("Symmetric to plane %1: added nodes and beams get their mirror image").arg(name)
+                                                  : tr("Symmetric off"), 8000);
+    }
+    else if(chosen == mirror)
+    {
+        nb->JBEAM_temp.clear();
+        int added = 0, beams = 0;
+        const QStringList images = WorkPlane::MirrorSelection(*nb, a, offset, added, beams);
+        JBEAM_AddFromTemp();
+        //select the mirror images
+        nb->SelectedNodes.clear();
+        for(const QString &n : images) { const int i = WorkPlane::FindName(*nb, n); if(i >= 0 && !nb->SelectedNodes.contains(i)) nb->SelectedNodes << i; }
+        finish(tr("Mirrored at plane %1: %2 nodes, %3 beams added (mirror images selected)").arg(name).arg(added).arg(beams));
+    }
+    else if(chosen == align)
+    {
+        const int moved = WorkPlane::AlignSymmetric(*nb, a, offset);
+        finish(moved ? tr("Aligned symmetric to plane %1: %2 nodes moved").arg(name).arg(moved)
+                     : tr("No pairs found (the partner must lie within 10 cm of the mirror image)"));
+    }
+    else if(chosen == onPlane)
+    {
+        const int moved = WorkPlane::SetOnPlane(*nb, a, offset);
+        finish(tr("%1 nodes put on plane %2").arg(moved).arg(name));
+    }
+    else if(chosen == off)
+    {
+        bool ok = false;
+        const double v = QInputDialog::getDouble(this, tr("Plane %1").arg(name), tr("%1 = (m)").arg(name), offset, -1000.0, 1000.0, 3, &ok);
+        if(!ok) return;
+        WorkPlanes.Offset[a] = float(v);
+        WorkPlanes.Show[a] = true;
+        SaveWorkPlanes();
+        RefreshGLViews();
+    }
+    else if(chosen == work)
+    {
+        WorkPlanes.Work = work->isChecked() ? a : -1;
+        if(work->isChecked()) WorkPlanes.Show[a] = true;
+        SaveWorkPlanes();
+        RefreshGLViews();
+        statusBar()->showMessage(work->isChecked() ? tr("Work plane %1: nodes added in a view looking at it lie in it").arg(name)
+                                                   : tr("Work plane off"), 8000);
+    }
+    else if(chosen == show)
+    {
+        WorkPlanes.Show[a] = !WorkPlanes.Show[a];
+        SaveWorkPlanes();
+        RefreshGLViews();
+    }
 }

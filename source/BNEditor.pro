@@ -49,6 +49,7 @@ HEADERS  += mainwindow.h \
     RoRPhysics.h \
     RoRSyntax.h \
     RoRTexture.h \
+    WorkPlanes.h \
     glwidget.h \
     glwidgetOrtho.h \
     newprojectdialog.h \
