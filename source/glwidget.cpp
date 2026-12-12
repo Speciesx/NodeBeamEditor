@@ -1224,6 +1224,8 @@ void GLWidget::DrawRoRVisuals()
             float shade = 0.45f + 0.55f*qAbs(QVector3D::dotProduct(normal, LightDir));
 
             if(textured) glColor4f(shade, shade, shade, alpha);
+            else if(o.Buoyancy && (tri.Options.contains('b') || tri.Options.contains('p') || tri.Options.contains('u')))
+                glColor4f(0.35f*shade, 0.85f*shade, 0.55f*shade, qMax(alpha, 0.6f));   //floats
             else if(tri.Options.contains('c')) glColor4f(0.95f*shade, 0.70f*shade, 0.35f*shade, alpha); //contact
             else if(tri.BackMesh) glColor4f(0.65f*shade, 0.70f*shade, 0.85f*shade, alpha);
             else glColor4f(0.80f*shade, 0.85f*shade, 0.90f*shade, alpha);

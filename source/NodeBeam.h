@@ -312,6 +312,7 @@ struct RoRViewOptions
     bool CenterOfGravity = true; bool HighlightIssues = true;
     bool Meshes = true;         float MeshOpacity = 1.0f;
     bool Textures = true;        //textures of the meshes and of the skin (cab)
+    bool Buoyancy = false;       //skin triangles that float (boats) in green
     bool Connections = true;     //shocks, hydros, commands, ropes, ...
 };
 

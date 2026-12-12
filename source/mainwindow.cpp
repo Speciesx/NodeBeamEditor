@@ -197,18 +197,18 @@ static const QVector<RoRCreateSpec> &RoRCreateSpecs()
     add("Meshes", "dashboard", "props", 'S', three, "{n1}, {n2}, {n3}, 0.5, 0.5, 0, 0, 0, 0, dashboard.mesh dirwheel.mesh", "dash", "Dashboard with steering wheel (special prop)");
     add("Meshes", "material", "managedmaterials", 'S', {}, "{material} flexmesh_standard {texture}", "material", "Managed material");
     add("Meshes", "cab", "cab", 'S', {"triangle node 1", "triangle node 2", "triangle node 3"}, "{n1}, {n2}, {n3}, c", "cab", "Skin triangle (contact)");
-    //Aircraft & Boat
-    add("Aircraft & Boat", "wing", "wings", 'S', {"front left bottom", "front right bottom", "front left top", "front right top",
+    //Aircraft, Boat
+    add("Aircraft", "wing", "wings", 'S', {"front left bottom", "front right bottom", "front left top", "front right top",
                                                  "back left bottom", "back right bottom", "back left top", "back right top"},
         "{n1}, {n2}, {n3}, {n4}, {n5}, {n6}, {n7}, {n8}, 0, 0, 0, 0, 0, 0, 0, 0, n, {chord}, 0, 0, {airfoil}", "wing", "Wing from 8 nodes");
-    add("Aircraft & Boat", "airbrake", "airbrakes", 'S', {"the reference node", "the X node", "the Y node", "the additional node"},
+    add("Aircraft", "airbrake", "airbrakes", 'S', {"the reference node", "the X node", "the Y node", "the additional node"},
         "{n1}, {n2}, {n3}, {n4}, 0.2, 0, 0, 2.0, 3.0, 60, 0, 0, 1, 1", "airbrake", "Airbrake");
     const QStringList prop6 = {"the reference node", "the back node", "blade tip 1", "blade tip 2", "blade tip 3", "blade tip 4"};
-    add("Aircraft & Boat", "turboprop", "turboprops2", 'S', prop6, "{n1}, {n2}, {n3}, {n4}, {n5}, {n6}, -1, {power}, Clark-Y.afl", "turboprop", "Turboprop (kW)");
-    add("Aircraft & Boat", "pistonprop", "pistonprops", 'S', prop6, "{n1}, {n2}, {n3}, {n4}, {n5}, {n6}, -1, {power}, -10, Clark-Y.afl", "piston", "Piston prop (kW)");
-    add("Aircraft & Boat", "turbojet", "turbojets", 'S', {"the front node", "the back node", "the side node"}, "{n1}, {n2}, {n3}, 0, {thrust}, {thrust}, 1.2, 1.6, 0.7", "jet", "Turbojet (kN)");
-    add("Aircraft & Boat", "fusedrag", "fusedrag", 'S', {"the front node", "the back node"}, "{n1}, {n2}, autocalc", "fusedrag", "Fuselage drag (autocalc)");
-    add("Aircraft & Boat", "screwprop", "screwprops", 'S', {"the prop node", "the back node", "the top node"}, "{n1}, {n2}, {n3}, {power}", "screw", "Boat propeller");
+    add("Aircraft", "turboprop", "turboprops2", 'S', prop6, "{n1}, {n2}, {n3}, {n4}, {n5}, {n6}, -1, {power}, Clark-Y.afl", "turboprop", "Turboprop (kW)");
+    add("Aircraft", "pistonprop", "pistonprops", 'S', prop6, "{n1}, {n2}, {n3}, {n4}, {n5}, {n6}, -1, {power}, -10, Clark-Y.afl", "piston", "Piston prop (kW)");
+    add("Aircraft", "turbojet", "turbojets", 'S', {"the front node", "the back node", "the side node"}, "{n1}, {n2}, {n3}, 0, {thrust}, {thrust}, 1.2, 1.6, 0.7", "jet", "Turbojet (kN)");
+    add("Aircraft", "fusedrag", "fusedrag", 'S', {"the front node", "the back node"}, "{n1}, {n2}, autocalc", "fusedrag", "Fuselage drag (autocalc)");
+    add("Boat", "screwprop", "screwprops", 'S', {"the prop node", "the back node", "the top node"}, "{n1}, {n2}, {n3}, {power}", "screw", "Boat propeller");
     return s;
 }
 
@@ -676,19 +676,18 @@ MainWindow::MainWindow(QWidget *parent) :
     RoREngineView->setFrameShape(QFrame::NoFrame);
     LeftStackWidget->addWidget(RoREngineView);
 
-    //Info (after Engine)
-    RoRInfoView = new QTextBrowser;
-    RoRInfoView->setOpenExternalLinks(false);
-    ui->tabWidget->addTab(RoRInfoView, tr("Info"));
+    //Info: part of the Vehicle tab (overview at its end), no tab of its own
+    RoRInfoView = new QTextBrowser(this);
+    RoRInfoView->hide();
 
-    //Checks after Info
+    //Checks at the end
     {
         const int c = ui->tabWidget->indexOf(RoRChecksPage);
         if(c >= 0)
         {
             const QString text = ui->tabWidget->tabText(c);
             ui->tabWidget->removeTab(c);
-            ui->tabWidget->insertTab(ui->tabWidget->indexOf(RoRInfoView) + 1, RoRChecksPage, text);
+            ui->tabWidget->addTab(RoRChecksPage, text);
         }
     }
 
@@ -733,7 +732,7 @@ MainWindow::MainWindow(QWidget *parent) :
     //View menu: show a page of the left tab widget (Beams/Script had no function)
     auto showLeftTab = [this](const QString &title)
     {
-        if(DrivetrainTopPage && ui->EditorTab->currentWidget() == DrivetrainTopPage) ui->EditorTab->setCurrentIndex(0);
+        if(LeftPanelOfTop(ui->EditorTab->currentWidget())) ui->EditorTab->setCurrentIndex(0);
         LeftStackWidget->setCurrentWidget(ui->tabWidget);
         for(int i=0; i<ui->tabWidget->count(); i++)
             if(ui->tabWidget->tabText(i) == title) ui->tabWidget->setCurrentIndex(i);
@@ -741,9 +740,9 @@ MainWindow::MainWindow(QWidget *parent) :
     QObject::connect(ui->actionBeams, &QAction::triggered, this, [showLeftTab]() { showLeftTab("Beams"); });
     QObject::connect(ui->actionScript, &QAction::triggered, this, [showLeftTab]() { showLeftTab("Script"); });
     QAction *rorTreeAction = ui->menuView->addAction(tr("RoR components"));
-    QObject::connect(rorTreeAction, &QAction::triggered, this, [this]() { if(DrivetrainTopPage && ui->EditorTab->currentWidget() == DrivetrainTopPage) ui->EditorTab->setCurrentIndex(0); ShowRoRPage(0); });
+    QObject::connect(rorTreeAction, &QAction::triggered, this, [this]() { if(LeftPanelOfTop(ui->EditorTab->currentWidget())) ui->EditorTab->setCurrentIndex(0); ShowRoRPage(0); });
     QAction *rorChecksAction = ui->menuView->addAction(tr("RoR checks"));
-    QObject::connect(rorChecksAction, &QAction::triggered, this, [this]() { if(DrivetrainTopPage && ui->EditorTab->currentWidget() == DrivetrainTopPage) ui->EditorTab->setCurrentIndex(0); ShowRoRPage(1); });
+    QObject::connect(rorChecksAction, &QAction::triggered, this, [this]() { if(LeftPanelOfTop(ui->EditorTab->currentWidget())) ui->EditorTab->setCurrentIndex(0); ShowRoRPage(1); });
     QAction *rorViewAction = ui->menuView->addAction(tr("RoR display options"));
     QObject::connect(rorViewAction, &QAction::triggered, this, [this]() { ShowRoRViewOptions(); });
 
@@ -933,6 +932,15 @@ void MainWindow::ShowContextMenu_Beams(const QPoint& position)
 /* New empty file */
 void MainWindow::on_actionNew_triggered()
 {
+    //File > New in RoR mode: ask what kind of vehicle (that opens a new vehicle file)
+    static bool asking = false;
+    if(!asking && sender() == ui->actionNew && PreferRoR())
+    {
+        asking = true;
+        AskVehicleType();
+        asking = false;
+        return;
+    }
     //physics test of the old vehicle: stop it and leave the Physics tab
     if(Physics)
     {
@@ -4422,7 +4430,7 @@ void MainWindow::UpdateRoRTree()
     X(Wings) X(WingControlSurfaces) X(WingDeflection) X(WingOpacity) \
     X(Propellers) X(Turbojets) X(FuseDrag) X(Screwprops) X(ThrustArrows) X(ArrowLength) \
     X(PropMarkers) X(FlexbodyMarkers) X(MeshLabels) X(MarkerSize) X(Flares) X(FlareSize) \
-    X(Cameras) X(Cinecam) X(CenterOfGravity) X(HighlightIssues) X(Meshes) X(MeshOpacity) X(Textures) X(Connections)
+    X(Cameras) X(Cinecam) X(CenterOfGravity) X(HighlightIssues) X(Meshes) X(MeshOpacity) X(Textures) X(Buoyancy) X(Connections)
 
 //Store floats as double so editor.ini stays readable
 static QVariant RoRIniValue(bool v) { return v; }
@@ -4458,13 +4466,13 @@ void MainWindow::ShowRoRPage(int page)
         return;
     }
     if(page == 4) { ShowDrivetrainBlock(QString()); return; }
-    QWidget *pages[] = { RoRTree, RoRChecksPage, RoRInfoView };
+    QWidget *pages[] = { RoRTree, RoRChecksPage, RoRVehicleView };   //Info is part of Vehicle
     int index = ui->tabWidget->indexOf(pages[qBound(0, page, 2)]);
     if(index < 0 || !ui->tabWidget->isTabVisible(index)) return;
     ui->tabWidget->setCurrentIndex(index);
-    //Drivetrain on top: the drivetrain panel stays (no tabs on the left)
-    const bool drivetrain = DrivetrainTopPage && ui->EditorTab->currentWidget() == DrivetrainTopPage;
-    LeftStackWidget->setCurrentWidget(drivetrain ? static_cast<QWidget*>(RoREngineView) : ui->tabWidget);
+    //Drivetrain, Aircraft, Boat on top: their panel stays (no tabs on the left)
+    QScrollArea *panel = LeftPanelOfTop(ui->EditorTab->currentWidget());
+    LeftStackWidget->setCurrentWidget(panel ? static_cast<QWidget*>(panel) : ui->tabWidget);
 }
 
 /* The RoR tabs are only shown while RoR data is loaded */
@@ -4480,6 +4488,15 @@ void MainWindow::UpdateRoRTabsVisible()
         if(index < 0) continue;
         if(!show[i] && ui->tabWidget->currentIndex() == index) ui->tabWidget->setCurrentIndex(0);
         ui->tabWidget->setTabVisible(index, show[i]);
+    }
+    //tabs of the vehicle type (.truck, .boat, .airplane, ...)
+    for(QWidget *page : RoRCreatePages)
+    {
+        const int t = ui->EditorTab->indexOf(page);
+        if(t < 0) continue;
+        const bool show = RoRMode && RoRVehicleTabMode(page->property("rorTab").toString()) > 0;
+        if(!show && ui->EditorTab->currentIndex() == t) ui->EditorTab->setCurrentIndex(0);
+        ui->EditorTab->setTabVisible(t, show);
     }
     for(QWidget *w : { RoRDisplayTab, PhysicsTopPage })
     {
@@ -4519,6 +4536,8 @@ void MainWindow::UpdateRoRAll()
     UpdateRoRIssues();
     UpdateRoRInfo();
     UpdateRoREngine();
+    UpdateListPanel(0);
+    UpdateListPanel(1);
     UpdateRoRVehicle();
     UpdateSectionUI();
     for(int i=0; i<RoRDisplayRefresh.size(); i++) RoRDisplayRefresh.at(i)();
@@ -4608,6 +4627,7 @@ void MainWindow::UpdateRoRInfo()
 
     if(info.NodeOrder.isEmpty() && e.Wheels.isEmpty() && CurrentNodeBeam->RoRCab.isEmpty())
     {
+        RoRInfoHtml.clear();
         RoRInfoView->setHtml(tr("<p>No Rigs of Rods file opened.</p><p>File &gt; Open Rigs of Rods ...</p>"));
         return;
     }
@@ -4642,8 +4662,9 @@ void MainWindow::UpdateRoRInfo()
             QString(", cameras: %1, cinecam: %2").arg(e.Cameras.size()).arg(e.Cinecams.size()) + "</p>";
 
     if(!info.Engine.isEmpty() || !info.Brakes.isEmpty() || !e.Propellers.isEmpty() || !e.Turbojets.isEmpty())
-        html += "<p>" + tr("Engine, gears, brakes and propulsion: see the Drivetrain tab.") + "</p>";
+        html += "<p>" + tr("Engine, gears, brakes and propulsion: see the Drivetrain, Aircraft and Boat tabs.") + "</p>";
     RoRInfoView->setHtml(html);
+    RoRInfoHtml = html;
 }
 
 /* The drivetrain blocks: buttons on top and blocks of the panel on the left.
@@ -4945,6 +4966,10 @@ void MainWindow::UpdateRoREngine()
         v->addWidget(l);
     };
 
+    //trailer, airplane: only the brakes
+    const bool brakesOnly = RoRVehicleTabMode("Drivetrain") == 1;
+    if(!brakesOnly)
+    {
     /* ---- Engine ---- */
     {
         QFormLayout *f = block("engine");
@@ -5135,6 +5160,7 @@ void MainWindow::UpdateRoREngine()
         field(f, "engturbo", "Extra torque", 3, "Nm", true, "0");
         field(f, "engturbo", "From rpm", 4, "rpm", true, "0");
     }
+    }   //!brakesOnly
     /* ---- Brakes ---- */
     {
         QFormLayout *f = block("brakes");
@@ -5145,6 +5171,8 @@ void MainWindow::UpdateRoREngine()
         if(!e.Wheels.isEmpty()) f->addRow(tr("Braked wheels"), new QLabel(QString("%1 / %2").arg(braked).arg(e.Wheels.size())));
     }
     const QStringList modes = QStringList() << "ON" << "OFF" << "NODASH" << "NOTOGGLE";
+    if(!brakesOnly)
+    {
     /* ---- ABS ---- */
     {
         QFormLayout *f = block("abs");
@@ -5219,6 +5247,7 @@ void MainWindow::UpdateRoREngine()
         field(f, "transfercase", "2WD low (0 / 1)", 3, QString(), true, "0");
         if(e.Axles.size() < 2) note(tr("Needs at least two axles (the vehicle has %1)").arg(e.Axles.size()));
     }
+    }   //!brakesOnly
     v = pageLayout;
     //Propulsion (overview only)
     int driven = 0;
@@ -5275,7 +5304,16 @@ void MainWindow::ShowDrivetrainBlock(const QString &key)
 QWidget *MainWindow::BuildDrivetrainTopPage()
 {
     QWidget *page = new QWidget;
-    QHBoxLayout *row = new QHBoxLayout(page);
+    QHBoxLayout *outer = new QHBoxLayout(page);
+    outer->setContentsMargins(0, 0, 0, 0);
+    QWidget *groupsBox = new QWidget;          //hidden when the vehicle type has only brakes
+    outer->addWidget(groupsBox);
+    QLabel *brakesNote = new QLabel(tr("This vehicle type has no drive: only the brakes are edited (panel on the left)."));
+    brakesNote->setStyleSheet("color: #555; padding: 8px;");
+    brakesNote->setVisible(false);
+    outer->addWidget(brakesNote);
+    outer->addStretch();
+    QHBoxLayout *row = new QHBoxLayout(groupsBox);
     row->setContentsMargins(4, 2, 4, 2);
     row->setSpacing(6);
     const QVector<DrivetrainDef> &defs = DrivetrainDefs();
@@ -5374,6 +5412,12 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
     row->addStretch();
 
     /* States of the buttons (after every change of the RoR text) */
+    RoRDisplayRefresh.append([this, groupsBox, brakesNote]()
+    {
+        const bool brakesOnly = RoRVehicleTabMode("Drivetrain") == 1;
+        groupsBox->setVisible(!brakesOnly);
+        brakesNote->setVisible(brakesOnly);
+    });
     RoRDisplayRefresh.append([this, buttons]()
     {
         NodeBeam *nb = CurrentNodeBeam;
@@ -5403,16 +5447,20 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
         }
     });
 
-    /* Drivetrain on top: only the drivetrain panel on the left (no tabs) */
+    /* Drivetrain, Aircraft, Boat on top: only their panel on the left (no tabs) */
     QObject::connect(ui->EditorTab, &QTabWidget::currentChanged, this, [this](int)
     {
         if(!LeftStackWidget) return;
-        if(ui->EditorTab->currentWidget() == DrivetrainTopPage)
+        QWidget *top = ui->EditorTab->currentWidget();
+        QScrollArea *panel = LeftPanelOfTop(top);
+        if(panel)
         {
-            LeftStackWidget->setCurrentWidget(RoREngineView);
-            UpdateRoREngine();
+            LeftStackWidget->setCurrentWidget(panel);
+            if(top == DrivetrainTopPage) UpdateRoREngine();
+            else UpdateListPanel(top == ListTopPages[0] ? 0 : 1);
         }
-        else if(LeftStackWidget->currentWidget() == RoREngineView) LeftStackWidget->setCurrentWidget(ui->tabWidget);
+        else if(LeftStackWidget->currentWidget() == RoREngineView || LeftStackWidget->currentWidget() == ListViews[0]
+                || LeftStackWidget->currentWidget() == ListViews[1]) LeftStackWidget->setCurrentWidget(ui->tabWidget);
     });
     return page;
 }
@@ -5579,7 +5627,7 @@ QWidget *MainWindow::BuildRoRDisplayPage()
         UpdateRoRAll();
         RefreshGLViews();
     });
-    RoRViewSummary = nullptr; //the summary is shown on the Info tab
+    RoRViewSummary = nullptr; //the summary is shown in the overview of the Vehicle tab
 
     mainLayout->addStretch();
     return page;
@@ -5868,7 +5916,7 @@ void MainWindow::SetRoRMode(bool on)
     for(QWidget *page : RoRCreatePages)                     //Drivetrain, Hydraulics, ... (create)
     {
         t = ui->EditorTab->indexOf(page);
-        if(t >= 0) ui->EditorTab->setTabVisible(t, on);
+        if(t >= 0) ui->EditorTab->setTabVisible(t, on && RoRVehicleTabMode(page->property("rorTab").toString()) > 0);
     }
     //Beams tab: what the letters of the beam options mean in RoR
     if(!RoRBeamLegend)
@@ -6154,7 +6202,7 @@ static QVector<QStringList> RoRCreateFields(const QString &tab)
     if(tab == "Lights & Sounds") return { {"flaresize", "Flare size", "-1"}, {"sound", "Sound", "tracks/default_diesel"} };
     if(tab == "Hooks & Ropes") return { {"hookrange", "Hook range", "0.4"}, {"tielen", "Tie max length", "1.5"}, {"group", "Ropable group", "-1"} };
     if(tab == "Meshes") return { {"mesh", "Mesh", "MESH.mesh"}, {"material", "Material name", "mymaterial"}, {"texture", "Texture", "mytexture.png"} };
-    if(tab == "Aircraft & Boat") return { {"chord", "Wing chord", "1.0"}, {"airfoil", "Airfoil", "NACA64.1.412.afl"}, {"power", "Power (kW)", "1500"}, {"thrust", "Thrust (kN)", "50"} };
+    if(tab == "Aircraft" || tab == "Boat") return { {"chord", "Wing chord", "1.0"}, {"airfoil", "Airfoil", "NACA64.1.412.afl"}, {"power", "Power (kW)", "1500"}, {"thrust", "Thrust (kN)", "50"} };
     return {};
 }
 
@@ -6170,6 +6218,14 @@ static QIcon RoRCreateIcon(const QString &name)
         {"limit", "c 18 18 12;l 12 18 24 18"},
         {"slope", "p 4 28 32 12 32 28 4 28;c 16 20 3"},
         {"interaxle", "c 7 10 4;c 7 26 4;c 29 10 4;c 29 26 4;l 7 18 29 18"},
+        {"float", "p 4 20 9 17 14 20 19 17 24 20 29 17 33 20;p 8 13 28 13 25 18 11 18 8 13"},
+        {"v_truck", "r 3 10 18 12;p 21 14 28 14 33 19 33 22 21 22;c 9 25 3;c 27 25 3"},
+        {"v_trailer", "r 8 9 25 12;l 2 17 8 17;c 15 24 3;c 25 24 3"},
+        {"v_boat", "p 3 21 33 21 28 28 8 28 3 21;l 18 21 18 5;p 18 6 28 18 18 18"},
+        {"v_airplane", "l 3 18 33 18;l 16 18 10 28;l 16 18 10 8;l 31 18 34 12;l 31 18 34 24"},
+        {"v_train", "r 6 5 24 18;l 6 15 30 15;c 12 19 1;c 24 19 1;l 11 25 8 29;l 25 25 28 29"},
+        {"v_load", "p 6 12 18 6 30 12 30 25 18 31 6 25 6 12;p 6 12 18 18 30 12;l 18 18 18 31"},
+        {"v_fixed", "r 9 4 4 26;p 13 6 31 6 27 11;l 27 11 27 19;r 23 19 8 5;l 4 30 18 30"},
         {"transfer", "r 12 12 12 12;l 4 18 12 18;l 24 18 32 18;l 18 4 18 12;l 18 24 18 32"},
         {"spring", "c 6 30 3;c 30 6 3;p 8 28 12 26 10 22 16 20 14 16 20 14 18 10 22 8"},
         {"spring2", "c 6 30 3;c 30 6 3;p 8 28 12 26 10 22 16 20 14 16 20 14 18 10 22 8;l 4 10 12 10;l 8 6 8 14"},
@@ -6285,20 +6341,24 @@ static QIcon RoRCreateIcon(const QString &name)
 void MainWindow::BuildRoRCreateTabs()
 {
     const QVector<RoRCreateSpec> &specs = RoRCreateSpecs();
-    const QStringList tabs = {"Drivetrain", "Hydraulics", "Lights & Sounds", "Hooks & Ropes", "Cameras", "Meshes", "Aircraft & Boat"};
+    const QStringList tabs = {"Drivetrain", "Hydraulics", "Lights & Sounds", "Hooks & Ropes", "Cameras", "Meshes", "Aircraft", "Boat"};
     for(const QString &tab : tabs)
     {
-        if(tab == "Drivetrain")
+        if(tab == "Drivetrain" || tab == "Aircraft" || tab == "Boat")
         {
-            //what the vehicle has; editing in the drivetrain panel on the left
-            DrivetrainTopPage = BuildDrivetrainTopPage();
+            //what the vehicle has; editing in the panel on the left (no tabs there)
+            QWidget *top;
+            if(tab == "Drivetrain") top = DrivetrainTopPage = BuildDrivetrainTopPage();
+            else top = BuildListTopPage(tab == "Aircraft" ? 0 : 1);
+            top->setProperty("rorTab", tab);
             const int at = ui->EditorTab->indexOf(RoRDisplayTab);
-            ui->EditorTab->insertTab(at < 0 ? ui->EditorTab->count() : at, DrivetrainTopPage, tr("Drivetrain"));
-            RoRCreatePages.append(DrivetrainTopPage);
-            ui->EditorTab->setTabVisible(ui->EditorTab->indexOf(DrivetrainTopPage), RoRMode);
+            ui->EditorTab->insertTab(at < 0 ? ui->EditorTab->count() : at, top, tr(tab.toUtf8().constData()));
+            RoRCreatePages.append(top);
+            ui->EditorTab->setTabVisible(ui->EditorTab->indexOf(top), RoRMode && RoRVehicleTabMode(tab) > 0);
             continue;
         }
         QWidget *page = new QWidget;
+        page->setProperty("rorTab", tab);
         QHBoxLayout *row = new QHBoxLayout(page);
         row->setContentsMargins(4, 2, 4, 2);
         row->setSpacing(8);
@@ -7472,6 +7532,17 @@ void MainWindow::UpdateRoRVehicle()
             refresh();
         });
         v->addWidget(cb);
+    }
+    //Overview (the former Info tab): what the file has, size, mass, components
+    if(!RoRInfoHtml.isEmpty())
+    {
+        heading(tr("Overview"));
+        QLabel *overview = new QLabel(RoRInfoHtml);
+        overview->setTextFormat(Qt::RichText);
+        overview->setWordWrap(true);
+        overview->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        overview->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        v->addWidget(overview);
     }
     v->addStretch();
     RoRVehicleView->setWidget(page);
@@ -9351,4 +9422,571 @@ void MainWindow::ShowPlaneMenu(int a, const QPoint &global)
         SaveWorkPlanes();
         RefreshGLViews();
     }
+}
+
+/* ===== Vehicle type: which tabs ===== */
+
+/* Type of the open vehicle from the file's extension (truck, car -> truck) */
+QString MainWindow::RoRVehicleType() const
+{
+    const QString ext = QFileInfo(CurrentNodeBeam->RoRExtra.Info.SourceFile).suffix().toLower();
+    if(ext == "car") return "truck";
+    static const QStringList known = {"truck", "trailer", "boat", "airplane", "train", "load", "fixed"};
+    return known.contains(ext) ? ext : QString("truck");
+}
+
+/* 0: tab hidden, 1: Drivetrain with the brakes only, 2: shown. Aircraft and
+   Boat also show when the file has such entries (e.g. a .truck with wings) */
+int MainWindow::RoRVehicleTabMode(const QString &tab) const
+{
+    const QString type = RoRVehicleType();
+    const RoRExtras &e = CurrentNodeBeam->RoRExtra;
+    if(tab == "Drivetrain")
+    {
+        if(type == "truck" || type == "train") return 2;
+        if(type == "trailer" || type == "airplane") return 1;
+        return 0;
+    }
+    if(tab == "Aircraft")
+        return (type == "airplane" || !e.Wings.isEmpty() || !e.Propellers.isEmpty() || !e.Turbojets.isEmpty()
+                || !e.FuseDrags.isEmpty() || !CurrentNodeBeam->RoRSectionLineNumbers("airbrakes").isEmpty()) ? 2 : 0;
+    if(tab == "Boat") return (type == "boat" || !e.Screwprops.isEmpty()) ? 2 : 0;
+    if(tab == "Hydraulics") return (type == "load" || type == "fixed") ? 0 : 2;
+    if(tab == "Cameras") return (type == "trailer" || type == "load" || type == "fixed") ? 0 : 2;
+    return 2;   //Lights & Sounds, Hooks & Ropes, Meshes
+}
+
+/* ===== Aircraft and Boat: top tab with what the vehicle has, panel on the left =====
+   Each entry type is a block with one row per line of the file; values are
+   edited in place (token of the line), nodes are picked in the 3D view. */
+struct ListCol
+{
+    QString header;
+    int tok;                 //value of the line ('n': number of node tokens from 0)
+    int width;
+    char kind;               //'n' nodes, 'e' number, 't' text, 'c' choice (editable)
+    QStringList options;
+    QString altSection;      //older section with other positions (turboprops)
+    int altTok;
+};
+struct ListDef
+{
+    QString key, label, title, icon, group, spec;
+    QStringList sections;
+    QVector<ListCol> cols;
+    int valueTok;            //value shown on the top button (-1: count only)
+    QString unit;
+};
+
+static const QVector<ListDef> &ListDefs(int which)
+{
+    static QVector<ListDef> aircraft, boat;
+    if(aircraft.isEmpty())
+    {
+        const QStringList surfaces = {"n (none)", "a (aileron right)", "b (aileron left)", "f (flap)", "e (elevator)", "r (rudder)",
+                                      "c (elevon right)", "d (elevon left)", "g (flaperon right)", "h (flaperon left)",
+                                      "S (ruddervator right)", "T (ruddervator left)"};
+        aircraft = {
+            {"wings", "Wings", "Wings", "wing", "Lift", "wing", {"wings"},
+             {{"Nodes", 8, 0, 'n', {}, "", -1}, {"Control surface", 16, 120, 'c', surfaces, "", -1}, {"Ratio", 17, 42, 'e', {}, "", -1},
+              {"Min deg", 18, 42, 'e', {}, "", -1}, {"Max deg", 19, 42, 'e', {}, "", -1}, {"Airfoil", 20, 110, 't', {}, "", -1}}, -1, ""},
+            {"airbrakes", "Airbrakes", "Airbrakes", "airbrake", "Lift", "airbrake", {"airbrakes"},
+             {{"Nodes", 4, 0, 'n', {}, "", -1}, {"Width", 7, 46, 'e', {}, "", -1}, {"Height", 8, 46, 'e', {}, "", -1}, {"Max deg", 9, 46, 'e', {}, "", -1}}, -1, ""},
+            {"turboprops", "Turboprop", "Turboprops", "turboprop", "Propulsion", "turboprop", {"turboprops2", "turboprops"},
+             {{"Nodes", 6, 0, 'n', {}, "", -1}, {"Power kW", 7, 60, 'e', {}, "turboprops", 6}, {"Airfoil", 8, 100, 't', {}, "turboprops", 7}}, 7, "kW"},
+            {"pistonprops", "Piston prop", "Piston props", "piston", "Propulsion", "pistonprop", {"pistonprops"},
+             {{"Nodes", 6, 0, 'n', {}, "", -1}, {"Power kW", 7, 60, 'e', {}, "", -1}, {"Pitch", 8, 46, 'e', {}, "", -1}, {"Airfoil", 9, 100, 't', {}, "", -1}}, 7, "kW"},
+            {"turbojets", "Turbojet", "Turbojets", "jet", "Propulsion", "turbojet", {"turbojets"},
+             {{"Nodes", 3, 0, 'n', {}, "", -1}, {"Reverse 0/1", 3, 46, 'e', {}, "", -1}, {"Dry kN", 4, 52, 'e', {}, "", -1}, {"Wet kN", 5, 52, 'e', {}, "", -1}}, 4, "kN"},
+            {"fusedrag", "Fuselage drag", "Fuselage drag", "fusedrag", "Body", "fusedrag", {"fusedrag"},
+             {{"Nodes", 2, 0, 'n', {}, "", -1}, {"Width / autocalc", 2, 80, 't', {}, "", -1}, {"Airfoil", 3, 100, 't', {}, "", -1}}, 2, ""},
+        };
+        boat = {
+            {"screwprops", "Boat propeller", "Boat propellers", "screw", "Propulsion", "screwprop", {"screwprops"},
+             {{"Nodes", 3, 0, 'n', {}, "", -1}, {"Power kW", 3, 60, 'e', {}, "", -1}}, 3, "kW"},
+            {"buoyancy", "Buoyant skin", "Buoyant skin (cab option)", "float", "Buoyancy", "", {}, {}, -1, ""},
+        };
+    }
+    return which == 0 ? aircraft : boat;
+}
+
+static const ListDef &ListDefOf(int which, const QString &key)
+{
+    const QVector<ListDef> &d = ListDefs(which);
+    for(int i=0; i<d.size(); i++) if(d.at(i).key == key) return d.at(i);
+    return d.first();
+}
+
+/* Lines of an entry type: (line, section) in file order */
+static QVector<QPair<int, QString>> ListLines(NodeBeam *nb, const ListDef &d)
+{
+    QVector<QPair<int, QString>> out;
+    for(const QString &sec : d.sections)
+        for(int l : nb->RoRSectionLineNumbers(sec)) out << qMakePair(l, sec);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+/* Skin triangles with a buoyancy option (b, p, u) */
+static int BuoyantTriangles(NodeBeam *nb)
+{
+    int n = 0;
+    for(const RoRCabTriangle &t : nb->RoRCab)
+        if(t.Options.contains('b') || t.Options.contains('p') || t.Options.contains('u')) n++;
+    return n;
+}
+
+static int ListSpecIndex(const QString &tab, const QString &label)
+{
+    const QVector<RoRCreateSpec> &specs = RoRCreateSpecs();
+    for(int i=0; i<specs.size(); i++) if(specs.at(i).tab == tab && specs.at(i).label == label) return i;
+    return -1;
+}
+
+QScrollArea *MainWindow::LeftPanelOfTop(QWidget *top) const
+{
+    if(!top) return nullptr;
+    if(top == DrivetrainTopPage) return RoREngineView;
+    for(int i=0; i<2; i++) if(top == ListTopPages[i]) return ListViews[i];
+    return nullptr;
+}
+
+QWidget *MainWindow::BuildListTopPage(int which)
+{
+    const QString tab = which == 0 ? "Aircraft" : "Boat";
+    /* the panel on the left */
+    ListViews[which] = new QScrollArea;
+    ListViews[which]->setWidgetResizable(true);
+    ListViews[which]->setFrameShape(QFrame::NoFrame);
+    LeftStackWidget->addWidget(ListViews[which]);
+
+    QWidget *page = new QWidget;
+    ListTopPages[which] = page;
+    QHBoxLayout *row = new QHBoxLayout(page);
+    row->setContentsMargins(4, 2, 4, 2);
+    row->setSpacing(6);
+    //values for new entries (power, thrust, ...): defaults, changed afterwards in the panel
+    for(const QStringList &f : RoRCreateFields(tab))
+        if(!RoRCreateValues.contains(f.at(0)))
+        {
+            QLineEdit *e = new QLineEdit(f.at(2), page);
+            e->hide();
+            RoRCreateValues.insert(f.at(0), e);
+        }
+    const QVector<ListDef> &defs = ListDefs(which);
+    QString lastGroup;
+    QHBoxLayout *groupButtons = nullptr;
+    QVector<QPair<QToolButton*, QString>> buttons;
+    for(const ListDef &d : defs)
+    {
+        if(d.group != lastGroup)
+        {
+            if(groupButtons)
+            {
+                QFrame *sep = new QFrame;
+                sep->setFrameShape(QFrame::VLine);
+                sep->setFrameShadow(QFrame::Sunken);
+                row->addWidget(sep);
+            }
+            QVBoxLayout *g = new QVBoxLayout;
+            g->setSpacing(1);
+            groupButtons = new QHBoxLayout;
+            groupButtons->setSpacing(4);
+            g->addLayout(groupButtons);
+            QLabel *t = new QLabel(tr(d.group.toUtf8().constData()));
+            t->setAlignment(Qt::AlignCenter);
+            t->setStyleSheet("color: #555; border-top: 1px solid #d6d6d6;");
+            g->addWidget(t);
+            row->addLayout(g);
+            lastGroup = d.group;
+        }
+        QToolButton *b = new QToolButton;
+        b->setIcon(RoRCreateIcon(d.icon));
+        b->setIconSize(QSize(30, 30));
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        b->setFixedSize(104, 74);
+        b->setContextMenuPolicy(Qt::CustomContextMenu);
+        groupButtons->addWidget(b);
+        buttons.append(qMakePair(b, d.key));
+        const QString key = d.key;
+        QObject::connect(b, &QToolButton::clicked, this, [this, which, key, tab]()
+        {
+            if(CurrentNodeBeam->RoRExtra.Info.WorkText.isEmpty()) { ui->statusBar->showMessage(tr("Open a Rigs of Rods vehicle first"), 6000); return; }
+            const ListDef &d = ListDefOf(which, key);
+            const bool present = d.key == "buoyancy" ? BuoyantTriangles(CurrentNodeBeam) > 0 : !ListLines(CurrentNodeBeam, d).isEmpty();
+            ShowListBlock(which, key);
+            //missing: start adding it (pick the nodes in the 3D view)
+            if(!present && !d.spec.isEmpty()) StartRoRCreate(ListSpecIndex(tab, d.spec));
+        });
+        QObject::connect(b, &QToolButton::customContextMenuRequested, this, [this, b, which, key, tab](const QPoint &pos)
+        {
+            const ListDef &d = ListDefOf(which, key);
+            QMenu menu(this);
+            QAction *show = menu.addAction(tr("Show in the panel"));
+            QAction *add = d.spec.isEmpty() ? nullptr : menu.addAction(tr("Add one (pick the nodes)"));
+            QAction *remove = d.spec.isEmpty() ? nullptr : menu.addAction(tr("Remove all"));
+            if(remove) remove->setEnabled(!ListLines(CurrentNodeBeam, d).isEmpty());
+            QAction *chosen = menu.exec(b->mapToGlobal(pos));
+            if(!chosen) return;
+            if(chosen == show) ShowListBlock(which, key);
+            else if(chosen == add) { ShowListBlock(which, key); StartRoRCreate(ListSpecIndex(tab, d.spec)); }
+            else if(chosen == remove)
+            {
+                QVector<int> rm;
+                for(const auto &l : ListLines(CurrentNodeBeam, d)) rm << l.first;
+                CurrentNodeBeam->RoRRemoveLines(rm);
+                UpdateRoRAll(); RefreshGLViews(); UndoCheckpoint();
+                ui->statusBar->showMessage(tr("Removed %1").arg(d.title), 6000);
+            }
+        });
+    }
+    row->addSpacing(10);
+    QLabel *legend = new QLabel(tr("<span style='color:#2a9d4b'>&#9679;</span> blue: in the vehicle, count / value below<br>"
+                                   "<b style='color:#2f7fc1'>+</b> dashed: missing - click starts picking the nodes<br>"
+                                   "Click: the block in the panel on the left, right click: more"));
+    legend->setStyleSheet("color: #555;");
+    row->addWidget(legend);
+    row->addStretch();
+    RoRDisplayRefresh.append([this, which, buttons]()
+    {
+        NodeBeam *nb = CurrentNodeBeam;
+        const bool open = !nb->RoRExtra.Info.WorkText.isEmpty();
+        for(const auto &p : buttons)
+        {
+            const ListDef &d = ListDefOf(which, p.second);
+            QString value;
+            int count = 0;
+            if(open && d.key == "buoyancy")
+            {
+                count = BuoyantTriangles(nb);
+                value = tr("%1 triangles").arg(count);
+            }
+            else if(open)
+            {
+                const auto lines = ListLines(nb, d);
+                count = lines.size();
+                QStringList values;
+                for(const auto &l : lines)
+                {
+                    int tok = d.valueTok;
+                    for(const ListCol &c : d.cols) if(c.tok == d.valueTok && c.altSection == l.second && c.altTok >= 0) tok = c.altTok;
+                    if(tok >= 0) values << RoRTokenize(nb->RoRLine(l.first)).tok.value(tok);
+                }
+                values.removeDuplicates();
+                if(count && values.size() == 1 && !values.first().isEmpty())
+                    value = count > 1 ? QString("%1 x %2 %3").arg(count).arg(values.first(), d.unit) : QString("%1 %2").arg(values.first(), d.unit);
+                else value = QString::number(count);
+            }
+            const bool present = count > 0;
+            p.first->setText(tr(d.label.toUtf8().constData()) + "\n" + (present ? value.trimmed() : QString("+ ") + tr("add")));
+            p.first->setStyleSheet(present ? "QToolButton { border: 2px solid #2f7fc1; background: #dbe9f6; color: #1d1d1d; border-radius: 4px; }"
+                                           : "QToolButton { border: 1px dashed #9a9a9a; background: #fafafa; color: #555; border-radius: 4px; }"
+                                             "QToolButton:hover { background: #eef4fb; }");
+            p.first->setToolTip(present ? tr("%1 in the vehicle\nClick: the block on the left, right click: add / remove").arg(d.title)
+                                        : (d.spec.isEmpty() ? tr("%1: none yet\nClick: the block on the left").arg(d.title)
+                                                            : tr("%1 is not in the vehicle\nClick: pick the nodes in the 3D view").arg(d.title)));
+        }
+    });
+    return page;
+}
+
+void MainWindow::ShowListBlock(int which, const QString &key)
+{
+    ListHighlight[which] = key;
+    setProperty(which == 0 ? "listScroll0" : "listScroll1", true);
+    QWidget *top = ListTopPages[which];
+    if(top && ui->EditorTab->currentWidget() != top)
+    {
+        const int i = ui->EditorTab->indexOf(top);
+        if(i >= 0 && ui->EditorTab->isTabVisible(i)) ui->EditorTab->setCurrentIndex(i);
+    }
+    if(LeftStackWidget && ListViews[which]) LeftStackWidget->setCurrentWidget(ListViews[which]);
+    UpdateListPanel(which);
+}
+
+void MainWindow::UpdateListPanel(int which)
+{
+    QScrollArea *view = ListViews[which];
+    if(!view) return;
+    //only while it is shown (cheap otherwise)
+    if(!LeftStackWidget || LeftStackWidget->currentWidget() != view) return;
+    NodeBeam *nb = CurrentNodeBeam;
+    const QString tab = which == 0 ? "Aircraft" : "Boat";
+    const int scroll = view->verticalScrollBar()->value();
+    QWidget *page = new QWidget;
+    QVBoxLayout *v = new QVBoxLayout(page);
+    v->setContentsMargins(8, 8, 8, 8);
+    v->setSpacing(8);
+    if(nb->RoRExtra.Info.WorkText.isEmpty())
+    {
+        QLabel *l = new QLabel(tr("No Rigs of Rods vehicle open.\n\nFile > Open Rigs of Rods ..."));
+        l->setStyleSheet("color: #555;");
+        v->addWidget(l);
+        v->addStretch();
+        view->setWidget(page);
+        return;
+    }
+    auto refresh = [this]() { QTimer::singleShot(0, this, [this]() { UpdateRoRAll(); RefreshGLViews(); UndoCheckpoint(); }); };
+    QFrame *marked = nullptr;
+    for(const ListDef &d : ListDefs(which))
+    {
+        const bool buoy = d.key == "buoyancy";
+        const auto lines = buoy ? QVector<QPair<int, QString>>() : ListLines(nb, d);
+        const int buoyant = buoy ? BuoyantTriangles(nb) : 0;
+        const bool present = buoy ? buoyant > 0 : !lines.isEmpty();
+        QFrame *box = new QFrame;
+        box->setObjectName("lsBlock");
+        const bool mark = ListHighlight[which] == d.key;
+        if(mark) marked = box;
+        box->setStyleSheet(QString("QFrame#lsBlock { background: %1; border: %2; border-radius: 5px; }")
+                           .arg(present ? "#ffffff" : "#fbfbfb", mark ? "2px solid #2f7fc1" : (present ? "1px solid #c9c9c9" : "1px dashed #b5b5b5")));
+        QVBoxLayout *bl = new QVBoxLayout(box);
+        bl->setContentsMargins(9, 6, 9, 8);
+        bl->setSpacing(4);
+        QHBoxLayout *head = new QHBoxLayout;
+        head->addWidget(new QLabel("<b>" + tr(d.title.toUtf8().constData()).toHtmlEscaped() + "</b>"));
+        QLabel *badge = new QLabel(present ? (buoy ? tr("%1 triangles").arg(buoyant) : tr("%1 in the vehicle").arg(lines.size())) : tr("not in the vehicle"));
+        badge->setStyleSheet(present ? "color: #1e6b34; background: #dff3e5; border: 1px solid #9fd3ae; border-radius: 8px; padding: 0 6px;"
+                                     : "color: #555; background: #eeeeee; border: 1px solid #d0d0d0; border-radius: 8px; padding: 0 6px;");
+        head->addWidget(badge);
+        head->addStretch();
+        bl->addLayout(head);
+        if(buoy)
+        {
+            QLabel *info = new QLabel(tr("Skin triangles with the option b float (buoyancy and drag); p and u are further RoR buoyancy options.\n"
+                                         "The buttons work on the triangles whose 3 nodes are selected."));
+            info->setWordWrap(true);
+            info->setStyleSheet("color: #555;");
+            bl->addWidget(info);
+            QHBoxLayout *bb = new QHBoxLayout;
+            QPushButton *make = new QPushButton(tr("Make buoyant (b)"));
+            QPushButton *unmake = new QPushButton(tr("Remove buoyancy"));
+            QPushButton *show = new QPushButton(tr("Show buoyant skin"));
+            show->setCheckable(true);
+            show->setChecked(nb->RoRView.Buoyancy);
+            bb->addWidget(make); bb->addWidget(unmake); bb->addWidget(show); bb->addStretch();
+            bl->addLayout(bb);
+            auto change = [this, refresh](bool on)
+            {
+                NodeBeam *nb = CurrentNodeBeam;
+                QSet<QString> sel;
+                for(int i : nb->SelectedNodes) if(i >= 0 && i < nb->Nodes.size()) sel.insert(nb->Nodes.at(i).NodeName);
+                if(sel.isEmpty()) { ui->statusBar->showMessage(tr("Select the nodes of the skin triangles first"), 8000); return; }
+                int changed = 0;
+                for(int l : nb->RoRSectionLineNumbers("cab"))
+                {
+                    RoRTokenLine t = RoRTokenize(nb->RoRLine(l));
+                    if(t.tok.size() < 3) continue;
+                    bool all = true;
+                    for(int k=0; k<3; k++) { QString n = t.tok.at(k); if(n.startsWith('-')) n.remove(0, 1); if(!sel.contains(n)) all = false; }
+                    if(!all) continue;
+                    QString o = t.tok.value(3);
+                    if(o == "n") o.clear();
+                    if(on) { if(o.contains('b')) continue; o += 'b'; }
+                    else { const QString before = o; o.remove('b'); o.remove('p'); o.remove('u'); if(o == before) continue; }
+                    RoRSetToken(t, 3, o.isEmpty() ? QString("n") : o);
+                    nb->RoRReplaceLine(l, RoRJoin(t), false);
+                    changed++;
+                }
+                nb->ReparseRoRElements();
+                ui->statusBar->showMessage(on ? tr("%1 triangles buoyant").arg(changed) : tr("Buoyancy removed from %1 triangles").arg(changed), 8000);
+                refresh();
+            };
+            QObject::connect(make, &QPushButton::clicked, this, [change]() { change(true); });
+            QObject::connect(unmake, &QPushButton::clicked, this, [change]() { change(false); });
+            QObject::connect(show, &QPushButton::toggled, this, [this](bool on) { CurrentNodeBeam->RoRView.Buoyancy = on; SaveRoRViewOptions(); RefreshGLViews(); });
+            v->addWidget(box);
+            continue;
+        }
+        QGridLayout *g = new QGridLayout;
+        g->setHorizontalSpacing(4);
+        g->setVerticalSpacing(2);
+        if(!lines.isEmpty())
+        {
+            g->addWidget(new QLabel("<b>#</b>"), 0, 0);
+            for(int c=0; c<d.cols.size(); c++) g->addWidget(new QLabel("<b>" + tr(d.cols.at(c).header.toUtf8().constData()) + "</b>"), 0, c + 1);
+        }
+        for(int r=0; r<lines.size(); r++)
+        {
+            const int line = lines.at(r).first;
+            const QString sec = lines.at(r).second;
+            const QStringList tok = RoRTokenize(nb->RoRLine(line)).tok;
+            QToolButton *num = new QToolButton;
+            num->setText(QString::number(r + 1));
+            num->setToolTip(tr("Select its nodes (line %1)").arg(line + 1));
+            g->addWidget(num, r + 1, 0);
+            int nodeCount = 0;
+            for(int c=0; c<d.cols.size(); c++)
+            {
+                const ListCol &col = d.cols.at(c);
+                if(col.kind == 'n')
+                {
+                    nodeCount = col.tok;
+                    const QStringList nodes = tok.mid(0, col.tok);
+                    QLabel *l = new QLabel(nodes.size() > 4 ? nodes.mid(0, 2).join(", ") + " ... " + nodes.last() : nodes.join(", "));
+                    l->setToolTip(nodes.join(", "));
+                    l->setStyleSheet("color: #555;");
+                    g->addWidget(l, r + 1, c + 1);
+                    continue;
+                }
+                const int k = (!col.altSection.isEmpty() && col.altSection == sec && col.altTok >= 0) ? col.altTok : col.tok;
+                const QString value = tok.value(k);
+                auto store = [this, line, k, value, refresh](const QString &text) -> bool
+                {
+                    const QString t = text.trimmed();
+                    if(t == value) return true;
+                    if(t.isEmpty() || t.contains(',') || t.contains(' ')) return false;
+                    RoRTokenLine tl = RoRTokenize(CurrentNodeBeam->RoRLine(line));
+                    RoRSetToken(tl, k, t);
+                    CurrentNodeBeam->RoRReplaceLine(line, RoRJoin(tl));
+                    refresh();
+                    return true;
+                };
+                if(col.kind == 'c')
+                {
+                    struct NoWheelCombo : public QComboBox { void wheelEvent(QWheelEvent *ev) override { ev->ignore(); } };
+                    QComboBox *cb = new NoWheelCombo;
+                    cb->setEditable(true);
+                    cb->addItems(col.options);
+                    int idx = -1;
+                    for(int o=0; o<cb->count(); o++) if(cb->itemText(o).section(' ', 0, 0) == value) idx = o;
+                    if(idx >= 0) cb->setCurrentIndex(idx); else cb->setEditText(value);
+                    cb->setMinimumWidth(col.width);
+                    cb->setMaximumWidth(col.width + 20);
+                    auto apply = [cb, store]() { store(cb->currentText().section(' ', 0, 0)); };
+                    QObject::connect(cb, QOverload<int>::of(&QComboBox::activated), cb, apply);
+                    QObject::connect(cb->lineEdit(), &QLineEdit::editingFinished, cb, apply);
+                    g->addWidget(cb, r + 1, c + 1);
+                }
+                else
+                {
+                    QLineEdit *le = new QLineEdit(value);
+                    le->setMinimumWidth(col.width);
+                    le->setMaximumWidth(col.width + 30);
+                    const bool number = col.kind == 'e';
+                    QObject::connect(le, &QLineEdit::editingFinished, le, [le, value, number, store]()
+                    {
+                        const QString t = le->text().trimmed();
+                        if(t == value) return;
+                        bool ok = true;
+                        if(number) t.toDouble(&ok);
+                        if(!ok || !store(t)) le->setText(value);
+                    });
+                    g->addWidget(le, r + 1, c + 1);
+                }
+            }
+            //select the nodes of the row
+            const QStringList nodes = tok.mid(0, nodeCount);
+            QObject::connect(num, &QToolButton::clicked, this, [this, nodes]()
+            {
+                NodeBeam *nb = CurrentNodeBeam;
+                nb->SelectedNodes.clear();
+                for(QString n : nodes)
+                {
+                    if(n.startsWith('-')) n.remove(0, 1);
+                    for(int i=0; i<nb->Nodes.size(); i++) if(nb->Nodes.at(i).NodeName == n) { nb->SelectedNodes << i; break; }
+                }
+                UpdateSelection();
+                RefreshGLViews();
+            });
+            QToolButton *del = new QToolButton;
+            del->setText(QString::fromUtf8("\xC3\x97"));   //multiplication sign
+            del->setToolTip(tr("Remove this line (Undo: Ctrl+Z)"));
+            g->addWidget(del, r + 1, d.cols.size() + 1);
+            QObject::connect(del, &QToolButton::clicked, this, [this, line]()
+            {
+                CurrentNodeBeam->RoRRemoveLines(QVector<int>() << line);
+                QTimer::singleShot(0, this, [this]() { UpdateRoRAll(); RefreshGLViews(); UndoCheckpoint(); });
+            });
+        }
+        g->setColumnStretch(d.cols.size() + 2, 1);
+        bl->addLayout(g);
+        QHBoxLayout *ab = new QHBoxLayout;
+        const RoRCreateSpec spec = RoRCreateSpecs().value(ListSpecIndex(tab, d.spec));
+        QPushButton *add = new QPushButton(tr("+ Add (pick %1 nodes)").arg(spec.steps.size()));
+        add->setToolTip(spec.tip + "\n" + tr("Click: %1").arg(spec.steps.join(", ")));
+        ab->addWidget(add);
+        ab->addStretch();
+        bl->addLayout(ab);
+        const QString key = d.key;
+        QObject::connect(add, &QPushButton::clicked, this, [this, which, key, tab]()
+        {
+            ListHighlight[which] = key;
+            StartRoRCreate(ListSpecIndex(tab, ListDefOf(which, key).spec));
+        });
+        v->addWidget(box);
+    }
+    v->addStretch();
+    view->setWidget(page);
+    view->verticalScrollBar()->setValue(scroll);
+    const char *prop = which == 0 ? "listScroll0" : "listScroll1";
+    if(property(prop).toBool() && marked)
+    {
+        setProperty(prop, false);
+        QPointer<QFrame> box = marked;
+        QTimer::singleShot(0, this, [view, box]() { if(box) view->ensureWidgetVisible(box, 0, 12); });
+    }
+}
+
+/* ===== New project: which kind of vehicle ===== */
+bool MainWindow::AskVehicleType()
+{
+    struct Type { QString ext, label, icon; };
+    const QVector<Type> types = { {"truck", tr("Truck / Car"), "v_truck"}, {"trailer", tr("Trailer"), "v_trailer"}, {"boat", tr("Boat"), "v_boat"},
+                                  {"airplane", tr("Airplane"), "v_airplane"}, {"train", tr("Train"), "v_train"}, {"load", tr("Load"), "v_load"},
+                                  {"fixed", tr("Fixed"), "v_fixed"} };
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("New project"));
+    QVBoxLayout *v = new QVBoxLayout(&dialog);
+    v->addWidget(new QLabel(tr("What kind of vehicle will it be?")));
+    QGridLayout *grid = new QGridLayout;
+    QButtonGroup *group = new QButtonGroup(&dialog);
+    group->setExclusive(true);
+    const QString last = AppSettings->appsett->value("new_vehicle_type", "truck").toString();
+    for(int i=0; i<types.size(); i++)
+    {
+        QToolButton *b = new QToolButton;
+        b->setText(types.at(i).label + "\n." + types.at(i).ext);
+        b->setIcon(RoRCreateIcon(types.at(i).icon));
+        b->setIconSize(QSize(36, 36));
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        b->setCheckable(true);
+        b->setFixedSize(112, 86);
+        b->setStyleSheet("QToolButton { border: 1px solid #cfcfcf; background: #fff; border-radius: 6px; }"
+                         "QToolButton:checked { border: 2px solid #2f7fc1; background: #dbe9f6; }");
+        b->setChecked(types.at(i).ext == last);
+        group->addButton(b, i);
+        grid->addWidget(b, i/4, i%4);
+    }
+    if(!group->checkedButton()) group->button(0)->setChecked(true);
+    v->addLayout(grid);
+    QHBoxLayout *nameRow = new QHBoxLayout;
+    nameRow->addWidget(new QLabel(tr("Name")));
+    QLineEdit *name = new QLineEdit("new-vehicle");
+    nameRow->addWidget(name);
+    QLabel *file = new QLabel;
+    file->setStyleSheet("color: #555;");
+    nameRow->addWidget(file);
+    v->addLayout(nameRow);
+    auto preview = [&]() { file->setText(QString::fromUtf8("\xE2\x86\x92 ") + name->text().trimmed() + "." + types.at(qMax(0, group->checkedId())).ext); };
+    QObject::connect(name, &QLineEdit::textChanged, &dialog, preview);
+    QObject::connect(group, QOverload<int>::of(&QButtonGroup::buttonClicked), &dialog, preview);
+    preview();
+    QDialogButtonBox *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    box->button(QDialogButtonBox::Ok)->setText(tr("Create"));
+    QObject::connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    v->addWidget(box);
+    if(dialog.exec() != QDialog::Accepted) return false;
+    const Type t = types.at(qMax(0, group->checkedId()));
+    AppSettings->appsett->setValue("new_vehicle_type", t.ext);
+    QString n = name->text().trimmed();
+    n.remove(QRegularExpression("[\\\\/:*?\"<>|]"));
+    if(n.isEmpty()) n = "new-vehicle";
+    QString dir = AppSettings->appsett->value("last_ror_import_dir").toString();
+    if(dir.isEmpty() || !QDir(dir).exists()) dir = QDir::homePath();
+    //a minimal vehicle: title, globals, end (nodes and beams come from the editor)
+    const QString text = n + "\n\nglobals\n1000, 0, tracks/semi_white\n\nend\n";
+    OpenRoRFile(QDir(dir).filePath(n + "." + t.ext), &text);
+    return true;
 }

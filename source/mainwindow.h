@@ -303,6 +303,7 @@ private:
     void UpdateRoRTabsVisible();
     QTreeWidget *RoRIssueTree = nullptr;
     QTextBrowser *RoRInfoView = nullptr;
+    QString RoRInfoHtml;                    //overview shown at the end of the Vehicle tab
     /* Drivetrain: the top tab shows what the vehicle has, the left side
        only the drivetrain panel (no tabs); the former Engine tab */
     QScrollArea *RoREngineView = nullptr;   //drivetrain panel (left, editable values)
@@ -312,6 +313,18 @@ private:
     QHash<QString, QPointer<QFrame>> DrivetrainBlocks;   //key -> block in the panel
     QString DrivetrainHighlight;                        //block marked by a click on top
     void ShowDrivetrainBlock(const QString &key);
+    /* Vehicle type (.truck, .boat, .airplane, ...) and the tabs it gets */
+    QString RoRVehicleType() const;
+    int RoRVehicleTabMode(const QString &tab) const;   //0 hidden, 1 brakes only, 2 shown
+    bool AskVehicleType();                              //new project: which vehicle
+    /* Aircraft (0) and Boat (1): top tab with what the vehicle has, panel on the left */
+    QWidget *ListTopPages[2] = { nullptr, nullptr };
+    QScrollArea *ListViews[2] = { nullptr, nullptr };
+    QString ListHighlight[2];
+    QWidget *BuildListTopPage(int which);
+    void UpdateListPanel(int which);
+    void ShowListBlock(int which, const QString &key);
+    QScrollArea *LeftPanelOfTop(QWidget *top) const;   //panel shown on the left for a top tab (nullptr: none)
     void LoadRoRMeshesUI();
     void EditRoRMeshFolders();
     QVector<std::function<void()>> RoRDisplayRefresh; //update the Display page from the options
