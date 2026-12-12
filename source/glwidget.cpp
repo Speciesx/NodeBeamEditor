@@ -1196,6 +1196,10 @@ void GLWidget::DrawRoRVisuals()
         glDepthMask(GL_FALSE); //transparent: don't hide nodes and beams
         const QVector3D LightDir = QVector3D(0.3f, 0.5f, 0.8f).normalized();
         const float alpha = o.CabOpacity;
+        //texture: material of globals, u, v from the texcoords of the submesh
+        auto tex = NBPointer->RoRTextures.constFind(e.Info.Material.trimmed().toLower());
+        const bool textured = o.Textures && tex != NBPointer->RoRTextures.constEnd() && !e.CabTexcoords.isEmpty();
+        if(textured) BindRoRTexture(tex.value(), alpha);
         glBegin(GL_TRIANGLES);
         for(int i=0; i<NBPointer->RoRCab.size(); i++)
         {
@@ -1206,13 +1210,20 @@ void GLWidget::DrawRoRVisuals()
             QVector3D normal = QVector3D::crossProduct(v[1]-v[0], v[2]-v[0]).normalized();
             float shade = 0.45f + 0.55f*qAbs(QVector3D::dotProduct(normal, LightDir));
 
-            if(tri.Options.contains('c')) glColor4f(0.95f*shade, 0.70f*shade, 0.35f*shade, alpha); //contact
+            if(textured) glColor4f(shade, shade, shade, alpha);
+            else if(tri.Options.contains('c')) glColor4f(0.95f*shade, 0.70f*shade, 0.35f*shade, alpha); //contact
             else if(tri.BackMesh) glColor4f(0.65f*shade, 0.70f*shade, 0.85f*shade, alpha);
             else glColor4f(0.80f*shade, 0.85f*shade, 0.90f*shade, alpha);
 
-            for(int k=0; k<3; k++) RoRVertex(v[k]);
+            const QHash<QString, QPointF> *uv = (textured && tri.Submesh >= 0 && tri.Submesh < e.CabTexcoords.size()) ? &e.CabTexcoords.at(tri.Submesh) : nullptr;
+            for(int k=0; k<3; k++)
+            {
+                if(uv) { const QPointF t = uv->value(tri.Node[k]); glTexCoord2f(float(t.x()), float(t.y())); }
+                RoRVertex(v[k]);
+            }
         }
         glEnd();
+        if(textured) UnbindRoRTexture();
         glDepthMask(GL_TRUE);
     }
 
@@ -1493,7 +1504,7 @@ void GLWidget::DrawRoRVisuals()
     {
         const float opacity = qBound(0.05f, o.MeshOpacity, 1.0f);
         const QVector3D LightDir = QVector3D(0.3f, 0.5f, 0.8f).normalized();
-        QVector<float> verts, colors;
+        QVector<float> verts, colors, whites;
         glEnableClientState(GL_VERTEX_ARRAY);
         glEnableClientState(GL_COLOR_ARRAY);
         keepUncut(Sections && !Sections->CutMeshes);
@@ -1505,10 +1516,16 @@ void GLWidget::DrawRoRVisuals()
             if(it == NBPointer->RoRMeshes.constEnd() || !it.value().Loaded) return;
             const RoRMesh &mesh = it.value();
             glDepthMask(alpha < 0.999f ? GL_FALSE : GL_TRUE);
+            //textured parts are lit white (the texture gives the colour)
+            bool anyTexture = false;
+            if(o.Textures)
+                for(const RoRMesh::Part &part : mesh.Parts)
+                    if(NBPointer->RoRTextures.contains(part.Material.toLower())) anyTexture = true;
             const int n = mesh.Positions.size()/3;
             bool anyIn = false, anyOut = false;
             verts.resize(n*3);
             colors.resize(n*4);
+            if(anyTexture) whites.resize(n*4);
             for(int v=0; v<n; v++)
             {
                 const float *pp = mesh.Positions.constData() + v*3;
@@ -1524,10 +1541,36 @@ void GLWidget::DrawRoRVisuals()
                     (in ? anyIn : anyOut) = true;
                 }
                 colors[v*4] = base.x()*shade; colors[v*4+1] = base.y()*shade; colors[v*4+2] = base.z()*shade; colors[v*4+3] = alpha;
+                if(anyTexture) { whites[v*4] = whites[v*4+1] = whites[v*4+2] = shade; whites[v*4+3] = alpha; }
             }
             glVertexPointer(3, GL_FLOAT, 0, verts.constData());
-            glColorPointer(4, GL_FLOAT, 0, colors.constData());
-            glDrawElements(GL_TRIANGLES, mesh.Indices.size(), GL_UNSIGNED_INT, mesh.Indices.constData());
+            if(!anyTexture || mesh.Parts.isEmpty())
+            {
+                glColorPointer(4, GL_FLOAT, 0, colors.constData());
+                glDrawElements(GL_TRIANGLES, mesh.Indices.size(), GL_UNSIGNED_INT, mesh.Indices.constData());
+            }
+            else
+            {
+                glTexCoordPointer(2, GL_FLOAT, 0, mesh.UVs.constData());
+                for(const RoRMesh::Part &part : mesh.Parts)
+                {
+                    if(part.First < 0 || part.Count <= 0 || part.First + part.Count > mesh.Indices.size()) continue;
+                    auto tex = NBPointer->RoRTextures.constFind(part.Material.toLower());
+                    const bool textured = tex != NBPointer->RoRTextures.constEnd();
+                    if(textured)
+                    {
+                        BindRoRTexture(tex.value(), alpha);
+                        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+                    }
+                    glColorPointer(4, GL_FLOAT, 0, textured ? whites.constData() : colors.constData());
+                    glDrawElements(GL_TRIANGLES, part.Count, GL_UNSIGNED_INT, mesh.Indices.constData() + part.First);
+                    if(textured)
+                    {
+                        glDisableClientState(GL_TEXTURE_COORD_ARRAY);
+                        UnbindRoRTexture();
+                    }
+                }
+            }
             if(anyIn && anyOut && Sections) Sections->CutMeshCount++;
         };
         for(int i=0; i<e.MeshMarkers.size(); i++)
@@ -5007,4 +5050,31 @@ void GLWidget::DrawPhysicsOverlay()
     glPopMatrix();
     glMatrixMode(GL_MODELVIEW);
     glPopMatrix();
+}
+
+/* Texture of a RoR material for the next triangles. Qt keeps the texture
+   in the context (by the image's key): uploaded only once. Not flipped:
+   OGRE's v = 0 is the top row of the image, like the first row uploaded. */
+void GLWidget::BindRoRTexture(const RoRMaterialTexture &t, float alpha)
+{
+    const GLuint id = bindTexture(t.Image, GL_TEXTURE_2D, GL_RGBA,
+                                  QGLContext::LinearFilteringBindOption | QGLContext::MipmapBindOption);
+    RoRTextureWasOn = glIsEnabled(GL_TEXTURE_2D);
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, id);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+    if(t.AlphaTest)
+    {
+        glEnable(GL_ALPHA_TEST);
+        glAlphaFunc(GL_GREATER, 0.5f*alpha); //the texture's alpha, times the opacity of the vertices
+    }
+}
+
+void GLWidget::UnbindRoRTexture()
+{
+    glDisable(GL_ALPHA_TEST);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    if(!RoRTextureWasOn) glDisable(GL_TEXTURE_2D);
 }

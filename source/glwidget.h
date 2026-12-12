@@ -251,6 +251,9 @@ private:
     void Draw3DCursor();
     void renderText3D(double x, double y, double z, const QString &str, const QFont &font);
     void DrawRoRVisuals();
+    void BindRoRTexture(const RoRMaterialTexture &t, float alpha);
+    void UnbindRoRTexture();
+    GLboolean RoRTextureWasOn = GL_FALSE;
     void Draw3DCursor_Scale();
     void DrawSlimCursor(bool rotate);   //scale/rotate cursor drawn thin like move
     void Draw3DCursor_Rotate();

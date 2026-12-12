@@ -666,11 +666,12 @@ MainWindow::MainWindow(QWidget *parent) :
         SelectRoRNodes(item->data(0, Qt::UserRole).toStringList());
     });
 
-    //Engine: engine, gears, torque curve, brakes and propulsion
+    //Drivetrain panel: engine, gears, torque curve, brakes, driving aids (no tab:
+    //shown on the left while the Drivetrain tab on top is open)
     RoREngineView = new QScrollArea;
     RoREngineView->setWidgetResizable(true);
     RoREngineView->setFrameShape(QFrame::NoFrame);
-    ui->tabWidget->addTab(RoREngineView, tr("Engine"));
+    LeftStackWidget->addWidget(RoREngineView);
 
     //Info (after Engine)
     RoRInfoView = new QTextBrowser;
@@ -728,6 +729,7 @@ MainWindow::MainWindow(QWidget *parent) :
     //View menu: show a page of the left tab widget (Beams/Script had no function)
     auto showLeftTab = [this](const QString &title)
     {
+        if(DrivetrainTopPage && ui->EditorTab->currentWidget() == DrivetrainTopPage) ui->EditorTab->setCurrentIndex(0);
         LeftStackWidget->setCurrentWidget(ui->tabWidget);
         for(int i=0; i<ui->tabWidget->count(); i++)
             if(ui->tabWidget->tabText(i) == title) ui->tabWidget->setCurrentIndex(i);
@@ -735,9 +737,9 @@ MainWindow::MainWindow(QWidget *parent) :
     QObject::connect(ui->actionBeams, &QAction::triggered, this, [showLeftTab]() { showLeftTab("Beams"); });
     QObject::connect(ui->actionScript, &QAction::triggered, this, [showLeftTab]() { showLeftTab("Script"); });
     QAction *rorTreeAction = ui->menuView->addAction(tr("RoR components"));
-    QObject::connect(rorTreeAction, &QAction::triggered, this, [this]() { ShowRoRPage(0); });
+    QObject::connect(rorTreeAction, &QAction::triggered, this, [this]() { if(DrivetrainTopPage && ui->EditorTab->currentWidget() == DrivetrainTopPage) ui->EditorTab->setCurrentIndex(0); ShowRoRPage(0); });
     QAction *rorChecksAction = ui->menuView->addAction(tr("RoR checks"));
-    QObject::connect(rorChecksAction, &QAction::triggered, this, [this]() { ShowRoRPage(1); });
+    QObject::connect(rorChecksAction, &QAction::triggered, this, [this]() { if(DrivetrainTopPage && ui->EditorTab->currentWidget() == DrivetrainTopPage) ui->EditorTab->setCurrentIndex(0); ShowRoRPage(1); });
     QAction *rorViewAction = ui->menuView->addAction(tr("RoR display options"));
     QObject::connect(rorViewAction, &QAction::triggered, this, [this]() { ShowRoRViewOptions(); });
 
@@ -809,6 +811,15 @@ MainWindow::MainWindow(QWidget *parent) :
         "QTabWidget::pane { border: 1px solid #c4c4c4; background: #f7f7f7; top: -1px; }"
         "QTabWidget > QStackedWidget > QWidget { background: #f7f7f7; }"
         "QScrollArea, QScrollArea > QWidget > QWidget { background: #f7f7f7; }"
+        //well visible scroll bars (wide, dark handle)
+        "QScrollBar:vertical { background: #dedede; width: 15px; margin: 0; border-left: 1px solid #c4c4c4; }"
+        "QScrollBar:horizontal { background: #dedede; height: 15px; margin: 0; border-top: 1px solid #c4c4c4; }"
+        "QScrollBar::handle:vertical { background: #7a7a7a; min-height: 32px; border-radius: 5px; margin: 2px 3px; }"
+        "QScrollBar::handle:horizontal { background: #7a7a7a; min-width: 32px; border-radius: 5px; margin: 3px 2px; }"
+        "QScrollBar::handle:hover { background: #4f4f4f; }"
+        "QScrollBar::handle:pressed { background: #2f7fc1; }"
+        "QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; background: none; }"
+        "QScrollBar::add-page, QScrollBar::sub-page { background: none; }"
         "QTabBar::tab { background: #dadada; border: 1px solid #c4c4c4; border-bottom: none;"
         "  border-top-left-radius: 4px; border-top-right-radius: 4px; min-width: 8ex; padding: 4px 10px; margin-right: 2px; color: #1d1d1d; }"
         "QTabBar::tab:hover { background: #e8eef5; }"
@@ -4407,7 +4418,7 @@ void MainWindow::UpdateRoRTree()
     X(Wings) X(WingControlSurfaces) X(WingDeflection) X(WingOpacity) \
     X(Propellers) X(Turbojets) X(FuseDrag) X(Screwprops) X(ThrustArrows) X(ArrowLength) \
     X(PropMarkers) X(FlexbodyMarkers) X(MeshLabels) X(MarkerSize) X(Flares) X(FlareSize) \
-    X(Cameras) X(Cinecam) X(CenterOfGravity) X(HighlightIssues) X(Meshes) X(MeshOpacity) X(Connections)
+    X(Cameras) X(Cinecam) X(CenterOfGravity) X(HighlightIssues) X(Meshes) X(MeshOpacity) X(Textures) X(Connections)
 
 //Store floats as double so editor.ini stays readable
 static QVariant RoRIniValue(bool v) { return v; }
@@ -4442,11 +4453,14 @@ void MainWindow::ShowRoRPage(int page)
         if(index >= 0 && ui->EditorTab->isTabVisible(index)) ui->EditorTab->setCurrentIndex(index);
         return;
     }
-    QWidget *pages[] = { RoRTree, RoRChecksPage, RoRInfoView, RoREngineView };
-    int index = ui->tabWidget->indexOf(pages[page == 4 ? 3 : qBound(0, page, 2)]);
+    if(page == 4) { ShowDrivetrainBlock(QString()); return; }
+    QWidget *pages[] = { RoRTree, RoRChecksPage, RoRInfoView };
+    int index = ui->tabWidget->indexOf(pages[qBound(0, page, 2)]);
     if(index < 0 || !ui->tabWidget->isTabVisible(index)) return;
-    LeftStackWidget->setCurrentWidget(ui->tabWidget);
     ui->tabWidget->setCurrentIndex(index);
+    //Drivetrain on top: the drivetrain panel stays (no tabs on the left)
+    const bool drivetrain = DrivetrainTopPage && ui->EditorTab->currentWidget() == DrivetrainTopPage;
+    LeftStackWidget->setCurrentWidget(drivetrain ? static_cast<QWidget*>(RoREngineView) : ui->tabWidget);
 }
 
 /* The RoR tabs are only shown while RoR data is loaded */
@@ -4454,11 +4468,9 @@ void MainWindow::UpdateRoRTabsVisible()
 {
     const RoRExtras &e = CurrentNodeBeam->RoRExtra;
     bool ror = RoRMode || !e.Info.NodeOrder.isEmpty() || !CurrentNodeBeam->RoRCab.isEmpty() || !e.Wheels.isEmpty();
-    bool engine = ror && (!e.Info.Engine.isEmpty() || !e.Info.Brakes.isEmpty() || !e.Info.TorqueCurve.isEmpty()
-                          || !e.Propellers.isEmpty() || !e.Turbojets.isEmpty() || !e.Screwprops.isEmpty());
-    QWidget *left[] = { RoRTree, RoRChecksPage, RoRInfoView, RoREngineView, RoRVehicleView };
-    bool show[] = { ror, ror, ror, engine, ror };
-    for(int i=0; i<5; i++)
+    QWidget *left[] = { RoRTree, RoRChecksPage, RoRInfoView, RoRVehicleView };
+    bool show[] = { ror, ror, ror, ror };
+    for(int i=0; i<4; i++)
     {
         int index = ui->tabWidget->indexOf(left[i]);
         if(index < 0) continue;
@@ -4626,28 +4638,94 @@ void MainWindow::UpdateRoRInfo()
             QString(", cameras: %1, cinecam: %2").arg(e.Cameras.size()).arg(e.Cinecams.size()) + "</p>";
 
     if(!info.Engine.isEmpty() || !info.Brakes.isEmpty() || !e.Propellers.isEmpty() || !e.Turbojets.isEmpty())
-        html += "<p>" + tr("Engine, gears, brakes and propulsion: see the Engine tab.") + "</p>";
+        html += "<p>" + tr("Engine, gears, brakes and propulsion: see the Drivetrain tab.") + "</p>";
     RoRInfoView->setHtml(html);
 }
 
-/* Engine tab: engine, engoption, gears, torque curve, brakes, propulsion.
-   The values are edited in place: each change replaces the value in the
-   line of the RoR text (WorkText), everything else of the line stays. */
+/* The drivetrain blocks: buttons on top and blocks of the panel on the left.
+   kind 'S': first data line of a section, 'D': a directive line. line: what
+   a new entry gets (every value set, so each field can be changed). */
+static QIcon RoRCreateIcon(const QString &name);
+struct DrivetrainDef { QString key, label, title, icon, group; char kind; QString name, line; };
+static const QVector<DrivetrainDef> &DrivetrainDefs()
+{
+    static const QVector<DrivetrainDef> d = {
+        {"engine", "Engine", "Engine", "engine", "Engine", 'S', "engine", "1000, 2500, 1500, 4.0, 3.5, 1.0, 3.2, 2.1, 1.4, 1.0, 0.8, -1"},
+        {"engoption", "", "Engine options", "", "", 'S', "engoption", "10, t, -1, -1, -1, -1, -1, -1, -1, -1, -1"},
+        {"engturbo", "Turbo", "Turbo (engturbo)", "turbo", "Engine", 'S', "engturbo", "1, 0.2, 1, 430, 3200"},
+        {"brakes", "", "Brakes", "", "", 'S', "brakes", "30000, -1"},
+        {"abs", "ABS", "ABS (AntiLockBrakes)", "abs", "Driving aids", 'D', "antilockbrakes", "AntiLockBrakes 12, 15, 2000, mode: ON"},
+        {"tc", "Traction", "Traction control", "tc", "Driving aids", 'D', "tractioncontrol", "TractionControl 6, 0.01, 100, 2000, mode: ON"},
+        {"cruise", "Cruise control", "Cruise control", "cruise", "Driving aids", 'D', "cruisecontrol", "cruisecontrol 10 1"},
+        {"limit", "Speed limiter", "Speed limiter", "limit", "Driving aids", 'D', "speedlimiter", "speedlimiter 25"},
+        {"interaxles", "Interaxle", "Interaxle differentials", "interaxle", "Power transfer", 'S', "interaxles", "1, 2, d(o l)"},
+        {"transfercase", "Transfer case", "Transfer case", "transfer", "Power transfer", 'S', "transfercase", "1, 2, 1, 0"},
+    };
+    return d;
+}
+static const DrivetrainDef &DrivetrainDefOf(const QString &key)
+{
+    const QVector<DrivetrainDef> &d = DrivetrainDefs();
+    for(int i=0; i<d.size(); i++) if(d.at(i).key == key) return d.at(i);
+    return d.first();
+}
+/* Line of the entry in the RoR text, -1: the vehicle does not have it */
+static int DrivetrainLine(NodeBeam *nb, const DrivetrainDef &d)
+{
+    if(d.kind == 'D') return nb->RoRFindDirective(d.name);
+    return nb->RoRSectionLineNumbers(d.name).value(0, -1);
+}
+/* Add the entry with its default values; returns its line (-1: not possible) */
+static int DrivetrainInsert(NodeBeam *nb, const DrivetrainDef &d, QString *why = nullptr)
+{
+    if((d.key == "interaxles" || d.key == "transfercase") && nb->RoRExtra.Axles.size() < 2)
+    {
+        if(why) *why = QObject::tr("%1 needs at least two axles (the vehicle has %2)").arg(d.name).arg(nb->RoRExtra.Axles.size());
+        return -1;
+    }
+    if(d.kind == 'D') return nb->RoRInsertDirective(d.line, false, false);
+    const int at = nb->RoRInsertLine(d.name, d.line, false);
+    if(d.key == "engine")
+    {
+        //like a new engine of the create tab: engine options and a torque curve too
+        if(nb->RoRSectionLineNumbers("engoption").isEmpty()) nb->RoRInsertLine("engoption", "1.0, t", false);
+        if(nb->RoRSectionLineNumbers("torquecurve").isEmpty()) nb->RoRInsertLine("torquecurve", "turbodiesel", false);
+    }
+    return DrivetrainLine(nb, d) >= 0 ? DrivetrainLine(nb, d) : at;
+}
+
+/* Drivetrain panel (left, no tabs): every drivetrain entry RoR knows as a
+   block. A block the vehicle does not have shows empty fields; a value typed
+   in adds the entry (the other values RoR defaults). The values are edited
+   in place: each change replaces the value in the line of the RoR text
+   (WorkText), everything else of the line stays. */
 void MainWindow::UpdateRoREngine()
 {
     if(!RoREngineView) return;
-    const RoRInfo &info = CurrentNodeBeam->RoRExtra.Info;
-    const RoRExtras &e = CurrentNodeBeam->RoRExtra;
+    NodeBeam *nb = CurrentNodeBeam;
+    const RoRInfo &info = nb->RoRExtra.Info;
+    const RoRExtras &e = nb->RoRExtra;
     const int scroll = RoREngineView->verticalScrollBar()->value();
+    DrivetrainBlocks.clear();
 
     QWidget *page = new QWidget;
-    QVBoxLayout *v = new QVBoxLayout(page);
-    v->setContentsMargins(6, 6, 6, 6);
-    auto heading = [v](const QString &text)
+    QVBoxLayout *pageLayout = new QVBoxLayout(page);
+    pageLayout->setContentsMargins(8, 8, 8, 8);
+    pageLayout->setSpacing(8);
+    QVBoxLayout *v = pageLayout;            //where the current block puts its rows
+    if(info.WorkText.isEmpty())
+    {
+        QLabel *l = new QLabel(tr("No Rigs of Rods vehicle open.\n\nFile > Open Rigs of Rods ..."));
+        l->setStyleSheet("color: #555;");
+        pageLayout->addWidget(l);
+        pageLayout->addStretch();
+        RoREngineView->setWidget(page);
+        return;
+    }
+    auto heading = [&v](const QString &text)
     {
         QLabel *l = new QLabel("<b>" + text.toHtmlEscaped() + "</b>");
-        QFont f = l->font(); f.setPointSizeF(f.pointSizeF()*1.2); l->setFont(f);
-        v->addSpacing(6);
+        v->addSpacing(4);
         v->addWidget(l);
     };
     //after a change: rebuild the page (not from inside the signal of its own widget)
@@ -4688,8 +4766,190 @@ void MainWindow::UpdateRoREngine()
         });
         return le;
     };
-    auto form = [v]() { QFormLayout *f = new QFormLayout; f->setLabelAlignment(Qt::AlignLeft); v->addLayout(f); return f; };
+    auto form = [&v]() { QFormLayout *f = new QFormLayout; f->setLabelAlignment(Qt::AlignLeft); v->addLayout(f); return f; };
 
+    /* A block: title, in the vehicle or not, Remove; its rows go to v */
+    std::function<QFormLayout*(const QString &)> block = [this, nb, &v, pageLayout](const QString &key) -> QFormLayout*
+    {
+        const DrivetrainDef &d = DrivetrainDefOf(key);
+        const bool present = DrivetrainLine(nb, d) >= 0;
+        QFrame *box = new QFrame;
+        box->setObjectName("dtBlock");
+        const bool marked = (DrivetrainHighlight == key);
+        box->setStyleSheet(QString("QFrame#dtBlock { background: %1; border: %2; border-radius: 5px; }")
+                           .arg(present ? "#ffffff" : "#fbfbfb",
+                                marked ? "2px solid #2f7fc1" : (present ? "1px solid #c9c9c9" : "1px dashed #b5b5b5")));
+        QVBoxLayout *bl = new QVBoxLayout(box);
+        bl->setContentsMargins(9, 6, 9, 8);
+        bl->setSpacing(4);
+        QHBoxLayout *head = new QHBoxLayout;
+        head->setSpacing(8);
+        QLabel *title = new QLabel("<b>" + tr(d.title.toUtf8().constData()).toHtmlEscaped() + "</b>");
+        head->addWidget(title);
+        QLabel *badge = new QLabel(present ? tr("in the vehicle") : tr("not in the vehicle"));
+        badge->setStyleSheet(present ? "color: #1e6b34; background: #dff3e5; border: 1px solid #9fd3ae; border-radius: 8px; padding: 0 6px;"
+                                     : "color: #555; background: #eeeeee; border: 1px solid #d0d0d0; border-radius: 8px; padding: 0 6px;");
+        head->addWidget(badge);
+        head->addStretch();
+        if(present)
+        {
+            QPushButton *remove = new QPushButton(tr("Remove"));
+            remove->setToolTip(tr("Remove %1 from the vehicle (Undo: Ctrl+Z)").arg(d.name));
+            head->addWidget(remove);
+            QObject::connect(remove, &QPushButton::clicked, this, [this, key]()
+            {
+                NodeBeam *nb = CurrentNodeBeam;
+                const DrivetrainDef &d = DrivetrainDefOf(key);
+                QStringList lines = nb->RoRWorkLines();
+                QVector<int> rm;
+                if(d.kind == 'D') rm << nb->RoRFindDirective(d.name);
+                else rm = nb->RoRSectionLineNumbers(d.name);
+                std::sort(rm.begin(), rm.end());
+                for(int k=rm.size()-1; k>=0; k--) if(rm.at(k) > 0 && rm.at(k) < lines.size()) lines.removeAt(rm.at(k));
+                nb->SetRoRWorkLines(lines);
+                nb->ReparseRoRElements();
+                ui->statusBar->showMessage(tr("Removed %1").arg(d.name), 6000);
+                QTimer::singleShot(0, this, [this]() { UpdateRoRAll(); RefreshGLViews(); UndoCheckpoint(); });
+            });
+        }
+        bl->addLayout(head);
+        pageLayout->addWidget(box);
+        DrivetrainBlocks.insert(key, box);
+        v = bl;
+        QFormLayout *f = new QFormLayout;
+        f->setLabelAlignment(Qt::AlignLeft);
+        f->setHorizontalSpacing(10);
+        f->setVerticalSpacing(3);
+        bl->addLayout(f);
+        return f;
+    };
+    /* Field for value k of a block's line. Empty when the vehicle does not
+       have it: a value typed in adds the line first. pad: value for fields
+       in between that the line does not have yet */
+    std::function<QLineEdit*(QFormLayout *, const QString &, const QString &, int, const QString &, bool, const QString &)> field =
+        [this, nb, refresh](QFormLayout *f, const QString &key, const QString &label, int k, const QString &unit, bool number, const QString &pad) -> QLineEdit*
+    {
+        const DrivetrainDef &d = DrivetrainDefOf(key);
+        const int line = DrivetrainLine(nb, d);
+        const QString value = line >= 0 ? RoRTokenize(nb->RoRLine(line)).tok.value(k) : QString();
+        QLineEdit *le = new QLineEdit(value);
+        le->setMaximumWidth(110);
+        if(line < 0)
+        {
+            le->setPlaceholderText(QString(QChar(0x2013)));
+            le->setStyleSheet("QLineEdit { border: 1px dashed #a9a9a9; background: #ffffff; }");
+            le->setToolTip(tr("Not in the vehicle - a value typed in adds %1").arg(d.name));
+        }
+        QWidget *w = le;
+        if(!unit.isEmpty())
+        {
+            w = new QWidget;
+            QHBoxLayout *h = new QHBoxLayout(w);
+            h->setContentsMargins(0, 0, 0, 0);
+            h->setSpacing(5);
+            h->addWidget(le);
+            QLabel *u = new QLabel(unit);
+            u->setStyleSheet("color: #555;");
+            h->addWidget(u);
+            h->addStretch();
+        }
+        f->addRow(tr(label.toUtf8().constData()), w);
+        QObject::connect(le, &QLineEdit::editingFinished, le, [this, le, key, k, value, number, pad, refresh]()
+        {
+            const QString text = le->text().trimmed();
+            if(text == value) return;
+            bool ok = !text.isEmpty() && !text.contains(',') && !text.contains(' ');
+            if(ok && number) text.toDouble(&ok);
+            if(!ok) { le->setText(value); return; }
+            NodeBeam *nb = CurrentNodeBeam;
+            const DrivetrainDef &d = DrivetrainDefOf(key);
+            int line = DrivetrainLine(nb, d);
+            if(line < 0)
+            {
+                QString why;
+                line = DrivetrainInsert(nb, d, &why);
+                if(line < 0) { le->setText(value); ui->statusBar->showMessage(why, 8000); return; }
+                ui->statusBar->showMessage(tr("Added %1").arg(d.name), 6000);
+            }
+            RoRTokenLine t = RoRTokenize(nb->RoRLine(line));
+            for(int j=t.tok.size(); j<k; j++) RoRSetToken(t, j, pad);
+            RoRSetToken(t, k, text);
+            nb->RoRReplaceLine(line, RoRJoin(t));
+            DrivetrainHighlight = key;
+            refresh();
+        });
+        return le;
+    };
+    /* Choice for value k (engine type, ABS / TC mode). modeKey: the value
+       needs "mode:" in front (ABS, TC) */
+    std::function<void(QFormLayout *, const QString &, const QString &, int, const QStringList &, bool)> choice =
+        [this, nb, refresh](QFormLayout *f, const QString &key, const QString &label, int k, const QStringList &options, bool modeKey)
+    {
+        const DrivetrainDef &d = DrivetrainDefOf(key);
+        const int line = DrivetrainLine(nb, d);
+        const QStringList tok = line >= 0 ? RoRTokenize(nb->RoRLine(line)).tok : QStringList();
+        const QString value = tok.value(modeKey ? k + 1 : k);
+        struct NoWheelCombo : public QComboBox { void wheelEvent(QWheelEvent *ev) override { ev->ignore(); } };
+        QComboBox *c = new NoWheelCombo;
+        c->setEditable(modeKey);              //RoR also takes combinations (ON&NODASH)
+        c->addItem(QString());
+        c->addItems(options);
+        c->setCurrentText(value);
+        if(!modeKey)
+        {
+            int idx = -1;
+            for(int i=0; i<c->count(); i++) if(c->itemText(i).section(' ', 0, 0) == value) idx = i;
+            if(idx < 0 && !value.isEmpty()) { c->addItem(value); idx = c->count() - 1; }
+            c->setCurrentIndex(qMax(0, idx));
+        }
+        c->setMaximumWidth(150);
+        f->addRow(tr(label.toUtf8().constData()), c);
+        auto apply = [this, c, key, k, value, modeKey, refresh]()
+        {
+            const QString text = c->currentText().section(' ', 0, 0).trimmed();
+            if(text.isEmpty() || text == value) return;
+            NodeBeam *nb = CurrentNodeBeam;
+            const DrivetrainDef &d = DrivetrainDefOf(key);
+            int line = DrivetrainLine(nb, d);
+            if(line < 0)
+            {
+                QString why;
+                line = DrivetrainInsert(nb, d, &why);
+                if(line < 0) { ui->statusBar->showMessage(why, 8000); return; }
+            }
+            RoRTokenLine t = RoRTokenize(nb->RoRLine(line));
+            if(modeKey)
+            {
+                //"mode: ON" (RoR reads the attribute after "mode:")
+                for(int j=t.tok.size(); j<k; j++) RoRSetToken(t, j, "-1");
+                RoRSetToken(t, k, "mode");
+                RoRSetToken(t, k + 1, text);
+                t.sep[k] = ": ";
+            }
+            else RoRSetToken(t, k, text);
+            nb->RoRReplaceLine(line, RoRJoin(t));
+            DrivetrainHighlight = key;
+            refresh();
+        };
+        if(modeKey) QObject::connect(c->lineEdit(), &QLineEdit::editingFinished, c, apply);
+        QObject::connect(c, QOverload<int>::of(&QComboBox::activated), c, apply);
+    };
+    auto note = [&v](const QString &text)
+    {
+        QLabel *l = new QLabel(text);
+        l->setWordWrap(true);
+        l->setStyleSheet("color: #555;");
+        v->addWidget(l);
+    };
+
+    /* ---- Engine ---- */
+    {
+        QFormLayout *f = block("engine");
+        field(f, "engine", "Shift down rpm", 0, QString(), true, "-1");
+        field(f, "engine", "Shift up rpm", 1, QString(), true, "-1");
+        field(f, "engine", "Torque", 2, "Nm", true, "-1");
+        field(f, "engine", "Differential ratio", 3, QString(), true, "1");
+    }
     //engine: shift down rpm, shift up rpm, torque, differential, reverse, neutral, gears..., -1
     const int engineLine = sectionLine("engine");
     const QStringList en = engineLine >= 0 ? RoRTokenize(CurrentNodeBeam->RoRLine(engineLine)).tok : QStringList();
@@ -4698,13 +4958,6 @@ void MainWindow::UpdateRoREngine()
     {
         torque = en.at(2).toDouble();
         const double diff = en.at(3).toDouble();
-        heading(tr("Engine"));
-        QFormLayout *f = form();
-        f->addRow(tr("Shift down rpm"), edit(engineLine, 0, en.at(0)));
-        f->addRow(tr("Shift up rpm"), edit(engineLine, 1, en.at(1)));
-        f->addRow(tr("Torque (Nm)"), edit(engineLine, 2, en.at(2)));
-        f->addRow(tr("Differential ratio"), edit(engineLine, 3, en.at(3)));
-
         //gears up to the first value <= 0 (the -1 at the end)
         int end = 6;
         while(end < en.size() && en.at(end).toDouble() > 0.0) end++;
@@ -4749,39 +5002,6 @@ void MainWindow::UpdateRoREngine()
             refresh();
         });
     }
-
-    //engoption: inertia, type, clutch force, shift time, clutch time, post shift time,
-    //stall rpm, idle rpm, max idle mixture, min idle mixture, braking torque
-    const int optionLine = sectionLine("engoption");
-    if(optionLine >= 0)
-    {
-        const QStringList eo = RoRTokenize(CurrentNodeBeam->RoRLine(optionLine)).tok;
-        static const char *names[] = {"Inertia", "Engine type", "Clutch force", "Shift time", "Clutch time", "Post shift time",
-                                      "Stall rpm", "Idle rpm", "Max idle mixture", "Min idle mixture", "Braking torque"};
-        heading(tr("Engine options"));
-        QFormLayout *f = form();
-        for(int i=0; i<eo.size() && i<11; i++)
-        {
-            if(i == 1)
-            {
-                //no change by the mouse wheel while scrolling the page
-                struct NoWheelCombo : public QComboBox { void wheelEvent(QWheelEvent *ev) override { ev->ignore(); } };
-                QComboBox *type = new NoWheelCombo;
-                type->addItem(tr("t (truck)"), "t"); type->addItem(tr("c (car)"), "c"); type->addItem(tr("e (electric)"), "e");
-                int idx = type->findData(eo.at(1));
-                if(idx < 0) { type->addItem(eo.at(1), eo.at(1)); idx = type->count() - 1; }
-                type->setCurrentIndex(idx);
-                type->setMaximumWidth(140);
-                QObject::connect(type, QOverload<int>::of(&QComboBox::activated), type, [type, setValue, optionLine]()
-                {
-                    setValue(optionLine, 1, type->currentData().toString(), false);
-                });
-                f->addRow(tr(names[i]), type);
-            }
-            else f->addRow(tr(names[i]), edit(optionLine, i, eo.at(i)));
-        }
-    }
-
     //Torque curve: name of a predefined curve or points "rpm, torque"
     QVector<int> curveLines, pointLines;
     curveLines = CurrentNodeBeam->RoRSectionLineNumbers("torquecurve");
@@ -4888,20 +5108,115 @@ void MainWindow::UpdateRoREngine()
         });
     }
 
-    //Brakes: brake force, parking brake force
-    const int brakeLine = sectionLine("brakes") >= 0 ? sectionLine("brakes") : CurrentNodeBeam->RoRSectionLineNumbers("brakes").value(0, -1);
-    if(brakeLine >= 0)
+
+    /* ---- Engine options ---- */
     {
-        const QStringList b = RoRTokenize(CurrentNodeBeam->RoRLine(brakeLine)).tok;
-        heading(tr("Brakes"));
-        QFormLayout *f = form();
-        f->addRow(tr("Brake force"), edit(brakeLine, 0, b.value(0)));
-        f->addRow(tr("Parking brake force"), edit(brakeLine, 1, b.value(1)));
+        //inertia, type, clutch force, shift time, clutch time, post shift time,
+        //stall rpm, idle rpm, max idle mixture, min idle mixture, braking torque
+        QFormLayout *f = block("engoption");
+        static const char *names[] = {"Inertia", "Engine type", "Clutch force", "Shift time", "Clutch time", "Post shift time",
+                                      "Stall rpm", "Idle rpm", "Max idle mixture", "Min idle mixture", "Braking torque"};
+        static const char *units[] = {"", "", "N", "s", "s", "s", "rpm", "rpm", "", "", "Nm"};
+        for(int i=0; i<11; i++)
+        {
+            if(i == 1) choice(f, "engoption", names[i], 1, QStringList() << "t (truck)" << "c (car)" << "e (electric)", false);
+            else field(f, "engoption", names[i], i, units[i], true, "-1");
+        }
+    }
+    /* ---- Turbo ---- */
+    {
+        QFormLayout *f = block("engturbo");
+        field(f, "engturbo", "Version", 0, QString(), true, "1");
+        field(f, "engturbo", "Inertia factor", 1, QString(), true, "0.2");
+        field(f, "engturbo", "Turbos", 2, QString(), true, "1");
+        field(f, "engturbo", "Extra torque", 3, "Nm", true, "0");
+        field(f, "engturbo", "From rpm", 4, "rpm", true, "0");
+    }
+    /* ---- Brakes ---- */
+    {
+        QFormLayout *f = block("brakes");
+        field(f, "brakes", "Brake force", 0, "N", true, "30000");
+        field(f, "brakes", "Parking brake force", 1, "N", true, "-1");
         int braked = 0;
         for(int i=0; i<e.Wheels.size(); i++) if(e.Wheels.at(i).Braking) braked++;
         if(!e.Wheels.isEmpty()) f->addRow(tr("Braked wheels"), new QLabel(QString("%1 / %2").arg(braked).arg(e.Wheels.size())));
     }
-
+    const QStringList modes = QStringList() << "ON" << "OFF" << "NODASH" << "NOTOGGLE";
+    /* ---- ABS ---- */
+    {
+        QFormLayout *f = block("abs");
+        field(f, "abs", "Regulation force", 1, QString(), true, "-1");
+        field(f, "abs", "Min. speed", 2, "km/h", true, "-1");
+        field(f, "abs", "Pulse per second", 3, QString(), true, "-1");
+        choice(f, "abs", "Mode", 4, modes, true);
+    }
+    /* ---- Traction control ---- */
+    {
+        QFormLayout *f = block("tc");
+        field(f, "tc", "Regulation force", 1, QString(), true, "-1");
+        field(f, "tc", "Wheel slip", 2, QString(), true, "-1");
+        field(f, "tc", "Fade speed", 3, "m/s", true, "-1");
+        field(f, "tc", "Pulse per second", 4, QString(), true, "-1");
+        choice(f, "tc", "Mode", 5, modes, true);
+    }
+    /* ---- Cruise control ---- */
+    {
+        QFormLayout *f = block("cruise");
+        field(f, "cruise", "Lower speed limit", 1, "km/h", true, "0");
+        field(f, "cruise", "Auto brake (0 / 1)", 2, QString(), true, "0");
+    }
+    /* ---- Speed limiter ---- */
+    {
+        QFormLayout *f = block("limit");
+        QLineEdit *le = field(f, "limit", "Max. speed", 1, "m/s", true, "0");
+        const double ms = le->text().toDouble();
+        if(ms > 0.0) note(tr("= %1 km/h").arg(ms*3.6, 0, 'f', 1));
+    }
+    /* ---- Interaxle differentials (one line per pair of axles) ---- */
+    {
+        QFormLayout *f = block("interaxles");
+        const QVector<int> lines = nb->RoRSectionLineNumbers("interaxles");
+        for(int i=0; i<lines.size(); i++)
+        {
+            const QStringList t = RoRTokenize(nb->RoRLine(lines.at(i))).tok;
+            QWidget *w = new QWidget;
+            QHBoxLayout *h = new QHBoxLayout(w);
+            h->setContentsMargins(0, 0, 0, 0);
+            h->setSpacing(5);
+            QLineEdit *a1 = edit(lines.at(i), 0, t.value(0));
+            QLineEdit *a2 = edit(lines.at(i), 1, t.value(1));
+            a1->setMaximumWidth(50); a2->setMaximumWidth(50);
+            h->addWidget(a1); h->addWidget(new QLabel("-")); h->addWidget(a2);
+            QLabel *o = new QLabel(t.mid(2).join(" "));
+            o->setStyleSheet("color: #555;");
+            h->addWidget(o);
+            h->addStretch();
+            f->addRow(tr("Axles"), w);
+        }
+        QPushButton *add = new QPushButton(lines.isEmpty() ? tr("Add (axle 1 - 2)") : tr("Add one more"));
+        f->addRow(QString(), add);
+        if(e.Axles.size() < 2) { add->setEnabled(false); note(tr("Needs at least two axles (the vehicle has %1)").arg(e.Axles.size())); }
+        QObject::connect(add, &QPushButton::clicked, this, [this, refresh]()
+        {
+            QString why;
+            const DrivetrainDef &d = DrivetrainDefOf("interaxles");
+            if(CurrentNodeBeam->RoRExtra.Axles.size() < 2) return;
+            CurrentNodeBeam->RoRInsertLine(d.name, d.line, false);
+            CurrentNodeBeam->ReparseRoRElements();
+            DrivetrainHighlight = "interaxles";
+            refresh();
+        });
+    }
+    /* ---- Transfer case ---- */
+    {
+        QFormLayout *f = block("transfercase");
+        field(f, "transfercase", "Driven axle", 0, QString(), true, "1");
+        field(f, "transfercase", "Alternative axle", 1, QString(), true, "-1");
+        field(f, "transfercase", "2WD mode (0 / 1)", 2, QString(), true, "1");
+        field(f, "transfercase", "2WD low (0 / 1)", 3, QString(), true, "0");
+        if(e.Axles.size() < 2) note(tr("Needs at least two axles (the vehicle has %1)").arg(e.Axles.size()));
+    }
+    v = pageLayout;
     //Propulsion (overview only)
     int driven = 0;
     for(int i=0; i<e.Wheels.size(); i++) if(e.Wheels.at(i).Propulsion) driven++;
@@ -4924,9 +5239,180 @@ void MainWindow::UpdateRoREngine()
         if(!e.Turbojets.isEmpty()) f->addRow(tr("Turbojets"), new QLabel(tr("%1 x, total dry thrust %2 kN").arg(e.Turbojets.size()).arg(jetThrust)));
         if(!e.Screwprops.isEmpty()) f->addRow(tr("Boat propellers"), new QLabel(tr("%1 x, total %2 kW").arg(e.Screwprops.size()).arg(screwPower)));
     }
-    v->addStretch();
+    pageLayout->addStretch();
     RoREngineView->setWidget(page);
     RoREngineView->verticalScrollBar()->setValue(scroll);
+    //a click on top: the block in view
+    if(property("dtScroll").toBool() && DrivetrainBlocks.contains(DrivetrainHighlight))
+    {
+        setProperty("dtScroll", false);
+        QPointer<QFrame> box = DrivetrainBlocks.value(DrivetrainHighlight);
+        QTimer::singleShot(0, this, [this, box]() { if(box && RoREngineView) RoREngineView->ensureWidgetVisible(box, 0, 12); });
+    }
+}
+
+/* Open the drivetrain panel at a block and mark it */
+void MainWindow::ShowDrivetrainBlock(const QString &key)
+{
+    DrivetrainHighlight = key;
+    setProperty("dtScroll", true);
+    if(DrivetrainTopPage && ui->EditorTab->currentWidget() != DrivetrainTopPage)
+    {
+        const int i = ui->EditorTab->indexOf(DrivetrainTopPage);
+        if(i >= 0 && ui->EditorTab->isTabVisible(i)) ui->EditorTab->setCurrentIndex(i);
+    }
+    if(LeftStackWidget) LeftStackWidget->setCurrentWidget(RoREngineView);
+    UpdateRoRAll();
+    RefreshGLViews();
+}
+
+/* Drivetrain tab on top: what the vehicle has (blue, with its value) and
+   what it has not (dashed, "+"). Click: the block in the panel on the left
+   (a missing entry is added first); right click: edit, remove */
+QWidget *MainWindow::BuildDrivetrainTopPage()
+{
+    QWidget *page = new QWidget;
+    QHBoxLayout *row = new QHBoxLayout(page);
+    row->setContentsMargins(4, 2, 4, 2);
+    row->setSpacing(6);
+    const QVector<DrivetrainDef> &defs = DrivetrainDefs();
+    QString lastGroup;
+    QHBoxLayout *groupButtons = nullptr;
+    QVector<QPair<QToolButton*, int>> buttons;
+    for(int i=0; i<defs.size(); i++)
+    {
+        const DrivetrainDef &d = defs.at(i);
+        if(d.label.isEmpty()) continue;
+        if(d.group != lastGroup)
+        {
+            if(groupButtons)
+            {
+                QFrame *sep = new QFrame;
+                sep->setFrameShape(QFrame::VLine);
+                sep->setFrameShadow(QFrame::Sunken);
+                row->addWidget(sep);
+            }
+            QVBoxLayout *g = new QVBoxLayout;
+            g->setSpacing(1);
+            groupButtons = new QHBoxLayout;
+            groupButtons->setSpacing(4);
+            g->addLayout(groupButtons);
+            QLabel *t = new QLabel(tr(d.group.toUtf8().constData()));
+            t->setAlignment(Qt::AlignCenter);
+            t->setStyleSheet("color: #555; border-top: 1px solid #d6d6d6;");
+            g->addWidget(t);
+            row->addLayout(g);
+            lastGroup = d.group;
+        }
+        QToolButton *b = new QToolButton;
+        b->setIcon(RoRCreateIcon(d.icon));
+        b->setIconSize(QSize(30, 30));
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        b->setFixedSize(98, 74);
+        b->setContextMenuPolicy(Qt::CustomContextMenu);
+        groupButtons->addWidget(b);
+        buttons.append(qMakePair(b, i));
+        const QString key = d.key;
+        auto open = [this, key]()
+        {
+            NodeBeam *nb = CurrentNodeBeam;
+            if(nb->RoRExtra.Info.WorkText.isEmpty()) { ui->statusBar->showMessage(tr("Open a Rigs of Rods vehicle first"), 6000); return; }
+            const DrivetrainDef &d = DrivetrainDefOf(key);
+            if(DrivetrainLine(nb, d) < 0)
+            {
+                QString why;
+                if(DrivetrainInsert(nb, d, &why) < 0) ui->statusBar->showMessage(why, 8000);
+                else
+                {
+                    nb->ReparseRoRElements();
+                    ui->statusBar->showMessage(tr("Added %1 with RoR default values").arg(d.name), 6000);
+                    ShowDrivetrainBlock(key);
+                    UndoCheckpoint();
+                    return;
+                }
+            }
+            ShowDrivetrainBlock(key);
+        };
+        QObject::connect(b, &QToolButton::clicked, this, open);
+        QObject::connect(b, &QToolButton::customContextMenuRequested, this, [this, b, key, open](const QPoint &pos)
+        {
+            NodeBeam *nb = CurrentNodeBeam;
+            const DrivetrainDef &d = DrivetrainDefOf(key);
+            const bool present = DrivetrainLine(nb, d) >= 0;
+            QMenu menu(this);
+            QObject::connect(menu.addAction(present ? tr("Edit in the panel") : tr("Add with default values")), &QAction::triggered, this, open);
+            QAction *remove = menu.addAction(tr("Remove"));
+            remove->setEnabled(present);
+            QObject::connect(remove, &QAction::triggered, this, [this, key]()
+            {
+                NodeBeam *nb = CurrentNodeBeam;
+                const DrivetrainDef &d = DrivetrainDefOf(key);
+                QStringList lines = nb->RoRWorkLines();
+                QVector<int> rm;
+                if(d.kind == 'D') rm << nb->RoRFindDirective(d.name);
+                else rm = nb->RoRSectionLineNumbers(d.name);
+                std::sort(rm.begin(), rm.end());
+                for(int k=rm.size()-1; k>=0; k--) if(rm.at(k) > 0 && rm.at(k) < lines.size()) lines.removeAt(rm.at(k));
+                nb->SetRoRWorkLines(lines);
+                nb->ReparseRoRElements();
+                UpdateRoRAll();
+                RefreshGLViews();
+                UndoCheckpoint();
+                ui->statusBar->showMessage(tr("Removed %1").arg(d.name), 6000);
+            });
+            menu.exec(b->mapToGlobal(pos));
+        });
+    }
+    row->addSpacing(10);
+    QLabel *legend = new QLabel(tr("<span style='color:#2a9d4b'>&#9679;</span> blue: in the vehicle, its value below<br>"
+                                   "<b style='color:#2f7fc1'>+</b> dashed: not in the vehicle - click adds it<br>"
+                                   "Click: the block in the panel on the left"));
+    legend->setStyleSheet("color: #555;");
+    row->addWidget(legend);
+    row->addStretch();
+
+    /* States of the buttons (after every change of the RoR text) */
+    RoRDisplayRefresh.append([this, buttons]()
+    {
+        NodeBeam *nb = CurrentNodeBeam;
+        const bool open = !nb->RoRExtra.Info.WorkText.isEmpty();
+        for(const QPair<QToolButton*, int> &p : buttons)
+        {
+            const DrivetrainDef &d = DrivetrainDefs().at(p.second);
+            const int line = open ? DrivetrainLine(nb, d) : -1;
+            const QStringList t = line >= 0 ? RoRTokenize(nb->RoRLine(line)).tok : QStringList();
+            QString value;
+            if(line >= 0)
+            {
+                if(d.key == "engine") value = tr("%1 Nm").arg(t.value(2));
+                else if(d.key == "engturbo") value = tr("+%1 Nm").arg(t.value(3));
+                else if(d.key == "abs" || d.key == "tc") value = t.value(1);
+                else if(d.key == "cruise") value = tr("from %1 km/h").arg(t.value(1));
+                else if(d.key == "limit") value = tr("%1 km/h").arg(t.value(1).toDouble()*3.6, 0, 'f', 0);
+                else if(d.key == "interaxles") value = tr("%1 x").arg(nb->RoRSectionLineNumbers("interaxles").size());
+                else if(d.key == "transfercase") value = tr("axle %1 / %2").arg(t.value(0), t.value(1));
+            }
+            p.first->setText(tr(d.label.toUtf8().constData()) + "\n" + (line >= 0 ? value : QString("+ ") + tr("add")));
+            p.first->setStyleSheet(line >= 0 ? "QToolButton { border: 2px solid #2f7fc1; background: #dbe9f6; color: #1d1d1d; border-radius: 4px; }"
+                                             : "QToolButton { border: 1px dashed #9a9a9a; background: #fafafa; color: #555; border-radius: 4px; }"
+                                               "QToolButton:hover { background: #eef4fb; }");
+            p.first->setToolTip(line >= 0 ? tr("%1: %2\nClick: edit in the panel on the left, right click: remove").arg(d.title, nb->RoRLine(line).trimmed())
+                                          : tr("%1 is not in the vehicle\nClick: add it with RoR default values").arg(d.title));
+        }
+    });
+
+    /* Drivetrain on top: only the drivetrain panel on the left (no tabs) */
+    QObject::connect(ui->EditorTab, &QTabWidget::currentChanged, this, [this](int)
+    {
+        if(!LeftStackWidget) return;
+        if(ui->EditorTab->currentWidget() == DrivetrainTopPage)
+        {
+            LeftStackWidget->setCurrentWidget(RoREngineView);
+            UpdateRoREngine();
+        }
+        else if(LeftStackWidget->currentWidget() == RoREngineView) LeftStackWidget->setCurrentWidget(ui->tabWidget);
+    });
+    return page;
 }
 
 /* Display page (former options dialog): switch the RoR elements on/off and
@@ -5050,9 +5536,10 @@ QWidget *MainWindow::BuildRoRDisplayPage()
     addCheck(aero, tr("Thrust arrows"), &o.ThrustArrows);
     addDouble(aero, tr("Arrow"), &o.ArrowLength, 0.5, 50.0, 0.5, " m");
 
-    Group meshes = addGroup(tr("Meshes and lights"), tr("OGRE .mesh files of props and flexbodies (flexbodies undeformed); searched in the folder of the file and in the mesh folders, also inside .zip"));
+    Group meshes = addGroup(tr("Meshes and lights"), tr("OGRE .mesh files of props and flexbodies (flexbodies undeformed) with their textures (.material, .dds, .png, ...); searched in the folder of the file and in the mesh folders, also inside .zip"));
     addCheck(meshes, tr("Show meshes"), &o.Meshes);
     addPercent(meshes, tr("Mesh opacity"), &o.MeshOpacity);
+    addCheck(meshes, tr("Textures (meshes and skin)"), &o.Textures);
     {
         QWidget *buttons = new QWidget;
         QHBoxLayout *bl = new QHBoxLayout(buttons);
@@ -5800,6 +6287,16 @@ void MainWindow::BuildRoRCreateTabs()
     const QStringList tabs = {"Drivetrain", "Hydraulics", "Lights & Sounds", "Hooks & Ropes", "Cameras", "Meshes", "Aircraft & Boat"};
     for(const QString &tab : tabs)
     {
+        if(tab == "Drivetrain")
+        {
+            //what the vehicle has; editing in the drivetrain panel on the left
+            DrivetrainTopPage = BuildDrivetrainTopPage();
+            const int at = ui->EditorTab->indexOf(RoRDisplayTab);
+            ui->EditorTab->insertTab(at < 0 ? ui->EditorTab->count() : at, DrivetrainTopPage, tr("Drivetrain"));
+            RoRCreatePages.append(DrivetrainTopPage);
+            ui->EditorTab->setTabVisible(ui->EditorTab->indexOf(DrivetrainTopPage), RoRMode);
+            continue;
+        }
         QWidget *page = new QWidget;
         QHBoxLayout *row = new QHBoxLayout(page);
         row->setContentsMargins(4, 2, 4, 2);
@@ -6036,7 +6533,7 @@ void MainWindow::FinishRoRCreate()
         }
         break;
     case 'E':
-        if(!nb->RoRSectionLineNumbers("engine").isEmpty()) { fail(tr("The vehicle already has an engine (see the Engine tab)")); return; }
+        if(!nb->RoRSectionLineNumbers("engine").isEmpty()) { fail(tr("The vehicle already has an engine (see the Drivetrain tab)")); return; }
         at = nb->RoRInsertLine("engine", "1000, 2500, 1500, 4.0, 3.5, 1.0, 3.2, 2.1, 1.4, 1.0, 0.8, -1", false);
         if(nb->RoRSectionLineNumbers("engoption").isEmpty()) nb->RoRInsertLine("engoption", "1.0, t", false);
         if(nb->RoRSectionLineNumbers("torquecurve").isEmpty()) nb->RoRInsertLine("torquecurve", "turbodiesel", false);
@@ -7871,8 +8368,8 @@ void MainWindow::BuildPhysicsTabs()
         tool("reset", tr("Reset"), "preset", tr("Back to the editor geometry"), false) });
     group(tr("Test"), {
         tool("rest", tr("Rest position"), "prest", tr("Put the vehicle on the ground and let it settle: sag of the shocks under its own weight"), false),
-        tool("lift", tr("Lift"), "plift", tr("Lift the vehicle (whole or at the crane node) to the height in the Physics tab on the left"), false),
-        tool("drop", tr("Drop"), "pdrop", tr("Let go: the vehicle falls"), false),
+        tool("lift", tr("Lift"), "plift", tr("Lift the vehicle (whole or at the crane node) until its lowest point is at the height in the Lift section"), false),
+        tool("drop", tr("Drop"), "pdrop", tr("Drop from the height in the Lift section (lowest point above the ground); after Lift: let go"), false),
         tool("crane", tr("Crane at node"), "pcrane", tr("Choose the node the crane holds: click it in the 3D view"), false),
         tool("hand", tr("Hand"), "phand", tr("Grab a node of the vehicle with the mouse and pull it while the simulation runs"), true) });
     group(tr("Display"), {
@@ -7959,7 +8456,7 @@ void MainWindow::BuildPhysicsTabs()
     QLineEdit *quiet = new QLineEdit("5");
     env->addWidget(new QLabel(tr("Gravity")), 0, 0); env->addWidget(gravity, 0, 1); env->addWidget(new QLabel("m/s²"), 0, 2);
     env->addWidget(new QLabel(tr("Ground")), 1, 0); env->addWidget(ground, 1, 1, 1, 2);
-    env->addWidget(new QLabel(tr("Start above ground")), 2, 0); env->addWidget(gap, 2, 1); env->addWidget(new QLabel("m"), 2, 2);
+    env->addWidget(new QLabel(tr("Start above ground (Start, Reset)")), 2, 0); env->addWidget(gap, 2, 1); env->addWidget(new QLabel("m"), 2, 2);
     env->addWidget(new QLabel(tr("Time step (like RoR, 2000 Hz)")), 3, 0); env->addWidget(new QLabel("0.5 ms"), 3, 1);
     env->addWidget(new QLabel(tr("At rest below")), 4, 0); env->addWidget(quiet, 4, 1); env->addWidget(new QLabel("mm/s"), 4, 2);
     lv->addLayout(env);
@@ -8003,7 +8500,8 @@ void MainWindow::BuildPhysicsTabs()
     rope->addItem(tr("soft (0.5 MN/m)"), 500000.0);
     rope->addItem(tr("hard (5 MN/m)"), 5000000.0);
     lg->addWidget(new QLabel(tr("Node")), 0, 0); lg->addWidget(craneNode, 0, 1); lg->addWidget(pick, 0, 2);
-    lg->addWidget(new QLabel(tr("Height")), 1, 0); lg->addWidget(height, 1, 1); lg->addWidget(new QLabel("m"), 1, 2);
+    height->setToolTip(tr("Lift and Drop: the lowest point of the vehicle this high above the ground (0 - 20 m)"));
+    lg->addWidget(new QLabel(tr("Height (lift, drop)")), 1, 0); lg->addWidget(height, 1, 1); lg->addWidget(new QLabel("m"), 1, 2);
     lg->addWidget(new QLabel(tr("Rope")), 2, 0); lg->addWidget(rope, 2, 1, 1, 2);
     lv->addLayout(lg);
     QHBoxLayout *lb = new QHBoxLayout;
@@ -8176,8 +8674,8 @@ void MainWindow::BuildPhysicsTabs()
         if(!Physics || !Physics->Valid) return;
         RoRPhysicsSim *s = Physics;
         QString lift;
-        if(s->LiftMode == 1) lift = tr(" - vehicle held at %1 m").arg(s->LiftNow, 0, 'f', 2);
-        else if(s->LiftMode == 2) lift = tr(" - crane at %1, %2 m").arg(s->N.at(s->CraneNode).Name).arg(s->LiftNow, 0, 'f', 2);
+        if(s->LiftMode == 1) lift = tr(" - vehicle held, lowest point %1 m above the ground").arg(s->LowestAboveGround(), 0, 'f', 2);
+        else if(s->LiftMode == 2) lift = tr(" - crane at %1, lowest point %2 m above the ground").arg(s->N.at(s->CraneNode).Name).arg(s->LowestAboveGround(), 0, 'f', 2);
         if(s->Unstable) s->Status = tr("Simulation unstable (too stiff or too light nodes for the time step) - press Reset");
         else if(PhysicsRun == 2) s->Status = tr("Settling ... t = %1 s - mean speed %2 mm/s").arg(s->Time, 0, 'f', 2).arg(s->RestSpeed()*1000.0f, 0, 'f', 1);
         else if(PhysicsRun == 1) s->Status = tr("Running - %1x - t = %2 s").arg(speed->value()/100.0, 0, 'f', 2).arg(s->Time, 0, 'f', 2) + lift;
@@ -8246,9 +8744,10 @@ void MainWindow::BuildPhysicsTabs()
         applySettings();
         refresh();
     });
-    QObject::connect(buttons["rest"], &QToolButton::clicked, this, [this, applySettings, gap, run, refresh]()
+    QObject::connect(buttons["rest"], &QToolButton::clicked, this, [this, applySettings, run, refresh]()
     {
-        Physics->Gap = qBound(0.0f, gap->text().toFloat(), 10.0f);
+        //rest position: set down just above the ground (not from the start height) and let it settle
+        Physics->Gap = 0.02f;
         if(!PhysicsBuild()) { refresh(); return; }
         applySettings();
         run(2);

@@ -14,6 +14,7 @@
 
 #include "NodeBeam.h"
 #include "RoRSyntax.h"
+#include "RoRTexture.h"
 #include <QRegularExpression>
 #include <QHash>
 #include <QSet>
@@ -145,7 +146,7 @@ void NodeBeam::ParseRoRText(const QString &text, bool structure)
     static const QHash<QString, int> Modes = {
         {"nodes", 1}, {"beams", 2}, {"nodes2", 3}, {"globals", 4}, {"description", 5}, {"engine", 7},
         {"engoption", 8}, {"torquecurve", 9}, {"minimass", 10}, {"brakes", 11}, {"managedmaterials", 13},
-        {"cameras", 14}, {"cinecam", 15}, {"cab", 21},
+        {"cameras", 14}, {"cinecam", 15}, {"cab", 21}, {"texcoords", 22},
         {"wheels", 30}, {"wheels2", 31}, {"meshwheels", 32}, {"meshwheels2", 33},
         {"flexbodywheels", 34}, {"axles", 35},
         {"wings", 40}, {"turboprops", 41}, {"turboprops2", 42}, {"pistonprops", 43},
@@ -186,7 +187,7 @@ void NodeBeam::ParseRoRText(const QString &text, bool structure)
             const QStringList a = RoRSyntax::Args(CurrentLine);
             if(l.keyword == "author") RoRExtra.Info.Authors.append(CurrentLine.mid(6).simplified());
             else if(l.keyword == "fileinfo") RoRExtra.Info.FileInfo = CurrentLine.mid(8).simplified();
-            else if(l.keyword == "submesh") SubmeshStart = RoRCab.size();
+            else if(l.keyword == "submesh") { SubmeshStart = RoRCab.size(); RoRExtra.CabTexcoords.append(QHash<QString, QPointF>()); }
             else if(l.keyword == "backmesh") { for(int k=SubmeshStart; k<RoRCab.size(); k++) RoRCab[k].BackMesh = true; }
             else if(l.keyword == "set_node_defaults" && structure && a.size() > 1)
             {
@@ -639,8 +640,16 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
             for(int i=0; i<3; i++) tri.Node[i] = fields.at(i);
             tri.Options = (fields.size() >= 4) ? fields.at(3) : QString();
             tri.BackMesh = false;
+            tri.Submesh = RoRExtra.CabTexcoords.size() - 1;
             RoRCab.append(tri);
         }
+    }
+    else if(ParsingMode == 22)
+    {
+        //texcoords: node, u, v (of the current submesh)
+        const QStringList fields = RoRSyntax::Args(line);
+        if(fields.size() >= 3 && !RoRExtra.CabTexcoords.isEmpty())
+            RoRExtra.CabTexcoords.last().insert(fields.at(0), QPointF(fields.at(1).toDouble(), fields.at(2).toDouble()));
     }
 
 }
@@ -1352,7 +1361,7 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
         float f; memcpy(&f, &v, 4); return f;
     };
 
-    struct Element { int source, type, semantic, offset; };
+    struct Element { int source, type, semantic, offset, index; };
     struct Geometry { quint32 count = 0; QVector<Element> elements; QHash<int, QPair<int, QByteArray>> buffers; int base = -1; };
 
     /* Read like OGRE's MeshSerializer: chunk by chunk in order, by their
@@ -1381,7 +1390,7 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
                     p += 6;
                     Element el;
                     el.source = int(u16()); el.type = int(u16()); el.semantic = int(u16()); el.offset = int(u16());
-                    u16(); //index
+                    el.index = int(u16());
                     g.elements.append(el);
                 }
             }
@@ -1404,11 +1413,13 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
     {
         if(g.base >= 0) return g.base;
         g.base = mesh.Positions.size()/3;
-        const Element *pos = nullptr, *nrm = nullptr;
+        const Element *pos = nullptr, *nrm = nullptr, *uv = nullptr;
         for(int i=0; i<g.elements.size(); i++)
         {
             if(g.elements.at(i).semantic == 1 && !pos) pos = &g.elements.at(i);
             if(g.elements.at(i).semantic == 4 && !nrm) nrm = &g.elements.at(i);
+            //first texture coordinates (VES_TEXTURE_COORDINATES, set 0)
+            if(g.elements.at(i).semantic == 7 && (!uv || g.elements.at(i).index < uv->index)) uv = &g.elements.at(i);
         }
         //VET_FLOAT3 = 2, VET_FLOAT4 = 3
         auto read = [&](const Element *el, QVector<float> &target) -> bool
@@ -1433,6 +1444,22 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
         };
         if(!read(pos, mesh.Positions)) { mesh.Error = "unsupported vertex position format"; ok = false; return g.base; }
         if(!read(nrm, mesh.Normals)) mesh.Normals.resize(mesh.Positions.size()); //computed later
+        //u, v (VET_FLOAT2 = 1, also 3/4 floats: the first two)
+        bool uvOk = uv && (uv->type == 1 || uv->type == 2 || uv->type == 3) && g.buffers.contains(uv->source);
+        if(uvOk)
+        {
+            const QPair<int, QByteArray> &buf = g.buffers[uv->source];
+            uvOk = buf.first >= 8 && qint64(g.count)*buf.first <= buf.second.size() && uv->offset + 8 <= buf.first;
+            if(uvOk)
+                for(quint32 v=0; v<g.count; v++)
+                {
+                    const uchar *b = reinterpret_cast<const uchar*>(buf.second.constData()) + qint64(v)*buf.first + uv->offset;
+                    const uchar *dd = d; d = b;
+                    mesh.UVs << floatAt(0) << floatAt(4);
+                    d = dd;
+                }
+        }
+        if(!uvOk) mesh.UVs.resize(mesh.Positions.size()/3*2);
         return g.base;
     };
 
@@ -1459,7 +1486,7 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
         else if(id == 0x4000) //submesh
         {
             p += 6;
-            string(); //material
+            const QString material = string();
             const bool useShared = boolean();
             const quint32 count = u32();
             const bool idx32 = boolean();
@@ -1488,6 +1515,9 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
             if(!ok) break;
             const int base = addGeometry(useShared ? shared : local);
             if(!ok) break;
+            RoRMesh::Part part;
+            part.Material = material;
+            part.First = mesh.Indices.size();
             if(operation == 4)
                 for(int i=0; i+2<idx.size(); i+=3) mesh.Indices << base+idx[i] << base+idx[i+1] << base+idx[i+2];
             else if(operation == 5) //strip
@@ -1498,6 +1528,8 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
                 }
             else if(operation == 6) //fan
                 for(int i=1; i+1<idx.size(); i++) mesh.Indices << base+idx[0] << base+idx[i] << base+idx[i+1];
+            part.Count = mesh.Indices.size() - part.First;
+            if(part.Count > 0) mesh.Parts.append(part);
         }
         else if(id >= 0x6000 && id <= 0xF000 && (id & 0x0FFF) == 0)
         {
@@ -1511,15 +1543,16 @@ static bool RoRReadOgreMesh(const QByteArray &data, RoRMesh &mesh)
     if(!ok || mesh.Positions.isEmpty() || mesh.Indices.isEmpty())
     {
         if(mesh.Error.isEmpty()) mesh.Error = "could not read the mesh";
-        mesh.Positions.clear(); mesh.Normals.clear(); mesh.Indices.clear();
+        mesh.Positions.clear(); mesh.Normals.clear(); mesh.Indices.clear(); mesh.UVs.clear(); mesh.Parts.clear();
         return false;
     }
+    if(mesh.UVs.size() != mesh.Positions.size()/3*2) mesh.UVs.resize(mesh.Positions.size()/3*2);
     //Indices outside the vertex data: the mesh can't be used
     const quint32 vcount = quint32(mesh.Positions.size()/3);
     for(int i=0; i<mesh.Indices.size(); i++)
         if(mesh.Indices.at(i) >= vcount)
         {
-            mesh.Positions.clear(); mesh.Normals.clear(); mesh.Indices.clear();
+            mesh.Positions.clear(); mesh.Normals.clear(); mesh.Indices.clear(); mesh.UVs.clear(); mesh.Parts.clear();
             mesh.Error = "invalid indices";
             return false;
         }
@@ -1606,6 +1639,7 @@ bool NodeBeam::RoRGeneratedNodePos(const QString &name, const std::function<bool
 QString NodeBeam::LoadRoRMeshes(const QStringList &folders)
 {
     RoRMeshes.clear();
+    RoRTextures.clear();
     QStringList needed;
     for(int i=0; i<RoRExtra.MeshMarkers.size(); i++)
     {
@@ -1619,11 +1653,14 @@ QString NodeBeam::LoadRoRMeshes(const QStringList &folders)
             QString name = m.toLower();
             if(name.endsWith(".mesh") && !needed.contains(name)) needed.append(name);
         }
-    if(needed.isEmpty()) return QString();
-
     QStringList roots;
     if(!RoRExtra.Info.SourceFile.isEmpty()) roots << QFileInfo(RoRExtra.Info.SourceFile).absolutePath();
     for(int i=0; i<folders.size(); i++) if(!folders.at(i).isEmpty() && !roots.contains(folders.at(i))) roots << folders.at(i);
+    if(needed.isEmpty())
+    {
+        const QString textures = LoadRoRTextures(roots);
+        return textures;
+    }
 
     QStringList remaining = needed;
     for(int r=0; r<roots.size() && !remaining.isEmpty(); r++)
@@ -1676,7 +1713,158 @@ QString NodeBeam::LoadRoRMeshes(const QStringList &folders)
     }
     int loaded = 0;
     for(auto it = RoRMeshes.constBegin(); it != RoRMeshes.constEnd(); ++it) if(it.value().Loaded) loaded++;
-    return QString("Meshes: %1 of %2 loaded").arg(loaded).arg(needed.size());
+    const QString textures = LoadRoRTextures(roots);
+    return QString("Meshes: %1 of %2 loaded").arg(loaded).arg(needed.size()) + (textures.isEmpty() ? QString() : ", " + textures);
+}
+
+/* Textures of the materials the meshes and the skin (globals) use: the
+   .material scripts and the images are searched like the meshes (folder of
+   the file, then the mesh folders, also inside .zip). managedmaterials of
+   the file define materials too. */
+QString NodeBeam::LoadRoRTextures(const QStringList &roots)
+{
+    RoRTextures.clear();
+    QStringList materials;
+    auto need = [&materials](const QString &m) { const QString l = m.trimmed().toLower(); if(!l.isEmpty() && !materials.contains(l)) materials << l; };
+    for(auto it = RoRMeshes.constBegin(); it != RoRMeshes.constEnd(); ++it)
+        for(const RoRMesh::Part &part : it.value().Parts) need(part.Material);
+    if(!RoRCab.isEmpty()) need(RoRExtra.Info.Material);
+    if(materials.isEmpty()) return QString();
+
+    QHash<QString, RoRTexture::Material> all;
+    //managedmaterials: name, effect, texture, ...
+    const QStringList work = RoRWorkLines();
+    for(int line : RoRSectionLineNumbers("managedmaterials"))
+    {
+        const QStringList a = RoRSyntax::Args(work.value(line));
+        if(a.size() < 3) continue;
+        RoRTexture::Material m;
+        m.Texture = a.at(2);
+        m.HasTexture = RoRTexture::IsImageName(m.Texture);
+        m.AlphaTest = a.at(1).contains("transparent", Qt::CaseInsensitive);
+        all.insert(a.at(0).toLower(), m);
+    }
+    auto resolved = [&]() -> bool
+    {
+        for(const QString &m : materials) if(!RoRTexture::Resolve(all, m).HasTexture) return false;
+        return true;
+    };
+    /* Files of a root folder: by lower case name, and its .zip archives */
+    auto forEachZip = [](const QString &path, const std::function<bool(const QByteArray &, const RoRZipEntry &)> &entry)
+    {
+        QFile file(path);
+        if(!file.open(QIODevice::ReadOnly) || file.size() < 22 || file.size() > qint64(1500)*1024*1024) return;
+        uchar *mapped = file.map(0, file.size());
+        if(!mapped) return;
+        const QByteArray zip = QByteArray::fromRawData(reinterpret_cast<const char*>(mapped), int(file.size()));
+        const QVector<RoRZipEntry> entries = RoRZipList(zip);
+        for(int i=0; i<entries.size(); i++) if(!entry(zip, entries.at(i))) break;
+    };
+    struct Root { QHash<QString, QString> files; QStringList zips; };
+    QVector<Root> list(roots.size());
+    for(int r=0; r<roots.size(); r++)
+    {
+        QDirIterator it(roots.at(r), QStringList() << "*.material" << "*.zip" << "*.dds" << "*.png" << "*.jpg" << "*.jpeg" << "*.tga" << "*.bmp",
+                        QDir::Files, QDirIterator::Subdirectories);
+        while(it.hasNext())
+        {
+            const QString path = it.next();
+            const QString lower = QFileInfo(path).fileName().toLower();
+            if(lower.endsWith(".zip")) list[r].zips << path;
+            else if(!list[r].files.contains(lower)) list[r].files.insert(lower, path);
+        }
+    }
+    //materials: the scripts of the vehicle's folder first
+    for(int r=0; r<roots.size() && !resolved(); r++)
+    {
+        for(auto it = list[r].files.constBegin(); it != list[r].files.constEnd(); ++it)
+        {
+            if(!it.key().endsWith(".material")) continue;
+            QFile f(it.value());
+            if(f.open(QIODevice::ReadOnly))
+            {
+                QHash<QString, RoRTexture::Material> found;
+                RoRTexture::ParseMaterials(QString::fromUtf8(f.readAll()), found);
+                for(auto m = found.constBegin(); m != found.constEnd(); ++m) if(!all.contains(m.key())) all.insert(m.key(), m.value());
+            }
+        }
+        for(int z=0; z<list[r].zips.size() && !resolved(); z++)
+            forEachZip(list[r].zips.at(z), [&](const QByteArray &zip, const RoRZipEntry &e) -> bool
+            {
+                if(!e.Name.toLower().endsWith(".material")) return true;
+                QHash<QString, RoRTexture::Material> found;
+                RoRTexture::ParseMaterials(QString::fromUtf8(RoRZipRead(zip, e)), found);
+                for(auto m = found.constBegin(); m != found.constEnd(); ++m) if(!all.contains(m.key())) all.insert(m.key(), m.value());
+                return true;
+            });
+    }
+    //images: texture name -> materials that use it
+    QHash<QString, QStringList> images;
+    for(const QString &m : materials)
+    {
+        const RoRTexture::Material mat = RoRTexture::Resolve(all, m);
+        if(!mat.HasTexture) continue;
+        RoRMaterialTexture t;
+        t.Texture = mat.Texture;
+        t.AlphaTest = mat.AlphaTest;
+        t.Blend = mat.Blend;
+        RoRTextures.insert(m, t);
+        images[mat.Texture.toLower()] << m;
+    }
+    QHash<QString, QImage> decoded;   //texture name -> image
+    QHash<QString, QString> sources;
+    auto missing = [&]() -> QStringList
+    {
+        QStringList out;
+        for(auto it = images.constBegin(); it != images.constEnd(); ++it) if(!decoded.contains(it.key())) out << it.key();
+        return out;
+    };
+    for(int r=0; r<roots.size() && !missing().isEmpty(); r++)
+    {
+        for(const QString &tex : missing())
+            for(const QString &c : RoRTexture::Candidates(tex))
+            {
+                const QString path = list[r].files.value(c);
+                if(path.isEmpty()) continue;
+                QFile f(path);
+                QImage img = f.open(QIODevice::ReadOnly) ? RoRTexture::Read(f.readAll(), c) : QImage();
+                if(img.isNull()) continue;
+                decoded.insert(tex, img); sources.insert(tex, path);
+                break;
+            }
+        for(int z=0; z<list[r].zips.size() && !missing().isEmpty(); z++)
+        {
+            const QStringList want = missing();
+            forEachZip(list[r].zips.at(z), [&](const QByteArray &zip, const RoRZipEntry &e) -> bool
+            {
+                const QString lower = e.Name.section('/', -1).toLower();
+                if(!RoRTexture::IsImageName(lower)) return true;
+                for(const QString &tex : want)
+                {
+                    if(decoded.contains(tex) || !RoRTexture::Candidates(tex).contains(lower)) continue;
+                    QImage img = RoRTexture::Read(RoRZipRead(zip, e), lower);
+                    if(img.isNull()) continue;
+                    decoded.insert(tex, img); sources.insert(tex, list[r].zips.at(z) + ":" + e.Name);
+                }
+                return true;
+            });
+        }
+    }
+    int shown = 0;
+    for(auto it = RoRTextures.begin(); it != RoRTextures.end(); ++it)
+    {
+        const QString tex = it.value().Texture.toLower();
+        if(!decoded.contains(tex)) continue;
+        it.value().Image = decoded.value(tex);
+        it.value().Source = sources.value(tex);
+        //opaque unless the material lets light through
+        if(!it.value().AlphaTest && !it.value().Blend)
+            it.value().Image = it.value().Image.convertToFormat(QImage::Format_RGB32).convertToFormat(QImage::Format_ARGB32);
+        shown++;
+    }
+    for(auto it = RoRTextures.begin(); it != RoRTextures.end(); )
+        if(it.value().Image.isNull()) it = RoRTextures.erase(it); else ++it;
+    return QString("textures: %1 of %2 materials").arg(shown).arg(materials.size());
 }
 
 /* Short summary of the imported RoR elements, e.g. for the options dialog */

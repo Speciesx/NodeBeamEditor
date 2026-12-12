@@ -13,6 +13,8 @@
 #include <QTextBrowser>
 #include <QScrollArea>
 #include <QHash>
+#include <QFrame>
+#include <QPointer>
 #include <QVBoxLayout>
 #include <QDialog>
 #include <QLineEdit>
@@ -300,8 +302,15 @@ private:
     void UpdateRoRTabsVisible();
     QTreeWidget *RoRIssueTree = nullptr;
     QTextBrowser *RoRInfoView = nullptr;
-    QScrollArea *RoREngineView = nullptr;   //Engine tab (editable values)
+    /* Drivetrain: the top tab shows what the vehicle has, the left side
+       only the drivetrain panel (no tabs); the former Engine tab */
+    QScrollArea *RoREngineView = nullptr;   //drivetrain panel (left, editable values)
     void UpdateRoREngine();
+    QWidget *DrivetrainTopPage = nullptr;
+    QWidget *BuildDrivetrainTopPage();
+    QHash<QString, QPointer<QFrame>> DrivetrainBlocks;   //key -> block in the panel
+    QString DrivetrainHighlight;                        //block marked by a click on top
+    void ShowDrivetrainBlock(const QString &key);
     void LoadRoRMeshesUI();
     void EditRoRMeshFolders();
     QVector<std::function<void()>> RoRDisplayRefresh; //update the Display page from the options

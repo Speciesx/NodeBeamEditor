@@ -116,6 +116,8 @@ struct RoRPhysicsSim
     //lifting: 0 none, 1 whole vehicle, 2 crane at one node
     int LiftMode = 0, CraneNode = -1;
     float LiftHeight = 0.5f, LiftNow = 0.0f, RopeK = 500000.0f, RopeLength = 0.5f;
+    float LiftTarget = 0.0f, LiftSpeed = 0.5f;
+    int LiftCheck = 0;   //how far the lift goes up (lowest point to LiftHeight), m/s
     QVector<QVector3D> HoldBase;
     QVector3D HookBase;
     double ReleaseTime = -1.0;
@@ -627,11 +629,21 @@ struct RoRPhysicsSim
     }
 
     /* Hold the vehicle (1) or one node (2) and lift it to LiftHeight */
+    /* Height of the lowest node above the ground */
+    float LowestAboveGround() const
+    {
+        float lo = 1e30f;
+        for(const PhysNode &n : N) lo = qMin(lo, QVector3D::dotProduct(n.P, Up));
+        return N.isEmpty() ? 0.0f : lo - Ground;
+    }
     void Lift(int mode, int craneNode)
     {
         LiftMode = mode;
         CraneNode = craneNode;
         LiftNow = 0.0f;
+        //up until the lowest point is at LiftHeight above the ground (at least 0.5 m/s, 10 m in about 5 s)
+        LiftTarget = qMax(0.0f, LiftHeight - LowestAboveGround());
+        LiftSpeed = qMax(0.5f, LiftTarget/5.0f);
         HoldBase.clear();
         if(mode == 1) for(const PhysNode &n : N) HoldBase.append(n.P);
         if(mode == 2 && craneNode >= 0 && craneNode < N.size()) HookBase = N.at(craneNode).P + Up*RopeLength;   //rope hangs straight down
@@ -700,7 +712,9 @@ struct RoRPhysicsSim
        the air at rest and falls */
     void DropFromHeight()
     {
-        for(PhysNode &n : N) { n.P += Up*LiftHeight; n.V = QVector3D(); }
+        //the lowest point at LiftHeight above the ground, the vehicle at rest
+        const QVector3D up = Up*(LiftHeight - LowestAboveGround());
+        for(PhysNode &n : N) { n.P += up; n.V = QVector3D(); n.VAvg = QVector3D(); }
         LiftMode = 0;
         ReleaseTime = Time;
         ResetResult();
@@ -939,7 +953,13 @@ struct RoRPhysicsSim
         //lifting
         if(LiftMode)
         {
-            LiftNow = qMin(LiftHeight, LiftNow + 0.5f*Dt);                       //0.5 m/s
+            //crane: the vehicle tilts first, so the hook goes on until the lowest point hangs at the height
+            if(LiftMode == 2 && (++LiftCheck % 100) == 0)
+            {
+                const float missing = LiftHeight - LowestAboveGround();
+                if(missing > 0.005f && LiftNow >= LiftTarget - 0.001f) LiftTarget = qMin(LiftNow + missing, 100.0f);
+            }
+            LiftNow = qMin(LiftTarget, LiftNow + LiftSpeed*Dt);
             if(LiftMode == 1)
                 for(int i=0; i<nn && i<HoldBase.size(); i++)
                 {
