@@ -4677,6 +4677,7 @@ void GLWidget::DrawSection2D()
     if(!Sections || !Sections->View2D || !NBPointer) return;
     if(Sections->Active < 0 || Sections->Active >= Sections->Planes.size()) return;
     const SectionPlane &sp = Sections->Planes.at(Sections->Active);
+    if(!sp.On) return;   //cut switched off: no 2D view either
     const QVector<QVector4D> own = sp.Bounds();
     if(own.isEmpty()) return;
     const QVector4D b = own.first();
