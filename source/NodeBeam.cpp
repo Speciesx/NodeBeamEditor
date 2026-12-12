@@ -704,13 +704,14 @@ void NodeBeam::ParseRoRExtra(const QString &line, int ParsingMode)
     }
     case 31: case 32: case 33: case 34:
     {
-        //wheels2, meshwheels(2), flexbodywheels:
-        //tire radius, rim radius, width, rays, n1, n2, snode, braking, propulsion, arm, ...
+        //meshwheels(2), flexbodywheels: tire radius, rim radius, width, rays, n1, n2, snode, braking, propulsion, arm, ...
+        //wheels2: rim radius first, then tire radius (RoR Parser::ParseWheel2)
         if(f.size() < 10) return;
         static const char *kinds[] = {"wheels2", "meshwheels", "meshwheels2", "flexbodywheels"};
         RoRWheel w;
         w.Kind = kinds[ParsingMode-31];
-        w.Radius = num(0); w.RimRadius = num(1); w.Width = num(2);
+        const bool rimFirst = (ParsingMode == 31);
+        w.Radius = num(rimFirst ? 1 : 0); w.RimRadius = num(rimFirst ? 0 : 1); w.Width = num(2);
         w.Rays = int(num(3));
         w.Node1 = str(4); w.Node2 = str(5);
         w.Braking = int(num(7)); w.Propulsion = int(num(8)); w.Arm = str(9);

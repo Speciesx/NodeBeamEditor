@@ -215,13 +215,15 @@ struct RoRPhysicsSim
                 nodeOptions = t.size() > 5 ? t.at(5) : QString();
                 continue;
             }
+            if(first == "set_default_minimass") { defaultMinMass = Num(t, 1, -1.0f); continue; }
+            //other directives (author, fileinfo, forset, ...) are no data of the section they are in
+            if(l.kind == RoRSyntax::Directive) continue;
             if(section == "globals")
             {
                 DryMass = Num(t, 0); CargoMass = Num(t, 1);
                 continue;
             }
             if(section == "minimass") { MinMassGlobal = Num(t, 0, 50.0f); continue; }
-            if(first == "set_default_minimass") { defaultMinMass = Num(t, 1, -1.0f); continue; }
             if(section == "cinecam" && t.size() >= 11) { cinecams.append(t); cinecamDefaults.append(qMakePair(bDeform*sDeform, bBreak*sBreak)); continue; }
             if(section == "slidenodes" && t.size() >= 2) { slidenodes.append(t); continue; }
             if(section == "fixes") { fixes.insert(tn(t.at(0))); continue; }
@@ -230,7 +232,6 @@ struct RoRPhysicsSim
                 wheelDefaults.append({ bSpring*sSpring, bDamp*sDamp, bDeform*sDeform, bBreak*sBreak, nodeFriction });
                 continue;
             }
-            if(l.kind == RoRSyntax::Directive) continue;
             if(section == "nodes" || section == "nodes2")
             {
                 if(t.size() < 4) continue;

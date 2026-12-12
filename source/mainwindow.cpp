@@ -5168,10 +5168,14 @@ static QVector<RoRFieldDef> RoRSchema(const QString &section)
     const QStringList propulsion = {"0 - none", "1 - forward", "2 - backward"};
     const QStringList side = {"l - left", "r - right"};
     const QString G = "Geometry", N = "Nodes", D = "Drive and physics", L = "Look";
-    auto wheelStart = [&](bool rim)
+    auto wheelStart = [&](bool rim, bool rimFirst = false)
     {
-        F(rim ? "Tire radius" : "Radius", 'n', G);
-        if(rim) F("Rim radius", 'n', G);
+        if(rimFirst) { F("Rim radius", 'n', G); F("Tire radius", 'n', G); }   //wheels2 (RoR order)
+        else
+        {
+            F(rim ? "Tire radius" : "Radius", 'n', G);
+            if(rim) F("Rim radius", 'n', G);
+        }
         F("Width", 'n', G); F("Rays", 'i', G);
         F("Node 1", 'N', N); F("Node 2", 'N', N); F("Rigidity node", 'N', N);
         F("Braking", 'e', D, braking); F("Propulsion", 'e', D, propulsion);
@@ -5184,7 +5188,7 @@ static QVector<RoRFieldDef> RoRSchema(const QString &section)
     }
     else if(section == "wheels2")
     {
-        wheelStart(true);
+        wheelStart(true, true);
         F("Rim spring", 'n', D); F("Rim damping", 'n', D); F("Tire spring", 'n', D); F("Tire damping", 'n', D);
         F("Face material", 's', L); F("Band material", 's', L);
     }
@@ -5332,6 +5336,7 @@ struct RoRWheelFields { int radius, rim, width, rays, n1, n2, braking, propulsio
 static RoRWheelFields RoRWheelLayout(const QString &section)
 {
     if(section == "wheels") return {0, -1, 1, 2, 3, 4, 6, 7, 8, 9, -1};
+    if(section == "wheels2") return {1, 0, 2, 3, 4, 5, 7, 8, 9, 10, -1};        //rim radius first
     const int side = (section == "meshwheels" || section == "meshwheels2") ? 13 : (section == "flexbodywheels" ? 15 : -1);
     return {0, 1, 2, 3, 4, 5, 7, 8, 9, 10, side};
 }
@@ -5340,7 +5345,7 @@ static RoRWheelFields RoRWheelLayout(const QString &section)
 static QString RoRWheelTemplate(const QString &section)
 {
     if(section == "wheels") return "0.5, 0.25, 12, 0, 0, 9999, 1, 1, 0, 50.0, 800000.0, 4000.0, tracks/wheelface tracks/wheelband1";
-    if(section == "wheels2") return "0.5, 0.3, 0.25, 12, 0, 0, 9999, 1, 1, 0, 50.0, 400000.0, 4000.0, 100000.0, 500.0, tracks/wheelface tracks/wheelband1";
+    if(section == "wheels2") return "0.3, 0.5, 0.25, 12, 0, 0, 9999, 1, 1, 0, 50.0, 400000.0, 4000.0, 100000.0, 500.0, tracks/wheelface tracks/wheelband1";
     if(section == "flexbodywheels") return "0.5, 0.3, 0.25, 12, 0, 0, 9999, 1, 1, 0, 50.0, 400000.0, 4000.0, 100000.0, 500.0, l, RIM.mesh TIRE.mesh";
     return "0.5, 0.3, 0.25, 12, 0, 0, 9999, 1, 1, 0, 50.0, 800000.0, 4000.0, l, WHEEL.mesh MATERIAL"; //meshwheels(2)
 }
