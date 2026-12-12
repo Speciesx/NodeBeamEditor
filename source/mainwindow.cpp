@@ -4534,6 +4534,16 @@ void MainWindow::UpdateRoRTabsVisible()
         if(!ror && ui->EditorTab->currentIndex() == top) ui->EditorTab->setCurrentIndex(0);
         ui->EditorTab->setTabVisible(top, ror);
     }
+    //Wheels: not for a boat or a fixed object unless the file has wheels
+    {
+        const int t = ui->EditorTab->indexOf(ui->tab_4);
+        const bool show = !RoRMode || RoRVehicleTabMode("Wheels") > 0;
+        if(t >= 0)
+        {
+            if(!show && ui->EditorTab->currentIndex() == t) ui->EditorTab->setCurrentIndex(0);
+            ui->EditorTab->setTabVisible(t, show);
+        }
+    }
 }
 
 void MainWindow::ShowRoRViewOptions()
@@ -6111,6 +6121,13 @@ void MainWindow::SetRoRMode(bool on)
     {
         t = ui->EditorTab->indexOf(page);
         if(t >= 0) ui->EditorTab->setTabVisible(t, on && RoRVehicleTabMode(page->property("rorTab").toString()) > 0);
+    }
+    t = ui->EditorTab->indexOf(ui->tab_4);                  //Wheels: not for a boat without wheels
+    if(t >= 0)
+    {
+        const bool show = !on || RoRVehicleTabMode("Wheels") > 0;
+        if(!show && ui->EditorTab->currentIndex() == t) ui->EditorTab->setCurrentIndex(0);
+        ui->EditorTab->setTabVisible(t, show);
     }
     //Beams tab: what the letters of the beam options mean in RoR
     if(!RoRBeamLegend)
@@ -9884,6 +9901,7 @@ int MainWindow::RoRVehicleTabMode(const QString &tab) const
         return (type == "airplane" || !e.Wings.isEmpty() || !e.Propellers.isEmpty() || !e.Turbojets.isEmpty()
                 || !e.FuseDrags.isEmpty() || !CurrentNodeBeam->RoRSectionLineNumbers("airbrakes").isEmpty()) ? 2 : 0;
     if(tab == "Boat") return (type == "boat" || !e.Screwprops.isEmpty()) ? 2 : 0;
+    if(tab == "Wheels") return ((type == "boat" || type == "fixed") && e.Wheels.isEmpty() && e.Axles.isEmpty()) ? 0 : 2;
     if(tab == "Hydraulics") return (type == "load" || type == "fixed") ? 0 : 2;
     if(tab == "Cameras") return (type == "trailer" || type == "load" || type == "fixed") ? 0 : 2;
     return 2;   //Lights & Sounds, Hooks & Ropes, Meshes
@@ -10587,6 +10605,14 @@ void MainWindow::UpdateWheelsPanel()
             hint->setWordWrap(true);
             bl->addWidget(hint);
         }
+    }
+
+    if(nb->RoRExtra.Wheels.isEmpty() && WheelsHighlight.isEmpty())
+    {
+        QLabel *l = new QLabel(tr("The vehicle has no wheels yet.\n\nClick a wheel type above, then node 1, node 2 and the arm node in the 3D view."));
+        l->setWordWrap(true);
+        l->setStyleSheet("color: #555;");
+        v->addWidget(l);
     }
 
     /* axles: w1(n1 n2), w2(n3 n4), d(...) */
