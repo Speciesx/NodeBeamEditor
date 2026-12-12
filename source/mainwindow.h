@@ -317,6 +317,15 @@ private:
     QString RoRVehicleType() const;
     int RoRVehicleTabMode(const QString &tab) const;   //0 hidden, 1 brakes only, 2 shown
     bool AskVehicleType();                              //new project: which vehicle
+    /* Start page (no vehicle open): no tabs, new / open / recently opened */
+    QWidget *StartPage = nullptr;
+    bool StartPageShown = false;
+    bool StartPageLeft = false;                 //a file was opened (start page not shown on start-up then)
+    std::function<void()> StartPageRefresh;
+    void BuildStartPage();
+    void ShowStartPage(bool on);
+    void AddRecentFile(const QString &fileName);      //recently opened (10)
+    void OpenRecentFile(const QString &path);
     /* Aircraft (0) and Boat (1): top tab with what the vehicle has, panel on the left */
     QWidget *ListTopPages[2] = { nullptr, nullptr };
     QScrollArea *ListViews[2] = { nullptr, nullptr };

@@ -12,6 +12,7 @@
 #include <QLabel>
 
 #include "mainwindow.h"
+#include <QDateTime>
 #include <QMenu>
 #include <QButtonGroup>
 #include <QInputDialog>
@@ -708,6 +709,7 @@ MainWindow::MainWindow(QWidget *parent) :
     BuildRoRCreateTabs();
     BuildSectionTabs();
     BuildViewBar();
+    BuildStartPage();
     BuildPhysicsTabs();
     /* Grid size into the snap options: it was on a page of the tool stack and
        vanished while Add (and other tools) showed their own page */
@@ -941,6 +943,7 @@ void MainWindow::on_actionNew_triggered()
         asking = false;
         return;
     }
+    if(sender() == ui->actionNew) QTimer::singleShot(0, this, [this]() { ShowStartPage(false); });
     //physics test of the old vehicle: stop it and leave the Physics tab
     if(Physics)
     {
@@ -1002,15 +1005,7 @@ void MainWindow::OpenRoRFile(const QString &fileName, const QString *text)
 {
     CurrentNodeBeam->JBEAM_temp.clear();
     AppSettings->appsett->setValue("last_ror_import_dir", QFileInfo(fileName).absolutePath());
-    if(!text)
-    {
-        //last 5 vehicles for File > Open Rigs of Rods
-        QStringList recent = AppSettings->appsett->value("ror_recent").toStringList();
-        recent.removeAll(QFileInfo(fileName).absoluteFilePath());
-        recent.prepend(QFileInfo(fileName).absoluteFilePath());
-        while(recent.size() > 5) recent.removeLast();
-        AppSettings->appsett->setValue("ror_recent", recent);
-    }
+    if(!text) AddRecentFile(fileName);   //File > Open Rigs of Rods and the start page
     AppSettings->appsett->sync();
     //Open = start from an empty project (the old import mixed the file into the current one)
     on_actionNew_triggered();
@@ -1023,6 +1018,7 @@ void MainWindow::OpenRoRFile(const QString &fileName, const QString *text)
     JBEAM_AddFromTemp();
     RunRoRChecksUI();
     SetRoRMode(true);
+    ShowStartPage(false);
     ShowRoRPage(0); //Components
     if(!CurrentNodeBeam->RoRExtra.Wheels.isEmpty()) FillRoRWheelPanel(0); //new wheels like the file's
     //Widen the left panel so all RoR tabs fit without scroll buttons
@@ -1041,7 +1037,7 @@ void MainWindow::OpenRoRFile(const QString &fileName, const QString *text)
     });
 }
 
-/* File > Open Rigs of Rods: "Browse ..." and the last 5 vehicles */
+/* File > Open Rigs of Rods: "Browse ..." and the last 10 vehicles */
 void MainWindow::BuildRoRRecentMenu()
 {
     RoRRecentMenu = new QMenu(tr("Open Rigs of Rods"), this);
@@ -1055,14 +1051,14 @@ void MainWindow::BuildRoRRecentMenu()
         RoRRecentMenu->addAction(ui->actionImport_Rigs_of_Rods);
         const QStringList recent = AppSettings->appsett->value("ror_recent").toStringList();
         if(!recent.isEmpty()) RoRRecentMenu->addSeparator();
-        for(int i=0; i<recent.size() && i<5; i++)
+        for(int i=0; i<recent.size() && i<10; i++)
         {
             const QString path = recent.at(i);
             QAction *a = RoRRecentMenu->addAction(QString("&%1  %2").arg(i + 1).arg(QFileInfo(path).fileName()));
             a->setToolTip(path);
             a->setStatusTip(path);
             a->setEnabled(QFileInfo::exists(path));
-            QObject::connect(a, &QAction::triggered, this, [this, path]() { OpenRoRFile(path); });
+            QObject::connect(a, &QAction::triggered, this, [this, path]() { OpenRecentFile(path); });
         }
         if(!recent.isEmpty())
         {
@@ -1839,6 +1835,7 @@ void MainWindow::on_actionImport_BeamNG_triggered()
 
 void MainWindow::OpenJbeams(QStringList fileNames)
 {
+    if(!fileNames.isEmpty()) ShowStartPage(false);
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     QTime timer;
     int time1, time2, time3;
@@ -2122,6 +2119,7 @@ void MainWindow::on_actionOpen_triggered()
     UpdateRoRAll();
     CurrentNodeBeam->OpenProject(fileName);
     ProjectFile = fileName;
+    ShowStartPage(false);
     MainNodeBeamUpdated();
 }
 
@@ -2226,6 +2224,7 @@ void MainWindow::OpenRoRProject(const QString &fileName)
     const QString text = o.value("vehicle").toString();
     OpenRoRFile(source, &text);
     ProjectFile = fileName;
+    AddRecentFile(fileName);
     auto vec = [](const QJsonValue &v) { const QJsonArray a = v.toArray(); return QVector3D(a.at(0).toDouble(), a.at(1).toDouble(), a.at(2).toDouble()); };
     const QJsonObject sec = o.value("sections").toObject();
     Section.Planes.clear();
@@ -4080,6 +4079,10 @@ void MainWindow::dropEvent(QDropEvent * dropevent)
         QStringList suffix = url.split(".");
         QString suf = "jbeam";
         QString suf2 = "lua";
+        const QString ext = QFileInfo(urls.at(i).toLocalFile()).suffix().toLower();
+        static const QStringList rorExt = {"truck", "car", "boat", "airplane", "trailer", "train", "load", "fixed"};
+        if(rorExt.contains(ext)) { OpenRoRFile(urls.at(i).toLocalFile()); continue; }
+        if(ext == "rorproj") { OpenRoRProject(urls.at(i).toLocalFile()); continue; }
         if(suf.compare(suffix.last(),Qt::CaseInsensitive) == 0)
         {
             jbeams.append(fileName);
@@ -6218,6 +6221,7 @@ static QIcon RoRCreateIcon(const QString &name)
         {"limit", "c 18 18 12;l 12 18 24 18"},
         {"slope", "p 4 28 32 12 32 28 4 28;c 16 20 3"},
         {"interaxle", "c 7 10 4;c 7 26 4;c 29 10 4;c 29 26 4;l 7 18 29 18"},
+        {"project", "r 6 6 24 22;l 6 12 30 12;l 11 18 25 18;l 11 23 21 23"},
         {"float", "p 4 20 9 17 14 20 19 17 24 20 29 17 33 20;p 8 13 28 13 25 18 11 18 8 13"},
         {"v_truck", "r 3 10 18 12;p 21 14 28 14 33 19 33 22 21 22;c 9 25 3;c 27 25 3"},
         {"v_trailer", "r 8 9 25 12;l 2 17 8 17;c 15 24 3;c 25 24 3"},
@@ -8253,6 +8257,7 @@ void MainWindow::on_actionNew_JBEAM_triggered()
 {
     SetRoRMode(false); //BeamNG/JBEAM or empty project
     NewJbeamTextWidget(tr(""));
+    ShowStartPage(false);
 }
 
 //JBEAM tab changed
@@ -8268,8 +8273,9 @@ void MainWindow::on_actionClose_triggered()
 {
     if(JBEAMwidgets.size() <= 1 || RoRMode)
     {
-        //Last file: unload everything (nodes, beams, RoR elements), like New
+        //Last file: unload everything (nodes, beams, RoR elements) and back to the start page
         on_actionNew_triggered();
+        ShowStartPage(true);
         return;
     }
     int id = JBEAMtabwidget->currentIndex();
@@ -9989,4 +9995,226 @@ bool MainWindow::AskVehicleType()
     const QString text = n + "\n\nglobals\n1000, 0, tracks/semi_white\n\nend\n";
     OpenRoRFile(QDir(dir).filePath(n + "." + t.ext), &text);
     return true;
+}
+
+/* ===== Start page: no vehicle open, no tabs ===== */
+
+void MainWindow::AddRecentFile(const QString &fileName)
+{
+    const QString path = QFileInfo(fileName).absoluteFilePath();
+    QStringList recent = AppSettings->appsett->value("ror_recent").toStringList();
+    QStringList times = AppSettings->appsett->value("ror_recent_times").toStringList();
+    while(times.size() < recent.size()) times << QString();
+    const int old = recent.indexOf(path);
+    if(old >= 0) { recent.removeAt(old); times.removeAt(old); }
+    recent.prepend(path);
+    times.prepend(QDateTime::currentDateTime().toString(Qt::ISODate));
+    while(recent.size() > 10) { recent.removeLast(); times.removeLast(); }
+    AppSettings->appsett->setValue("ror_recent", recent);
+    AppSettings->appsett->setValue("ror_recent_times", times);
+}
+
+void MainWindow::OpenRecentFile(const QString &path)
+{
+    if(!QFileInfo::exists(path))
+    {
+        QMessageBox::warning(this, tr("Open"), tr("%1 does not exist any more.").arg(path));
+        return;
+    }
+    if(path.endsWith(".rorproj", Qt::CaseInsensitive)) OpenRoRProject(path);
+    else OpenRoRFile(path);
+}
+
+void MainWindow::BuildStartPage()
+{
+    QWidget *page = new QWidget(centralWidget());
+    StartPage = page;
+    page->setObjectName("startPage");
+    page->setStyleSheet("QWidget#startPage { background: #ececec; }"
+                        "QPushButton#startBig { text-align: left; border: 1px solid #cfcfcf; background: #ffffff; border-radius: 6px; padding: 10px 12px; }"
+                        "QPushButton#startBig:hover { background: #eef4fb; border-color: #9cc3e6; }"
+                        "QListWidget { background: #ffffff; border: none; }"
+                        "QListWidget::item { border-bottom: 1px solid #eeeeee; padding: 4px 2px; }"
+                        "QListWidget::item:selected { background: #dbe9f6; color: #1d1d1d; }"
+                        "QListWidget::item:hover { background: #eef4fb; }");
+    QHBoxLayout *outer = new QHBoxLayout(page);
+    outer->setContentsMargins(20, 40, 20, 20);
+    outer->addStretch(1);
+    QVBoxLayout *left = new QVBoxLayout;
+    left->setSpacing(10);
+    QLabel *title = new QLabel(tr("NodeBeam Editor"));
+    QFont tf = title->font(); tf.setPointSizeF(tf.pointSizeF()*1.7); tf.setBold(true); title->setFont(tf);
+    left->addWidget(title);
+    auto big = [this, left](const QString &icon, const QString &text, const QString &sub) -> QPushButton*
+    {
+        QPushButton *b = new QPushButton(text + "\n" + sub);
+        b->setObjectName("startBig");
+        b->setIcon(RoRCreateIcon(icon));
+        b->setIconSize(QSize(34, 34));
+        b->setMinimumWidth(320);
+        b->setCursor(Qt::PointingHandCursor);
+        left->addWidget(b);
+        return b;
+    };
+    QPushButton *newVehicle = big("v_truck", tr("New vehicle ..."), tr("asks the kind of vehicle (truck, boat, airplane, ...)"));
+    QPushButton *openRoR = big("v_truck", tr("Open Rigs of Rods ..."), ".truck .car .airplane .boat .trailer .train .load .fixed");
+    QPushButton *openProject = big("project", tr("Open project ..."), tr(".rorproj with settings and text"));
+    QLabel *drop = new QLabel(tr("or drag a file here"));
+    drop->setStyleSheet("color: #666;");
+    left->addWidget(drop);
+    left->addStretch();
+    outer->addLayout(left);
+    outer->addSpacing(22);
+
+    QFrame *box = new QFrame;
+    box->setStyleSheet("QFrame#recentBox { background: #ffffff; border: 1px solid #cfcfcf; border-radius: 6px; }");
+    box->setObjectName("recentBox");
+    box->setMinimumWidth(460);
+    box->setMaximumWidth(620);
+    QVBoxLayout *bv = new QVBoxLayout(box);
+    bv->setContentsMargins(0, 0, 0, 0);
+    bv->setSpacing(0);
+    QHBoxLayout *head = new QHBoxLayout;
+    head->setContentsMargins(12, 8, 12, 8);
+    QLabel *ht = new QLabel("<b>" + tr("Recently opened") + "</b>");
+    head->addWidget(ht);
+    head->addStretch();
+    QLabel *hn = new QLabel(tr("up to 10"));
+    hn->setStyleSheet("color: #777;");
+    head->addWidget(hn);
+    bv->addLayout(head);
+    QFrame *line = new QFrame; line->setFrameShape(QFrame::HLine); line->setStyleSheet("color: #dddddd;");
+    bv->addWidget(line);
+    QListWidget *list = new QListWidget;
+    list->setIconSize(QSize(30, 30));
+    list->setContextMenuPolicy(Qt::CustomContextMenu);
+    list->setMinimumHeight(420);
+    bv->addWidget(list);
+    QLabel *hint = new QLabel(tr("Click: open  -  right click: show folder, remove from the list"));
+    hint->setStyleSheet("color: #777; padding: 6px 10px;");
+    bv->addWidget(hint);
+    QVBoxLayout *rightCol = new QVBoxLayout;
+    rightCol->addWidget(box);
+    rightCol->addStretch();
+    outer->addLayout(rightCol);
+    outer->addStretch(1);
+
+    StartPageRefresh = [this, list]()
+    {
+        list->clear();
+        const QStringList recent = AppSettings->appsett->value("ror_recent").toStringList();
+        const QStringList times = AppSettings->appsett->value("ror_recent_times").toStringList();
+        for(int i=0; i<recent.size() && i<10; i++)
+        {
+            const QFileInfo fi(recent.at(i));
+            QString ext = fi.suffix().toLower();
+            if(ext == "car") ext = "truck";
+            QString icon = ext == "rorproj" ? QString("project") : "v_" + ext;
+            static const QStringList known = {"v_truck", "v_trailer", "v_boat", "v_airplane", "v_train", "v_load", "v_fixed", "project"};
+            if(!known.contains(icon)) icon = "v_truck";
+            QString when;
+            const QDateTime t = QDateTime::fromString(times.value(i), Qt::ISODate);
+            if(t.isValid())
+            {
+                const qint64 days = t.date().daysTo(QDate::currentDate());
+                when = days == 0 ? tr("today %1").arg(t.toString("HH:mm")) : days == 1 ? tr("yesterday") : t.toString("dd.MM.yyyy");
+            }
+            const bool exists = fi.exists();
+            QListWidgetItem *item = new QListWidgetItem(RoRCreateIcon(icon),
+                fi.fileName() + (when.isEmpty() ? QString() : "      " + when) + "\n" + QDir::toNativeSeparators(fi.absolutePath())
+                + (exists ? QString() : "   " + tr("(not found)")));
+            item->setData(Qt::UserRole, recent.at(i));
+            if(!exists) item->setForeground(QColor(150, 150, 150));
+            list->addItem(item);
+        }
+        if(list->count() == 0)
+        {
+            QListWidgetItem *item = new QListWidgetItem(tr("No files opened yet"));
+            item->setFlags(Qt::NoItemFlags);
+            list->addItem(item);
+        }
+    };
+    QObject::connect(list, &QListWidget::itemClicked, this, [this](QListWidgetItem *item)
+    {
+        const QString path = item->data(Qt::UserRole).toString();
+        if(!path.isEmpty()) OpenRecentFile(path);
+    });
+    QObject::connect(list, &QListWidget::customContextMenuRequested, this, [this, list](const QPoint &pos)
+    {
+        QListWidgetItem *item = list->itemAt(pos);
+        if(!item) return;
+        const QString path = item->data(Qt::UserRole).toString();
+        if(path.isEmpty()) return;
+        QMenu menu(this);
+        QAction *open = menu.addAction(tr("Open"));
+        QAction *folder = menu.addAction(tr("Show folder"));
+        QAction *remove = menu.addAction(tr("Remove from the list"));
+        QAction *chosen = menu.exec(list->viewport()->mapToGlobal(pos));
+        if(chosen == open) OpenRecentFile(path);
+        else if(chosen == folder) QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+        else if(chosen == remove)
+        {
+            QStringList recent = AppSettings->appsett->value("ror_recent").toStringList();
+            QStringList times = AppSettings->appsett->value("ror_recent_times").toStringList();
+            const int i = recent.indexOf(path);
+            if(i >= 0) { recent.removeAt(i); if(i < times.size()) times.removeAt(i); }
+            AppSettings->appsett->setValue("ror_recent", recent);
+            AppSettings->appsett->setValue("ror_recent_times", times);
+            StartPageRefresh();
+        }
+    });
+    QObject::connect(newVehicle, &QPushButton::clicked, this, [this]()
+    {
+        if(PreferRoR()) AskVehicleType();
+        else { on_actionNew_triggered(); ShowStartPage(false); }
+    });
+    QObject::connect(openRoR, &QPushButton::clicked, this, [this]() { on_actionImport_Rigs_of_Rods_triggered(); });
+    QObject::connect(openProject, &QPushButton::clicked, this, [this]() { on_actionOpen_triggered(); });
+
+    centralWidget()->layout()->addWidget(page);
+    page->hide();
+    //after the window is built (the views move into splitters later); not when a file was opened meanwhile
+    QTimer::singleShot(0, this, [this]() { if(!StartPageLeft) ShowStartPage(true); });
+}
+
+/* Start page instead of the tabs and views (no vehicle open) */
+void MainWindow::ShowStartPage(bool on)
+{
+    if(!StartPage) return;
+    //everything else in the central area (also in nested layouts)
+    std::function<void(QLayout*)> walk = [&](QLayout *layout)
+    {
+        for(int i=0; i<layout->count(); i++)
+        {
+            QLayoutItem *item = layout->itemAt(i);
+            if(QWidget *w = item->widget()) { if(w != StartPage) w->setVisible(!on); }
+            else if(QLayout *l = item->layout()) walk(l);
+        }
+    };
+    walk(centralWidget()->layout());
+    if(on && StartPageRefresh) StartPageRefresh();
+    if(!on && StartPageShown) ui->EditorTab->setCurrentIndex(0);   //a new / opened vehicle starts on Nodes
+    StartPage->setVisible(on);
+    StartPageShown = on;
+    if(!on) StartPageLeft = true;
+    if(!on)
+    {
+        //tabs shown/hidden while the tab bars were hidden: let them lay out again
+        QTimer::singleShot(0, this, [this]()
+        {
+            for(QTabWidget *tw : { ui->EditorTab, ui->tabWidget })
+            {
+                QTabBar *bar = tw->tabBar();
+                const int current = tw->currentIndex();
+                const QSignalBlocker block(tw);   //no tab handlers (Section, panels): only the layout
+                for(int i=0; i<bar->count(); i++)
+                {
+                    const bool visible = bar->isTabVisible(i);
+                    bar->setTabVisible(i, !visible);
+                    bar->setTabVisible(i, visible);
+                }
+                tw->setCurrentIndex(current);
+            }
+        });
+    }
 }
