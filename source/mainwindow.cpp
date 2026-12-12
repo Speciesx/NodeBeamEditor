@@ -4800,14 +4800,13 @@ void MainWindow::UpdateRoREngine()
             {
                 NodeBeam *nb = CurrentNodeBeam;
                 const DrivetrainDef &d = DrivetrainDefOf(key);
-                QStringList lines = nb->RoRWorkLines();
                 QVector<int> rm;
                 if(d.kind == 'D') rm << nb->RoRFindDirective(d.name);
                 else rm = nb->RoRSectionLineNumbers(d.name);
-                std::sort(rm.begin(), rm.end());
-                for(int k=rm.size()-1; k>=0; k--) if(rm.at(k) > 0 && rm.at(k) < lines.size()) lines.removeAt(rm.at(k));
-                nb->SetRoRWorkLines(lines);
-                nb->ReparseRoRElements();
+                //without an engine its options, turbo and torque curve mean nothing
+                if(key == "engine")
+                    for(const char *dep : {"engoption", "engturbo", "torquecurve"}) rm += nb->RoRSectionLineNumbers(dep);
+                nb->RoRRemoveLines(rm); //the empty section header goes too
                 ui->statusBar->showMessage(tr("Removed %1").arg(d.name), 6000);
                 QTimer::singleShot(0, this, [this]() { UpdateRoRAll(); RefreshGLViews(); UndoCheckpoint(); });
             });
@@ -5347,14 +5346,13 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
             {
                 NodeBeam *nb = CurrentNodeBeam;
                 const DrivetrainDef &d = DrivetrainDefOf(key);
-                QStringList lines = nb->RoRWorkLines();
                 QVector<int> rm;
                 if(d.kind == 'D') rm << nb->RoRFindDirective(d.name);
                 else rm = nb->RoRSectionLineNumbers(d.name);
-                std::sort(rm.begin(), rm.end());
-                for(int k=rm.size()-1; k>=0; k--) if(rm.at(k) > 0 && rm.at(k) < lines.size()) lines.removeAt(rm.at(k));
-                nb->SetRoRWorkLines(lines);
-                nb->ReparseRoRElements();
+                //without an engine its options, turbo and torque curve mean nothing
+                if(key == "engine")
+                    for(const char *dep : {"engoption", "engturbo", "torquecurve"}) rm += nb->RoRSectionLineNumbers(dep);
+                nb->RoRRemoveLines(rm); //the empty section header goes too
                 UpdateRoRAll();
                 RefreshGLViews();
                 UndoCheckpoint();
@@ -6440,10 +6438,10 @@ void MainWindow::BuildRoRCreateTabs()
                     if(info.at(k).kind == RoRSyntax::Directive && (kw == "forset" || kw == "forvert" || kw == "add_animation")) last = k;
                     else break;
                 }
-                for(int k=last; k>=line; k--)
-                    if(k == line || info.at(k).kind == RoRSyntax::Directive) lines.removeAt(k);
-                CurrentNodeBeam->SetRoRWorkLines(lines);
-                CurrentNodeBeam->ReparseRoRElements();
+                QVector<int> rm;
+                for(int k=line; k<=last; k++)
+                    if(k == line || info.at(k).kind == RoRSyntax::Directive) rm << k;
+                CurrentNodeBeam->RoRRemoveLines(rm); //the empty section header goes too
                 UpdateRoRAll();
                 UndoCheckpoint();
                 RefreshGLViews();

@@ -514,6 +514,8 @@ public:
     /* Insert a directive line after the title (top) or in front of "end" */
     int RoRInsertDirective(const QString &text, bool top, bool reparse = true);
     bool RoRRemoveLine(int line, bool reparse = true);
+    /* Remove lines; a section left without values goes too (header, legend) */
+    bool RoRRemoveLines(const QVector<int> &lines, bool reparse = true);
     QString RoRSectionOfLine(int line) const;
     QStringList RoRSectionLines(const QString &section) const; //lines with data of a section
     QVector <int> RoRSectionLineNumbers(const QString &section) const;

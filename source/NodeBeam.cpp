@@ -279,16 +279,6 @@ bool NodeBeam::RoRReplaceLine(int line, const QString &text, bool reparse)
     return true;
 }
 
-bool NodeBeam::RoRRemoveLine(int line, bool reparse)
-{
-    QStringList lines = RoRWorkLines();
-    if(line < 0 || line >= lines.size()) return false;
-    lines.removeAt(line);
-    SetRoRWorkLines(lines);
-    if(reparse) ReparseRoRElements();
-    return true;
-}
-
 /* Block of every line, as RoR's parser sees it ("" before the first one) */
 static QStringList RoRSectionMap(const QStringList &lines)
 {
@@ -305,6 +295,136 @@ static bool RoRIsDataLine(const QString &line)
     if(t.isEmpty() || RoRSyntax::IsComment(t)) return false;
     return RoRSyntax::Keyword(t) == RoRSyntax::NoKeyword;
 }
+
+/* Sections that became empty because lines of them were removed: their
+   header goes too (with the comment lines right below it and the blank line
+   above it). A submesh without cab triangles goes with its texcoords and
+   backmesh. headers: the header lines of the blocks lines were removed
+   from; gone: lines already removed. Sections that were empty before are
+   left alone. Returns the further lines to remove. */
+static QVector<int> RoRDropEmptyBlocks(const QStringList &lines, const QSet<int> &headers, const QSet<int> &gone, bool hadData = false)
+{
+    QSet<int> drop;
+    auto blockKw = [&lines](int i) -> QString
+    {
+        QString kw;
+        const RoRSyntax::KeywordKind k = RoRSyntax::Keyword(lines.at(i).trimmed(), &kw);
+        return k == RoRSyntax::Block ? kw : QString();
+    };
+    auto isEnd = [&lines](int i) -> bool
+    {
+        const RoRSyntax::KeywordKind k = RoRSyntax::Keyword(lines.at(i).trimmed());
+        return k == RoRSyntax::Block || k == RoRSyntax::EndBlock;
+    };
+    auto kept = [&](int i) { return !gone.contains(i) && !drop.contains(i); };
+    //end of the block of a header: the next block or end
+    auto regionEnd = [&](int h) -> int { int e = h + 1; while(e < lines.size() && !isEnd(e)) e++; return e; };
+    auto hasData = [&](int h) -> bool
+    {
+        for(int i=h+1, e=regionEnd(h); i<e; i++) if(kept(i) && RoRIsDataLine(lines.at(i))) return true;
+        return false;
+    };
+    auto dropHeader = [&](int h)
+    {
+        drop.insert(h);
+        for(int i=h+1, e=regionEnd(h); i<e; i++)
+        {
+            const QString t = lines.at(i).trimmed();
+            if(gone.contains(i)) continue;
+            if(!t.isEmpty() && RoRSyntax::IsComment(t)) drop.insert(i); //column legend of the block
+            else break;
+        }
+        //one blank line above, if the block is followed by a blank line or the end anyway
+        int above = h - 1;
+        while(above > 0 && gone.contains(above)) above--;
+        if(above > 0 && lines.at(above).trimmed().isEmpty() && !drop.contains(above)) drop.insert(above);
+    };
+    for(int h : headers)
+    {
+        if(h <= 0 || h >= lines.size()) continue;
+        const QString kw = blockKw(h);
+        if(kw.isEmpty() || kw == "nodes" || kw == "nodes2" || kw == "description") continue;
+        //was it empty before? then it stays
+        bool before = hadData;   //hadData: the caller already took lines out of these blocks
+        for(int i=h+1, e=regionEnd(h); i<e && !before; i++) if(RoRIsDataLine(lines.at(i))) before = true;
+        if(!before || hasData(h)) continue;
+        dropHeader(h);
+        if(kw != "cab") continue;
+        //the submesh of these cab triangles
+        int sub = -1;
+        for(int i=h-1; i>0 && sub<0; i--)
+        {
+            QString d;
+            if(RoRSyntax::Keyword(lines.at(i).trimmed(), &d) == RoRSyntax::Directive && d == "submesh") sub = i;
+            else if(!blockKw(i).isEmpty() && blockKw(i) != "texcoords" && blockKw(i) != "cab") break;
+        }
+        if(sub < 0) continue;
+        int end = sub + 1;
+        bool cabLeft = false;
+        for(; end<lines.size(); end++)
+        {
+            QString d;
+            const RoRSyntax::KeywordKind k = RoRSyntax::Keyword(lines.at(end).trimmed(), &d);
+            if(k == RoRSyntax::Directive && d == "submesh") break;
+            if(k == RoRSyntax::EndBlock || (k == RoRSyntax::Block && d != "cab" && d != "texcoords")) break;
+            if(k == RoRSyntax::Block && d == "cab" && end != h && hasData(end)) cabLeft = true;
+        }
+        if(cabLeft) continue;
+        drop.insert(sub);
+        for(int i=sub+1; i<end; i++)
+        {
+            QString d;
+            const RoRSyntax::KeywordKind k = RoRSyntax::Keyword(lines.at(i).trimmed(), &d);
+            if(k == RoRSyntax::Block && d == "texcoords") dropHeader(i);
+            else if(k == RoRSyntax::Directive && d == "backmesh") drop.insert(i);
+            else if(RoRIsDataLine(lines.at(i))) drop.insert(i); //texcoords of the submesh
+        }
+    }
+    QVector<int> out = drop.values().toVector();
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+/* Header line of the block a line is in (-1: none) */
+static int RoRBlockHeader(const QStringList &lines, int line)
+{
+    const QVector<RoRSyntax::LineInfo> info = RoRSyntax::Classify(lines);
+    if(line <= 0 || line >= info.size() || info.at(line).block.isEmpty()) return -1;
+    for(int i=line; i>0; i--)
+    {
+        QString kw;
+        if(RoRSyntax::Keyword(lines.at(i).trimmed(), &kw) == RoRSyntax::Block)
+            return kw == info.at(line).block ? i : -1;
+    }
+    return -1;
+}
+
+bool NodeBeam::RoRRemoveLines(const QVector<int> &remove, bool reparse)
+{
+    QStringList lines = RoRWorkLines();
+    QSet<int> gone, headers;
+    for(int l : remove)
+        if(l > 0 && l < lines.size())
+        {
+            gone.insert(l);
+            const int h = RoRBlockHeader(lines, l);
+            if(h >= 0) headers.insert(h);
+        }
+    if(gone.isEmpty()) return false;
+    for(int l : RoRDropEmptyBlocks(lines, headers, gone)) gone.insert(l);
+    QVector<int> all = gone.values().toVector();
+    std::sort(all.begin(), all.end());
+    for(int k=all.size()-1; k>=0; k--) lines.removeAt(all.at(k));
+    SetRoRWorkLines(lines);
+    if(reparse) ReparseRoRElements();
+    return true;
+}
+
+bool NodeBeam::RoRRemoveLine(int line, bool reparse)
+{
+    return RoRRemoveLines(QVector<int>() << line, reparse);
+}
+
 
 QString NodeBeam::RoRSectionOfLine(int line) const
 {
@@ -330,8 +450,53 @@ QStringList NodeBeam::RoRSectionLines(const QString &section) const
     return result;
 }
 
-/* Insert a line at the end of a section (the last one of that name); the
-   section is added in front of "end" if the file has none */
+/* Order of the sections in a vehicle file, like the RoR documentation and
+   most vehicles have them. A new section goes behind the nearest one before
+   it in this order that the file has (engturbo behind engine/engoption). */
+static const QStringList &RoRSectionOrder()
+{
+    static const QStringList order = {
+        "globals", "managedmaterials", "nodes", "nodes2", "beams", "cameras", "cinecam",
+        "shocks", "shocks2", "shocks3", "hydros", "commands", "commands2", "animators", "triggers",
+        "rotators", "rotators2", "slidenodes", "railgroups",
+        "wheels", "wheels2", "meshwheels", "meshwheels2", "flexbodywheels", "axles", "interaxles", "transfercase",
+        "engine", "engoption", "engturbo", "torquecurve", "brakes",
+        "ropes", "ropables", "ties", "hooks", "fixes", "contacters", "minimass", "collisionboxes",
+        "wings", "airbrakes", "turboprops", "turboprops2", "pistonprops", "turbojets", "fusedrag", "screwprops",
+        "particles", "exhausts", "flares", "flares2", "flares3", "materialflarebindings",
+        "props", "flexbodies", "soundsources", "soundsources2", "videocameras", "description"
+    };
+    return order;
+}
+
+/* Directives that go with the drivetrain (behind brakes / engine) */
+static bool RoRDrivetrainDirective(const QString &kw)
+{
+    return kw == "antilockbrakes" || kw == "tractioncontrol" || kw == "cruisecontrol" || kw == "speedlimiter";
+}
+
+/* Last line of a section (header, values, the directives that belong to its
+   elements); not the comments, blank lines and *_defaults behind it, they
+   usually belong to what follows. -1: the file has no such section */
+static int RoRSectionEnd(const QStringList &lines, const QStringList &map, const QString &section)
+{
+    int last = -1;
+    for(int i=1; i<lines.size(); i++)
+    {
+        if(map.at(i) != section) continue;
+        QString kw;
+        const RoRSyntax::KeywordKind kind = RoRSyntax::Keyword(lines.at(i).trimmed(), &kw);
+        if(kind == RoRSyntax::Block && kw == section) last = i;
+        else if(RoRIsDataLine(lines.at(i))) last = i;
+        else if(last >= 0 && kind == RoRSyntax::Directive
+                && (kw == "forset" || kw == "forvert" || kw == "add_animation" || RoRDrivetrainDirective(kw))) last = i;
+    }
+    return last;
+}
+
+/* Insert a line at the end of a section (the last one of that name). A
+   section the file has not yet is added at its place (RoRSectionOrder),
+   cab and texcoords behind the last "submesh"; else in front of "end". */
 int NodeBeam::RoRInsertLine(const QString &section, const QString &text, bool reparse)
 {
     QStringList lines = RoRWorkLines();
@@ -356,10 +521,52 @@ int NodeBeam::RoRInsertLine(const QString &section, const QString &text, bool re
         int end = -1;
         for(int i=lines.size()-1; i>0; i--) if(lines.at(i).trimmed() == "end") { end = i; break; }
         if(end < 0) end = lines.size();
-        lines.insert(end, QString());
-        lines.insert(end, section);
-        at = end + 1;
-        lines.insert(at, QString()); //blank line after the new section
+        //behind the section before it ...
+        int behind = -1, before = -1;
+        if(section == "cab" || section == "texcoords")
+        {
+            for(int i=1; i<lines.size(); i++)
+            {
+                QString kw;
+                if(RoRSyntax::Keyword(lines.at(i).trimmed(), &kw) == RoRSyntax::Directive && kw == "submesh") behind = i;
+            }
+        }
+        else
+        {
+            const QStringList &order = RoRSectionOrder();
+            const int pos = order.indexOf(section);
+            for(int k=pos-1; pos >= 0 && k>=0 && behind < 0; k--) behind = RoRSectionEnd(lines, map, order.at(k));
+            //... or in front of the first one after it
+            for(int k=pos+1; pos >= 0 && behind < 0 && k<order.size(); k++)
+                for(int i=1; i<lines.size(); i++)
+                {
+                    QString kw;
+                    if(RoRSyntax::Keyword(lines.at(i).trimmed(), &kw) == RoRSyntax::Block && kw == order.at(k)
+                       && (before < 0 || i < before)) { before = i; break; }
+                }
+        }
+        if(behind >= 0 && behind < end)
+        {
+            lines.insert(behind + 1, QString());
+            lines.insert(behind + 2, section);
+            at = behind + 3;
+            if(at >= lines.size() || !lines.at(at).trimmed().isEmpty()) lines.insert(at, QString());
+        }
+        else if(before > 0 && before <= end)
+        {
+            //the comment lines right above the next section belong to it
+            while(before > 1 && RoRSyntax::IsComment(lines.at(before - 1).trimmed()) && !lines.at(before - 1).trimmed().isEmpty()) before--;
+            lines.insert(before, QString());
+            lines.insert(before, section);
+            at = before + 1;
+        }
+        else
+        {
+            lines.insert(end, QString());
+            lines.insert(end, section);
+            at = end + 1;
+            lines.insert(at, QString()); //blank line after the new section
+        }
     }
     lines.insert(at, text);
     SetRoRWorkLines(lines);
@@ -382,7 +589,23 @@ int NodeBeam::RoRInsertDirective(const QString &text, bool top, bool reparse)
 {
     QStringList lines = RoRWorkLines();
     int at = 1;
-    if(!top)
+    QString kw;
+    RoRSyntax::Keyword(text.trimmed(), &kw);
+    int behind = -1;
+    if(!top && RoRDrivetrainDirective(kw))
+    {
+        //ABS, TC, cruise control, speed limiter: with the others, else behind brakes / engine
+        for(int i=1; i<lines.size(); i++)
+        {
+            QString k;
+            if(RoRSyntax::Keyword(lines.at(i).trimmed(), &k) == RoRSyntax::Directive && RoRDrivetrainDirective(k)) behind = i;
+        }
+        const QStringList map = RoRSectionMap(lines);
+        for(const char *s : {"brakes", "torquecurve", "engturbo", "engoption", "engine"})
+            if(behind < 0) behind = RoRSectionEnd(lines, map, s);
+    }
+    if(behind >= 0) at = behind + 1;
+    else if(!top)
     {
         at = lines.size();
         for(int i=lines.size()-1; i>0; i--) if(lines.at(i).trimmed() == "end") { at = i; break; }
@@ -2746,10 +2969,14 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
     int outLastNodeLine = -1, outLastBeamLine = -1;
     const QString lastNodeBlock = lastNodeLine >= 0 ? info.at(lastNodeLine).block : QString();
     int nodeEntry = 0;                       //index in all
+    int outHeader = -1;                      //header of the current block in out
+    QSet<int> emptied;                       //headers in out of blocks that lost lines
     for(int i=0; i<lines.size(); i++)
     {
         const QString &line = lines.at(i);
         const RoRSyntax::LineInfo &l = info.at(i);
+        if(l.kind == RoRSyntax::Block) outHeader = out.size();
+        else if(l.kind == RoRSyntax::EndBlock) outHeader = -1;
         while(nodeEntry < all.size() && all.at(nodeEntry).line < i) nodeEntry++;
         if(l.kind == RoRSyntax::Directive && (l.keyword == "forset" || l.keyword == "forvert" || l.keyword == "extcamera"))
         {
@@ -2877,6 +3104,7 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
             if(removable.contains(l.block))
             {
                 if(l.block == "beams") removedBeams++; else removedLines++;
+                if(outHeader >= 0) emptied.insert(outHeader);
                 continue;
             }
             if(lists.contains(l.block))
@@ -2902,6 +3130,21 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
         }
         out << (changed ? t.Join() : line);
         if(l.block == "beams") outLastBeamLine = out.size() - 1;
+    }
+
+    //Sections left without values: their header goes too (wheels of deleted nodes, ...)
+    {
+        const QVector<int> drop = RoRDropEmptyBlocks(out, emptied, QSet<int>(), true);
+        auto shift = [&drop](int idx) -> int
+        {
+            if(idx < 0) return idx;
+            int n = 0;
+            for(int d : drop) if(d < idx) n++;
+            return idx - n;
+        };
+        outLastNodeLine = shift(outLastNodeLine);
+        outLastBeamLine = shift(outLastBeamLine);
+        for(int k=drop.size()-1; k>=0; k--) out.removeAt(drop.at(k));
     }
 
     //New beams go to the end of the last beams section (after the new nodes)
