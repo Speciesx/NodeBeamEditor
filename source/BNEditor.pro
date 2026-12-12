@@ -17,6 +17,21 @@ greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
 TARGET = BNEditor
 TEMPLATE = app
 
+# Build output goes to <repo>/Build instead of into the source folder:
+#   Build/release, Build/debug       the exe (plus the Qt DLLs and data next to it)
+#   Build/obj/release, obj/debug     objects and generated moc, rcc and ui files
+CONFIG(debug, debug|release) {
+    BUILD_MODE = debug
+} else {
+    BUILD_MODE = release
+}
+DESTDIR     = $$clean_path($$PWD/../Build/$$BUILD_MODE)
+BUILD_TMP   = $$clean_path($$PWD/../Build/obj/$$BUILD_MODE)
+OBJECTS_DIR = $$BUILD_TMP
+MOC_DIR     = $$BUILD_TMP/moc
+RCC_DIR     = $$BUILD_TMP/rcc
+UI_DIR      = $$BUILD_TMP/ui
+
 DEFINES *= QT_USE_QSTRINGBUILDER
 
 #CONFIG += RELEASE

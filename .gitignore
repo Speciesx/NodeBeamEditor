@@ -7,3 +7,17 @@ build-BNEditor-Desktop_Qt_5_4_1_MinGW_32bit-Release/
 build-*
 
 *.user
+
+# build output (see DESTDIR in source/BNEditor.pro)
+/Build/
+# leftovers of builds inside the source folder (Visual Studio, qmake)
+source/debug/
+source/release/
+source/ui_*.h
+source/.vs/
+source/.qmake.stash
+source/Makefile*
+source/*.sln
+source/*.vcxproj
+source/*.vcxproj.filters
+source/*.qtvscr
