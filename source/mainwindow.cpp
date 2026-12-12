@@ -783,6 +783,20 @@ MainWindow::MainWindow(QWidget *parent) :
 
     /* Colors of the user interface (light, as in the concept). Set again
        after the window is shown, the first set does not reach all widgets. */
+    //small arrow of the combo boxes (a styled drop-down has none of its own)
+    QString arrowFile = QDir::temp().filePath("nbe_combo_arrow.png");
+    {
+        QPixmap pm(18, 12);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(85, 85, 85));
+        p.drawPolygon(QPolygonF() << QPointF(3, 3) << QPointF(15, 3) << QPointF(9, 10));
+        p.end();
+        if(!pm.save(arrowFile, "PNG")) arrowFile.clear();
+    }
+    arrowFile = QDir::fromNativeSeparators(arrowFile);
     const QString theme = QString(
         "QWidget#centralWidget { background-color: #ececec; }"
         "QToolButton { background-color: #ffffff; border: 1px solid #cfcfcf; border-radius: 4px; color: #1d1d1d; padding: 4px; }"
@@ -810,6 +824,22 @@ MainWindow::MainWindow(QWidget *parent) :
         "QTabBar::tab:hover { background: #e8eef5; }"
         "QTabBar::tab:selected { background: #f7f7f7; border-color: #b0b0b0; }"
         "QTabBar::tab:!selected { margin-top: 2px; }"
+        //own frame for line edits: the native Windows one is redrawn on hover only
+        //partly (lines of the neighbouring fields went missing)
+        "QLineEdit { background: #ffffff; border: 1px solid #bdbdbd; border-radius: 2px; padding: 1px 3px; color: #1d1d1d;"
+        "  selection-background-color: #2f7fc1; selection-color: #ffffff; }"
+        "QLineEdit:hover { border-color: #9cc3e6; }"
+        "QLineEdit:focus { border-color: #2f7fc1; }"
+        "QLineEdit:disabled, QLineEdit:read-only { background: #f3f3f3; color: #8a8a8a; border-color: #d4d4d4; }"
+        "QComboBox QLineEdit, QAbstractSpinBox QLineEdit { border: none; background: transparent; padding: 0; }"
+        //the same for combo boxes (native hover frame, same redraw problem)
+        "QComboBox { background: #ffffff; border: 1px solid #bdbdbd; border-radius: 2px; padding: 1px 4px; color: #1d1d1d; }"
+        "QComboBox:hover { border-color: #9cc3e6; }"
+        "QComboBox:focus { border-color: #2f7fc1; }"
+        "QComboBox:disabled { background: #f3f3f3; color: #8a8a8a; border-color: #d4d4d4; }"
+        "QComboBox::drop-down { border: none; width: 16px; }"
+        "QComboBox::down-arrow { image: url(\"" + arrowFile + "\"); width: 9px; height: 6px; }"
+        "QComboBox QAbstractItemView { background: #ffffff; border: 1px solid #bdbdbd; selection-background-color: #dbe9f6; selection-color: #1d1d1d; }"
         "QGroupBox { border: 1px solid #d0d0d0; border-radius: 4px; margin-top: 8px; }"
         "QGroupBox::title { subcontrol-origin: margin; left: 8px; padding: 0 3px; }");
     ui->centralWidget->setStyleSheet(theme);
