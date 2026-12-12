@@ -1130,6 +1130,7 @@ void GLWidget::DrawRoRVisuals()
        && e.Propellers.isEmpty() && e.Turbojets.isEmpty() && e.FuseDrags.isEmpty()
        && e.Screwprops.isEmpty() && e.MeshMarkers.isEmpty() && e.Flares.isEmpty()
        && e.Cameras.isEmpty() && e.Cinecams.isEmpty() && NBPointer->RoRIssueNodes.isEmpty()
+       && NBPointer->RoRGlowNodes.isEmpty()
        && e.Info.Connections.isEmpty()
        && !(o.CenterOfGravity && (e.Info.DryMass > 0.0f || !e.Info.NodeOrder.isEmpty()))) return;
 
@@ -1392,50 +1393,6 @@ void GLWidget::DrawRoRVisuals()
                 glDisable(GL_LINE_STIPPLE);
             }
         }
-    }
-
-    /* Element lit up from the Aircraft / Boat panel: in front of everything */
-    if(NBPointer->RoRGlowLine >= 0)
-    {
-        const GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
-        glDisable(GL_DEPTH_TEST);
-        glDepthMask(GL_FALSE);
-        const QVector3D glow(1.0f, 0.82f, 0.15f);
-        bool surface = false;
-        for(const RoRWing &w : e.Wings)
-        {
-            if(w.Line != NBPointer->RoRGlowLine) continue;
-            QVector3D n[8];
-            bool ok = true;
-            for(int k=0; k<8; k++) if(!pos(w.Node[k], n[k])) ok = false;
-            if(!ok) break;
-            const QVector3D A = (n[0]+n[2])*0.5f, B = (n[1]+n[3])*0.5f, D = (n[4]+n[6])*0.5f, C = (n[5]+n[7])*0.5f;
-            glColor4f(glow.x(), glow.y(), glow.z(), 0.45f);
-            glBegin(GL_QUADS); RoRVertex(A); RoRVertex(B); RoRVertex(C); RoRVertex(D); glEnd();
-            glLineWidth(4.0f);
-            glColor4f(glow.x(), glow.y(), glow.z(), 1.0f);
-            glBegin(GL_LINE_LOOP); RoRVertex(A); RoRVertex(B); RoRVertex(C); RoRVertex(D); glEnd();
-            surface = true;
-        }
-        QVector<QVector3D> pts;
-        for(const QString &name : NBPointer->RoRGlowNodes) { QVector3D p; if(pos(name, p)) pts << p; }
-        if(!surface && pts.size() >= 2)
-        {
-            glLineWidth(4.0f);
-            glColor4f(glow.x(), glow.y(), glow.z(), 1.0f);
-            glBegin(pts.size() > 2 ? GL_LINE_LOOP : GL_LINES);
-            for(const QVector3D &p : pts) RoRVertex(p);
-            glEnd();
-        }
-        glPointSize(10.0f);
-        glColor4f(glow.x(), glow.y(), glow.z(), 1.0f);
-        glBegin(GL_POINTS);
-        for(const QVector3D &p : pts) RoRVertex(p);
-        glEnd();
-        glPointSize(1.0f);
-        glLineWidth(1.0f);
-        glDepthMask(GL_TRUE);
-        if(depth) glEnable(GL_DEPTH_TEST);
     }
 
     /* Propellers: disc from the blade nodes, blades, thrust arrow */
@@ -1847,6 +1804,60 @@ void GLWidget::DrawRoRVisuals()
         }
         glEnd();
         glEnable(GL_DEPTH_TEST);
+    }
+
+    /* Element lit up from the Aircraft / Boat panel or a message of the
+       Checks tab: in front of everything,
+       drawn last (over the problem nodes) */
+    if(NBPointer->RoRGlowLine >= 0 || !NBPointer->RoRGlowNodes.isEmpty())
+    {
+        const GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        const QVector3D glow(1.0f, 0.82f, 0.15f);
+        bool surface = false;
+        for(const RoRWing &w : e.Wings)
+        {
+            if(NBPointer->RoRGlowLine < 0 || w.Line != NBPointer->RoRGlowLine) continue;
+            QVector3D n[8];
+            bool ok = true;
+            for(int k=0; k<8; k++) if(!pos(w.Node[k], n[k])) ok = false;
+            if(!ok) break;
+            const QVector3D A = (n[0]+n[2])*0.5f, B = (n[1]+n[3])*0.5f, D = (n[4]+n[6])*0.5f, C = (n[5]+n[7])*0.5f;
+            glColor4f(glow.x(), glow.y(), glow.z(), 0.45f);
+            glBegin(GL_QUADS); RoRVertex(A); RoRVertex(B); RoRVertex(C); RoRVertex(D); glEnd();
+            glLineWidth(4.0f);
+            glColor4f(glow.x(), glow.y(), glow.z(), 1.0f);
+            glBegin(GL_LINE_LOOP); RoRVertex(A); RoRVertex(B); RoRVertex(C); RoRVertex(D); glEnd();
+            surface = true;
+        }
+        QVector<QVector3D> pts;
+        for(const QString &name : NBPointer->RoRGlowNodes) { QVector3D p; if(pos(name, p)) pts << p; }
+        if(!surface && NBPointer->RoRGlowShape == 0 && pts.size() >= 2)
+        {
+            //wide: the beams are drawn after this and stay visible in the middle
+            glLineWidth(8.0f*devicePixelRatioF());
+            glColor4f(glow.x(), glow.y(), glow.z(), 1.0f);
+            glBegin(pts.size() > 2 ? GL_LINE_LOOP : GL_LINES);
+            for(const QVector3D &p : pts) RoRVertex(p);
+            glEnd();
+        }
+        //dark rim, then the glow colour: visible on the red problem nodes too
+        const float size = (NBPointer->RoRGlowShape == 1 ? 18.0f : 12.0f)*devicePixelRatioF();
+        glPointSize(size + 4.0f);
+        glColor4f(0.1f, 0.1f, 0.1f, 1.0f);
+        glBegin(GL_POINTS);
+        for(const QVector3D &p : pts) RoRVertex(p);
+        glEnd();
+        glPointSize(size);
+        glColor4f(glow.x(), glow.y(), glow.z(), 1.0f);
+        glBegin(GL_POINTS);
+        for(const QVector3D &p : pts) RoRVertex(p);
+        glEnd();
+        glPointSize(1.0f);
+        glLineWidth(1.0f);
+        glDepthMask(GL_TRUE);
+        if(depth) glEnable(GL_DEPTH_TEST);
     }
 
     //Restore the GL state

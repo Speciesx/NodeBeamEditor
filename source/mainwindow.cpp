@@ -633,39 +633,23 @@ MainWindow::MainWindow(QWidget *parent) :
         if(kind) OpenRoRElementDialog(kind, item->data(0, Qt::UserRole + 4).toInt());
     });
 
-    //Checks
+    //Checks: list of the messages, shown on the left while the Checks tab
+    //on top is open (no tab of its own, see BuildChecksTab)
     QWidget *checksPage = new QWidget;
     RoRChecksPage = checksPage;
     QVBoxLayout *checksLayout = new QVBoxLayout(checksPage);
     checksLayout->setContentsMargins(4, 4, 4, 4);
-    QHBoxLayout *checksButtons = new QHBoxLayout;
-    QPushButton *runChecks = new QPushButton(tr("Run checks"));
-    QCheckBox *highlight = new QCheckBox(tr("Highlight problem nodes"));
-    highlight->setChecked(CurrentNodeBeam->RoRView.HighlightIssues);
-    checksButtons->addWidget(runChecks);
-    checksButtons->addWidget(highlight);
-    checksButtons->addStretch();
-    checksLayout->addLayout(checksButtons);
     RoRIssueTree = new QTreeWidget;
     RoRIssueTree->setColumnCount(2);
     RoRIssueTree->setHeaderLabels(QStringList() << tr("Check") << tr("Message"));
     RoRIssueTree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     checksLayout->addWidget(RoRIssueTree);
-    ui->tabWidget->addTab(checksPage, tr("Checks"));
-    QObject::connect(runChecks, &QPushButton::clicked, this, [this]() { RunRoRChecksUI(); });
-    QObject::connect(highlight, &QCheckBox::toggled, this, [this](bool v)
-    {
-        CurrentNodeBeam->RoRView.HighlightIssues = v;
-        SaveRoRViewOptions();
-        for(int i=0; i<RoRDisplayRefresh.size(); i++) RoRDisplayRefresh.at(i)();
-        RefreshGLViews();
-    });
-    RoRDisplayRefresh.append([this, highlight]()
-    {
-        QSignalBlocker b(highlight);
-        highlight->setChecked(CurrentNodeBeam->RoRView.HighlightIssues);
-    });
+    LeftStackWidget->addWidget(checksPage);
     QObject::connect(RoRIssueTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item, int)
+    {
+        GlowCheckItem(item == ChecksGlowItem ? nullptr : item);   //click again: off
+    });
+    QObject::connect(RoRIssueTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item, int)
     {
         SelectRoRNodes(item->data(0, Qt::UserRole).toStringList());
     });
@@ -680,17 +664,6 @@ MainWindow::MainWindow(QWidget *parent) :
     //Info: part of the Vehicle tab (overview at its end), no tab of its own
     RoRInfoView = new QTextBrowser(this);
     RoRInfoView->hide();
-
-    //Checks at the end
-    {
-        const int c = ui->tabWidget->indexOf(RoRChecksPage);
-        if(c >= 0)
-        {
-            const QString text = ui->tabWidget->tabText(c);
-            ui->tabWidget->removeTab(c);
-            ui->tabWidget->addTab(RoRChecksPage, text);
-        }
-    }
 
     //Vehicle: first tab, the general values of the file
     RoRVehicleView = new QScrollArea;
@@ -711,6 +684,7 @@ MainWindow::MainWindow(QWidget *parent) :
     BuildViewBar();
     BuildStartPage();
     BuildPhysicsTabs();
+    BuildChecksTab();
     /* Grid size into the snap options: it was on a page of the tool stack and
        vanished while Add (and other tools) showed their own page */
     {
@@ -744,7 +718,7 @@ MainWindow::MainWindow(QWidget *parent) :
     QAction *rorTreeAction = ui->menuView->addAction(tr("RoR components"));
     QObject::connect(rorTreeAction, &QAction::triggered, this, [this]() { if(LeftPanelOfTop(ui->EditorTab->currentWidget())) ui->EditorTab->setCurrentIndex(0); ShowRoRPage(0); });
     QAction *rorChecksAction = ui->menuView->addAction(tr("RoR checks"));
-    QObject::connect(rorChecksAction, &QAction::triggered, this, [this]() { if(LeftPanelOfTop(ui->EditorTab->currentWidget())) ui->EditorTab->setCurrentIndex(0); ShowRoRPage(1); });
+    QObject::connect(rorChecksAction, &QAction::triggered, this, [this]() { ShowRoRPage(1); });
     QAction *rorViewAction = ui->menuView->addAction(tr("RoR display options"));
     QObject::connect(rorViewAction, &QAction::triggered, this, [this]() { ShowRoRViewOptions(); });
 
@@ -4479,6 +4453,12 @@ void MainWindow::ShowRoRPage(int page)
         return;
     }
     if(page == 4) { ShowDrivetrainBlock(QString()); return; }
+    if(page == 1)   //Checks: tab on top with the list on the left
+    {
+        const int index = ui->EditorTab->indexOf(ChecksTopPage);
+        if(index >= 0 && ui->EditorTab->isTabVisible(index)) ui->EditorTab->setCurrentIndex(index);
+        return;
+    }
     QWidget *pages[] = { RoRTree, RoRChecksPage, RoRVehicleView };   //Info is part of Vehicle
     int index = ui->tabWidget->indexOf(pages[qBound(0, page, 2)]);
     if(index < 0 || !ui->tabWidget->isTabVisible(index)) return;
@@ -4511,7 +4491,7 @@ void MainWindow::UpdateRoRTabsVisible()
         if(!show && ui->EditorTab->currentIndex() == t) ui->EditorTab->setCurrentIndex(0);
         ui->EditorTab->setTabVisible(t, show);
     }
-    for(QWidget *w : { RoRDisplayTab, PhysicsTopPage })
+    for(QWidget *w : { RoRDisplayTab, PhysicsTopPage, ChecksTopPage })
     {
         int top = w ? ui->EditorTab->indexOf(w) : -1;
         if(top < 0) continue;
@@ -4572,13 +4552,40 @@ void MainWindow::RunRoRChecksUI()
     RefreshGLViews();
 }
 
-/* Checks page: issues grouped by category, errors first */
+/* Checks list (left, Checks tab on top): issues grouped by category,
+   errors first. The buttons on top count them and filter the list. */
 void MainWindow::UpdateRoRIssues()
 {
     if(!RoRIssueTree) return;
     QSignalBlocker blocker(RoRIssueTree);
     RoRIssueTree->clear();
+    if(ChecksGlowItem)   //the item is gone: its glow too
+    {
+        ChecksGlowItem = nullptr;
+        CurrentNodeBeam->RoRGlowLine = -1;
+        CurrentNodeBeam->RoRGlowNodes.clear();
+    }
     const QVector<RoRIssue> &issues = CurrentNodeBeam->RoRIssues;
+    static const char *names[] = {"Info", "Warning", "Error"};
+    static const QColor colors[] = {QColor(110, 110, 110), QColor(200, 120, 0), QColor(210, 30, 30)};
+    int total[3] = {0, 0, 0};
+    for(const RoRIssue &is : issues) total[qBound(0, is.Severity, 2)]++;
+    //buttons on top: count per kind
+    static const char *keys[] = {"info", "warnings", "errors"};
+    static const char *labels[] = {"Info", "Warnings", "Errors"};
+    for(int k=0; k<3; k++)
+    {
+        QToolButton *b = ChecksButtons.value(keys[k]);
+        if(!b) continue;
+        b->setText(tr(labels[k]) + "\n" + QString::number(total[k]));
+        b->setStyleSheet(total[k] && k > 0 && b->isChecked()
+            ? QString("QToolButton { color: %1; font-weight: bold; }").arg(colors[k].name()) : QString());
+    }
+    if(ChecksTopPage)
+    {
+        const int t = ui->EditorTab->indexOf(ChecksTopPage);
+        if(t >= 0) ui->EditorTab->setTabText(t, (total[2] || total[1]) ? tr("Checks (%1)").arg(total[2] + total[1]) : tr("Checks"));
+    }
     if(issues.isEmpty())
     {
         QTreeWidgetItem *it = new QTreeWidgetItem(RoRIssueTree);
@@ -4586,8 +4593,6 @@ void MainWindow::UpdateRoRIssues()
         it->setText(1, tr("Import a Rigs of Rods file or press \"Run checks\""));
         return;
     }
-    static const char *names[] = {"Info", "Warning", "Error"};
-    static const QColor colors[] = {QColor(110, 110, 110), QColor(200, 120, 0), QColor(210, 30, 30)};
     QMap<QString, QTreeWidgetItem*> categories;
     QMap<QString, QVector<int>> counts;
     for(int severity=2; severity>=0; severity--)
@@ -4595,6 +4600,7 @@ void MainWindow::UpdateRoRIssues()
         {
             const RoRIssue &is = issues.at(i);
             if(is.Severity != severity) continue;
+            if(!ChecksShow[qBound(0, is.Severity, 2)]) continue;
             QTreeWidgetItem *cat = categories.value(is.Category, nullptr);
             if(!cat)
             {
@@ -4607,14 +4613,16 @@ void MainWindow::UpdateRoRIssues()
             it->setText(0, tr(names[is.Severity]));
             it->setForeground(0, colors[is.Severity]);
             it->setText(1, is.Text);
-            it->setToolTip(1, is.Text + (is.Nodes.isEmpty() ? QString() : "\n" + tr("Nodes: %1").arg(is.Nodes.join(", "))));
+            it->setToolTip(1, is.Text + (is.Nodes.isEmpty() ? QString() : "\n" + tr("Nodes: %1").arg(is.Nodes.join(", ")))
+                           + "\n" + tr("Click: light up in 3D, double click: select the nodes"));
             it->setData(0, Qt::UserRole, is.Nodes);
+            //a beam (2 nodes) or a skin triangle is drawn as line / outline, else the nodes
+            const bool shape = (is.Category == "Beams" && is.Nodes.size() == 2) || (is.Category == "Skin" && is.Nodes.size() == 3);
+            it->setData(0, Qt::UserRole + 1, shape ? 0 : 1);
         }
-    int errors = 0, warnings = 0;
     for(auto c = categories.begin(); c != categories.end(); ++c)
     {
         const QVector<int> &n = counts.value(c.key());
-        errors += n.at(2); warnings += n.at(1);
         QStringList parts;
         if(n.at(2)) parts << (n.at(2) == 1 ? tr("1 error") : tr("%1 errors").arg(n.at(2)));
         if(n.at(1)) parts << (n.at(1) == 1 ? tr("1 warning") : tr("%1 warnings").arg(n.at(1)));
@@ -4622,11 +4630,127 @@ void MainWindow::UpdateRoRIssues()
         c.value()->setText(0, c.key());
         c.value()->setText(1, parts.join(", "));
         c.value()->setForeground(1, n.at(2) ? colors[2] : (n.at(1) ? colors[1] : colors[0]));
-        c.value()->setExpanded(n.at(2) || n.at(1));
+        c.value()->setExpanded(n.at(2) || n.at(1) || !ChecksShow[1]);
+        //category: all its nodes light up
+        QStringList all;
+        for(int k=0; k<c.value()->childCount(); k++)
+            for(const QString &nm : c.value()->child(k)->data(0, Qt::UserRole).toStringList())
+                if(!all.contains(nm)) all << nm;
+        c.value()->setData(0, Qt::UserRole, all);
+        c.value()->setData(0, Qt::UserRole + 1, 1);
+        c.value()->setToolTip(1, tr("Click: light up all nodes of %1 in 3D").arg(c.key()));
     }
-    int checksIndex = ui->tabWidget->indexOf(RoRChecksPage);
-    if(checksIndex >= 0)
-        ui->tabWidget->setTabText(checksIndex, (errors || warnings) ? tr("Checks (%1)").arg(errors + warnings) : tr("Checks"));
+    if(categories.isEmpty())
+    {
+        QTreeWidgetItem *it = new QTreeWidgetItem(RoRIssueTree);
+        it->setText(0, tr("Nothing shown"));
+        it->setText(1, tr("Switch on Errors, Warnings or Info on top"));
+    }
+}
+
+/* Light up the nodes / beam of a message (or a whole category) in 3D;
+   nullptr: off */
+void MainWindow::GlowCheckItem(QTreeWidgetItem *item)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    nb->RoRGlowLine = -1;
+    nb->RoRGlowNodes.clear();
+    ChecksGlowItem = nullptr;
+    if(item)
+    {
+        nb->RoRGlowNodes = item->data(0, Qt::UserRole).toStringList();
+        nb->RoRGlowShape = item->data(0, Qt::UserRole + 1).toInt();
+        if(!nb->RoRGlowNodes.isEmpty()) ChecksGlowItem = item;
+    }
+    if(!ChecksGlowItem && RoRIssueTree) RoRIssueTree->clearSelection();
+    StatusBar_info->setText(ChecksGlowItem ? tr("Lit up: %1").arg(nb->RoRGlowNodes.join(", "))
+                                           : (item ? tr("This message has no nodes") : QString()));
+    RefreshGLViews();
+}
+
+static QIcon RoRCreateIcon(const QString &name);
+
+/* Top tab "Checks" like Drivetrain: run, which messages are listed,
+   highlight; the list itself is the panel on the left */
+void MainWindow::BuildChecksTab()
+{
+    ChecksTopPage = new QWidget;
+    QHBoxLayout *row = new QHBoxLayout(ChecksTopPage);
+    row->setContentsMargins(4, 2, 4, 0);
+    row->setSpacing(6);
+    auto tool = [this](const QString &key, const QString &text, const QString &icon, const QString &tip, bool checkable) -> QToolButton*
+    {
+        QToolButton *b = new QToolButton;
+        b->setText(text);
+        b->setIcon(RoRCreateIcon(icon));
+        b->setIconSize(QSize(30, 30));
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        b->setCheckable(checkable);
+        b->setMinimumWidth(qMax(70, b->fontMetrics().horizontalAdvance(text) + 14));
+        b->setToolTip(tip);
+        ChecksButtons.insert(key, b);
+        return b;
+    };
+    auto group = [row](const QString &title, const QList<QWidget*> &widgets)
+    {
+        QVBoxLayout *g = new QVBoxLayout;
+        g->setSpacing(1);
+        QHBoxLayout *h = new QHBoxLayout;
+        h->setSpacing(3);
+        for(QWidget *w : widgets) h->addWidget(w);
+        g->addLayout(h);
+        QLabel *l = new QLabel(title);
+        l->setAlignment(Qt::AlignCenter);
+        l->setStyleSheet("color: #666; border-top: 1px solid #d6d6d6;");
+        g->addWidget(l);
+        row->addLayout(g);
+        QFrame *sep = new QFrame;
+        sep->setFrameShape(QFrame::VLine);
+        sep->setFrameShadow(QFrame::Sunken);
+        row->addWidget(sep);
+    };
+    group(tr("Check"), {
+        tool("run", tr("Run checks"), "crun", tr("Check the vehicle again"), false) });
+    group(tr("List"), {
+        tool("errors", tr("Errors") + "\n0", "cerror", tr("Show the errors in the list"), true),
+        tool("warnings", tr("Warnings") + "\n0", "cwarn", tr("Show the warnings in the list"), true),
+        tool("info", tr("Info") + "\n0", "cinfo", tr("Show the info messages in the list"), true) });
+    group(tr("Display"), {
+        tool("highlight", tr("Highlight\nproblem nodes"), "chigh", tr("Mark the nodes of errors and warnings in the views"), true) });
+    QLabel *hint = new QLabel(tr("Click a message on the left: its nodes or beam light up in 3D (click again: off)\n"
+                                 "Click a group: all its nodes light up, double click: select the nodes"));
+    hint->setStyleSheet("color: #555;");
+    row->addWidget(hint);
+    row->addStretch();
+    ui->EditorTab->addTab(ChecksTopPage, tr("Checks"));   //at the end, after Display
+
+    static const char *keys[] = {"info", "warnings", "errors"};
+    for(int k=0; k<3; k++)
+    {
+        QToolButton *b = ChecksButtons.value(keys[k]);
+        b->setChecked(ChecksShow[k]);
+        QObject::connect(b, &QToolButton::toggled, this, [this, k](bool on)
+        {
+            ChecksShow[k] = on;
+            UpdateRoRIssues();
+            RefreshGLViews();
+        });
+    }
+    QObject::connect(ChecksButtons["run"], &QToolButton::clicked, this, [this]() { RunRoRChecksUI(); });
+    QToolButton *highlight = ChecksButtons["highlight"];
+    highlight->setChecked(CurrentNodeBeam->RoRView.HighlightIssues);
+    QObject::connect(highlight, &QToolButton::toggled, this, [this](bool v)
+    {
+        CurrentNodeBeam->RoRView.HighlightIssues = v;
+        SaveRoRViewOptions();
+        for(int i=0; i<RoRDisplayRefresh.size(); i++) RoRDisplayRefresh.at(i)();
+        RefreshGLViews();
+    });
+    RoRDisplayRefresh.append([this, highlight]()
+    {
+        QSignalBlocker b(highlight);
+        highlight->setChecked(CurrentNodeBeam->RoRView.HighlightIssues);
+    });
 }
 
 /* Info page: data of the imported file, masses, engine, torque curve */
@@ -5472,15 +5596,20 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
             if(top == DrivetrainTopPage) UpdateRoREngine();
             else if(top == ListTopPages[0] || top == ListTopPages[1]) UpdateListPanel(top == ListTopPages[0] ? 0 : 1);
         }
-        if(top != ListTopPages[0] && top != ListTopPages[1] && CurrentNodeBeam->RoRGlowLine >= 0)
+        //what was lit up belongs to the tab it was clicked in
+        if(CurrentNodeBeam->RoRGlowLine >= 0 || !CurrentNodeBeam->RoRGlowNodes.isEmpty())
         {
             CurrentNodeBeam->RoRGlowLine = -1;
             CurrentNodeBeam->RoRGlowNodes.clear();
+            ChecksGlowItem = nullptr;
+            if(RoRIssueTree) RoRIssueTree->clearSelection();
+            if(top == ListTopPages[0] || top == ListTopPages[1]) UpdateListPanel(top == ListTopPages[0] ? 0 : 1);
             RefreshGLViews();
         }
         if(panel) {}
         else if(LeftStackWidget->currentWidget() == RoREngineView || LeftStackWidget->currentWidget() == ListViews[0]
-                || LeftStackWidget->currentWidget() == ListViews[1] || LeftStackWidget->currentWidget() == SectionLeftPage)
+                || LeftStackWidget->currentWidget() == ListViews[1] || LeftStackWidget->currentWidget() == SectionLeftPage
+                || LeftStackWidget->currentWidget() == RoRChecksPage)
             LeftStackWidget->setCurrentWidget(ui->tabWidget);
     });
     return page;
@@ -6331,6 +6460,11 @@ static QIcon RoRCreateIcon(const QString &name)
         {"pgraph", "r 4 4 28 28;p 7 22 11 12 15 24 19 14 23 20 29 18"},
         {"papply", "p 6 6 24 6 30 12 30 30 6 30 6 6;p 11 19 16 24 25 14"},
         {"preport", "p 8 4 22 4 28 10 28 32 8 32 8 4;l 12 16 24 16;l 12 21 24 21;l 12 26 20 26"},
+        {"crun", "p 6 18 14 26 30 8;c 18 18 15"},
+        {"cerror", "c 18 18 13;l 12 12 24 24;l 24 12 12 24"},
+        {"cwarn", "p 18 4 33 31 3 31 18 4;l 18 13 18 22;c 18 26 1"},
+        {"cinfo", "c 18 18 13;l 18 16 18 26;c 18 11 1"},
+        {"chigh", "c 18 18 5;l 18 3 18 9;l 18 27 18 33;l 3 18 9 18;l 27 18 33 18;l 8 8 12 12;l 28 28 24 24;l 28 8 24 12;l 8 28 12 24"},
         {"peye", "p 2 18 10 10 18 7 26 10 34 18 26 26 18 29 10 26 2 18;c 18 18 5"},
         {"phand", "p 11 30 8 20 9 17 12 19 13 22 13 8 15 6 17 8 17 18 17 5 19 3 21 5 21 18 21 7 23 5 25 7 25 19 25 10 27 9 29 11 28 24 24 30 11 30"},
     };
@@ -9739,6 +9873,7 @@ QWidget *MainWindow::LeftPanelOfTop(QWidget *top) const
     if(!top) return nullptr;
     if(top == DrivetrainTopPage) return RoREngineView;
     if(top == SectionTopPage) return SectionLeftPage;
+    if(top == ChecksTopPage) return RoRChecksPage;
     for(int i=0; i<2; i++) if(top == ListTopPages[i]) return ListViews[i];
     return nullptr;
 }
@@ -10076,6 +10211,7 @@ void MainWindow::UpdateListPanel(int which)
                 const bool off = nb->RoRGlowLine == line;
                 nb->RoRGlowLine = off ? -1 : line;
                 nb->RoRGlowNodes.clear();
+                nb->RoRGlowShape = 0;
                 if(!off) for(QString n : nodes) { if(n.startsWith('-')) n.remove(0, 1); nb->RoRGlowNodes << n; }
                 QTimer::singleShot(0, this, [this, which]() { UpdateListPanel(which); });
                 nb->SelectedNodes.clear();

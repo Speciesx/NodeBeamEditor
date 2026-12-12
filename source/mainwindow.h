@@ -298,7 +298,13 @@ private:
     void UpdateRoRTree();
     /* RoR tabs (only visible after a RoR import): Components, Checks and
        Info in the left tab row, display settings as "RoR" in the top row */
-    QWidget *RoRChecksPage = nullptr;
+    QWidget *RoRChecksPage = nullptr;      //panel on the left while the Checks tab on top is open
+    QWidget *ChecksTopPage = nullptr;      //top tab "Checks": run, filter, highlight
+    QHash<QString, QToolButton*> ChecksButtons;
+    bool ChecksShow[3] = {true, true, true};   //info, warnings, errors in the list
+    QTreeWidgetItem *ChecksGlowItem = nullptr; //message lit up in 3D
+    void BuildChecksTab();
+    void GlowCheckItem(QTreeWidgetItem *item);
     QWidget *RoRDisplayTab = nullptr;
     void UpdateRoRTabsVisible();
     QTreeWidget *RoRIssueTree = nullptr;

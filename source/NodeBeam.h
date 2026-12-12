@@ -533,6 +533,9 @@ public:
     /* Element lit up in 3D (Aircraft / Boat panel row): its line and nodes */
     int RoRGlowLine = -1;
     QStringList RoRGlowNodes;
+    /* How the glow nodes are drawn: 0 line (2 nodes) or outline (more),
+       1 the nodes only (Checks tab: nodes at the same position, ...) */
+    int RoRGlowShape = 0;
     QVector<int> SelectedCinecams;   //several cinecams (rect select, select all)
     bool CinecamSelected(int i) const
     { return (RoRSelectedKind == RoRCinecamKind && RoRSelectedIndex == i) || SelectedCinecams.contains(i); }
