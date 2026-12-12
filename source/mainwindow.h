@@ -396,6 +396,12 @@ private:
     void RoRAddPrompt();
     void FinishRoRAdd();
     void FillRoRWheelPanel(int index);
+    /* Wheels tab in RoR mode, like Drivetrain: wheel types and axles on top
+       (count or "+ add"), the wheels and axles as tables on the left */
+    QScrollArea *RoRWheelsView = nullptr;
+    QString WheelsHighlight;               //block marked on the left (wheels, axles, ...)
+    bool WheelsScrollTo = false;
+    void UpdateWheelsPanel();
     /* Top tabs to create further RoR elements (Drivetrain, Hydraulics, ...) */
     int RoRAddSpec = -1;                   //element type being added (RoRCreateSpecs), -1 = wheels/axles
     QList<QWidget*> RoRCreatePages;
