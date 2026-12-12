@@ -1200,10 +1200,22 @@ void GLWidget::DrawRoRVisuals()
         auto tex = NBPointer->RoRTextures.constFind(e.Info.Material.trimmed().toLower());
         const bool textured = o.Textures && tex != NBPointer->RoRTextures.constEnd() && !e.CabTexcoords.isEmpty();
         if(textured) BindRoRTexture(tex.value(), alpha);
+        /* Textured like in RoR: a triangle shows only its outer side (counter-
+           clockwise in the file), "backmesh" submeshes both sides. Without
+           texture both sides (see-through view of the shape). */
+        const GLboolean cullWas = glIsEnabled(GL_CULL_FACE);
+        for(int pass=0; pass<2; pass++)
+        {
+            const bool culled = textured && pass == 0;
+            if(culled) { glEnable(GL_CULL_FACE); glFrontFace(GL_CCW); glCullFace(GL_BACK); }
+            else glDisable(GL_CULL_FACE);
         glBegin(GL_TRIANGLES);
         for(int i=0; i<NBPointer->RoRCab.size(); i++)
         {
             const RoRCabTriangle &tri = NBPointer->RoRCab.at(i);
+            //untextured: one pass with everything; textured: front sides, then backmesh both sides
+            if(!textured && pass == 1) break;
+            if(textured && (pass == 1) != tri.BackMesh) continue;
             QVector3D v[3];
             if(!pos(tri.Node[0], v[0]) || !pos(tri.Node[1], v[1]) || !pos(tri.Node[2], v[2])) continue;
 
@@ -1223,6 +1235,8 @@ void GLWidget::DrawRoRVisuals()
             }
         }
         glEnd();
+        }
+        if(cullWas) glEnable(GL_CULL_FACE); else glDisable(GL_CULL_FACE);
         if(textured) UnbindRoRTexture();
         glDepthMask(GL_TRUE);
     }
