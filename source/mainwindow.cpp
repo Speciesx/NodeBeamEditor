@@ -1010,6 +1010,8 @@ void MainWindow::OpenRoRFile(const QString &fileName, const QString *text)
     //Open = start from an empty project (the old import mixed the file into the current one)
     on_actionNew_triggered();
     CurrentNodeBeam->JBEAM_temp.clear();
+    CurrentNodeBeam->RoRGlowLine = -1;
+    CurrentNodeBeam->RoRGlowNodes.clear();
     CurrentNodeBeam->ImportNBFile(fileName, text);
     setWindowTitle(EditorTitle + " - " + QFileInfo(fileName).fileName());
     LoadRoRMeshesUI();
@@ -1162,8 +1164,13 @@ void MainWindow::on_actionExport_to_Rigs_of_Rods_triggered()
         QRegularExpressionMatch m = QRegularExpression("\\*\\.(\\w+)").match(filter);
         if(m.hasMatch()) dialog.setDefaultSuffix(m.captured(1));
     });
+    //the folder of the loaded file (also for a new vehicle: its intended folder)
     if(QFileInfo(start).isDir()) dialog.setDirectory(start);
-    else dialog.selectFile(start);
+    else
+    {
+        dialog.setDirectory(QFileInfo(start).absolutePath());
+        dialog.selectFile(QFileInfo(start).fileName());
+    }
     if(dialog.exec() != QDialog::Accepted || dialog.selectedFiles().isEmpty()) return;
     QString fileName = dialog.selectedFiles().first();
 
@@ -2139,9 +2146,12 @@ void MainWindow::SaveProject()
 void MainWindow::on_actionSave_As_triggered()
 {
     const bool ror = !CurrentNodeBeam->RoRExtra.Info.SourceText.isEmpty();
+    //the folder of the loaded project, else of the loaded vehicle, else the last one
     QString start = AppSettings->appsett->value("last_project_dir").toString();
-    if(start.isEmpty() && ror) start = QFileInfo(CurrentNodeBeam->RoRExtra.Info.SourceFile).absolutePath();
-    if(ror && !CurrentNodeBeam->RoRExtra.Info.SourceFile.isEmpty())
+    if(!ProjectFile.isEmpty()) start = QFileInfo(ProjectFile).absolutePath();
+    else if(ror && !CurrentNodeBeam->RoRExtra.Info.SourceFile.isEmpty()) start = QFileInfo(CurrentNodeBeam->RoRExtra.Info.SourceFile).absolutePath();
+    if(!ProjectFile.isEmpty()) start += "/" + QFileInfo(ProjectFile).fileName();
+    else if(ror && !CurrentNodeBeam->RoRExtra.Info.SourceFile.isEmpty())
         start += "/" + QFileInfo(CurrentNodeBeam->RoRExtra.Info.SourceFile).completeBaseName() + ".rorproj";
     QString fileName = QFileDialog::getSaveFileName(this, tr("Save project as"), start,
         ror ? tr("RoR project (*.rorproj)") : tr("Editor file (*.beamproj);;All files (*.*)"));
@@ -4474,8 +4484,8 @@ void MainWindow::ShowRoRPage(int page)
     if(index < 0 || !ui->tabWidget->isTabVisible(index)) return;
     ui->tabWidget->setCurrentIndex(index);
     //Drivetrain, Aircraft, Boat on top: their panel stays (no tabs on the left)
-    QScrollArea *panel = LeftPanelOfTop(ui->EditorTab->currentWidget());
-    LeftStackWidget->setCurrentWidget(panel ? static_cast<QWidget*>(panel) : ui->tabWidget);
+    QWidget *panel = LeftPanelOfTop(ui->EditorTab->currentWidget());
+    LeftStackWidget->setCurrentWidget(panel ? panel : ui->tabWidget);
 }
 
 /* The RoR tabs are only shown while RoR data is loaded */
@@ -5455,15 +5465,23 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
     {
         if(!LeftStackWidget) return;
         QWidget *top = ui->EditorTab->currentWidget();
-        QScrollArea *panel = LeftPanelOfTop(top);
+        QWidget *panel = LeftPanelOfTop(top);
         if(panel)
         {
             LeftStackWidget->setCurrentWidget(panel);
             if(top == DrivetrainTopPage) UpdateRoREngine();
-            else UpdateListPanel(top == ListTopPages[0] ? 0 : 1);
+            else if(top == ListTopPages[0] || top == ListTopPages[1]) UpdateListPanel(top == ListTopPages[0] ? 0 : 1);
         }
+        if(top != ListTopPages[0] && top != ListTopPages[1] && CurrentNodeBeam->RoRGlowLine >= 0)
+        {
+            CurrentNodeBeam->RoRGlowLine = -1;
+            CurrentNodeBeam->RoRGlowNodes.clear();
+            RefreshGLViews();
+        }
+        if(panel) {}
         else if(LeftStackWidget->currentWidget() == RoREngineView || LeftStackWidget->currentWidget() == ListViews[0]
-                || LeftStackWidget->currentWidget() == ListViews[1]) LeftStackWidget->setCurrentWidget(ui->tabWidget);
+                || LeftStackWidget->currentWidget() == ListViews[1] || LeftStackWidget->currentWidget() == SectionLeftPage)
+            LeftStackWidget->setCurrentWidget(ui->tabWidget);
     });
     return page;
 }
@@ -6972,7 +6990,7 @@ void MainWindow::BuildSectionTabs()
     note->setWordWrap(true);
     lv->addWidget(note);
     lv->addStretch();
-    ui->tabWidget->addTab(SectionLeftPage, tr("Section"));
+    LeftStackWidget->addWidget(SectionLeftPage);   //shown while the Section tab is open (no tab of its own)
 
     /* Actions */
     auto refresh = [this]() { UpdateSectionUI(); RefreshGLViews(); };
@@ -7208,7 +7226,7 @@ void MainWindow::BuildSectionTabs()
         const bool on = ui->EditorTab->currentWidget() == SectionTopPage;
         if(on == Section.ToolActive) return;
         Section.ToolActive = on;
-        if(on) { ui->tabWidget->setCurrentWidget(SectionLeftPage); UpdateSectionUI(); }
+        if(on) UpdateSectionUI();
         RefreshGLViews();
     });
     UpdateSectionUI();
@@ -9190,6 +9208,19 @@ static QIcon ViewBarIcon(const QString &kind)
         p.drawPolygon(arrow);
         p.setBrush(Qt::NoBrush); pen(QColor(47, 127, 193), 2.5); p.drawEllipse(QPointF(30, 30), 6, 6);
     }
+    else if(kind == "home")
+    {
+        //view cube in the standard orientation
+        p.setBrush(QColor(220, 232, 244)); pen(QColor(40, 40, 40), 2);
+        QPolygonF top; top << QPointF(20, 6) << QPointF(34, 13) << QPointF(20, 20) << QPointF(6, 13);
+        p.drawPolygon(top);
+        p.setBrush(QColor(170, 196, 222));
+        QPolygonF l; l << QPointF(6, 13) << QPointF(20, 20) << QPointF(20, 35) << QPointF(6, 28);
+        p.drawPolygon(l);
+        p.setBrush(QColor(120, 160, 200));
+        QPolygonF r; r << QPointF(20, 20) << QPointF(34, 13) << QPointF(34, 28) << QPointF(20, 35);
+        p.drawPolygon(r);
+    }
     else
     {
         //plane: orange parallelogram, oriented a little like the axis
@@ -9214,6 +9245,20 @@ void MainWindow::BuildViewBar()
     WorkPlanes.RotateCenter = ini->value("work_planes/rotate_center", 1).toInt() == 0 ? 0 : 1;
     WorkPlanes.Symmetric = qBound(-1, ini->value("work_planes/symmetric", -1).toInt(), 2);
     WorkPlanes.Work = qBound(-1, ini->value("work_planes/work", -1).toInt(), 2);
+    for(int a=0; a<3; a++)
+    {
+        const QString k = QString("work_planes/blueprint_%1/").arg(WorkPlane::Name(a));
+        PlaneBlueprint &bp = WorkPlanes.Prints[a];
+        bp.File = ini->value(k + "file").toString();
+        bp.Show = ini->value(k + "show", true).toBool();
+        bp.Width = ini->value(k + "width", 4.0).toFloat();
+        bp.CenterH = ini->value(k + "center_h", 0.0).toFloat();
+        bp.CenterV = ini->value(k + "center_v", 0.0).toFloat();
+        bp.Opacity = ini->value(k + "opacity", 0.6).toFloat();
+        bp.Rotate = ini->value(k + "rotate", 0).toInt();
+        bp.Mirror = ini->value(k + "mirror", false).toBool();
+        if(!bp.File.isEmpty()) bp.Image = QImage(bp.File);
+    }
     for(int i=0; i<2; i++)
     {
         glWidgetViews[i]->Planes = &WorkPlanes;
@@ -9284,6 +9329,20 @@ void MainWindow::BuildViewBar()
         });
         QObject::connect(b, &QToolButton::customContextMenuRequested, this, [this, b, a](const QPoint &pos) { ShowPlaneMenu(a, b->mapToGlobal(pos)); });
     }
+    {
+        QFrame *sep2 = new QFrame;
+        sep2->setFrameShape(QFrame::VLine);
+        sep2->setStyleSheet("color: #c8c8c8;");
+        h->addSpacing(4);
+        h->addWidget(sep2);
+        h->addSpacing(4);
+        QToolButton *home = new QToolButton;
+        home->setIcon(ViewBarIcon("home"));
+        home->setIconSize(QSize(20, 20));
+        home->setToolTip(tr("Standard view: orientation, position and zoom as after loading"));
+        h->addWidget(home);
+        QObject::connect(home, &QToolButton::clicked, this, [this]() { for(int i=0; i<2; i++) glWidgetViews[i]->ResetView(); });
+    }
     ViewBarRefresh.append([this, centerButtons, planeButtons]()
     {
         centerButtons.at(WorkPlanes.RotateCenter == 0 ? 0 : 1)->setChecked(true);
@@ -9330,6 +9389,19 @@ void MainWindow::SaveWorkPlanes()
     ini->setValue("work_planes/rotate_center", WorkPlanes.RotateCenter);
     ini->setValue("work_planes/symmetric", WorkPlanes.Symmetric);
     ini->setValue("work_planes/work", WorkPlanes.Work);
+    for(int a=0; a<3; a++)
+    {
+        const QString k = QString("work_planes/blueprint_%1/").arg(WorkPlane::Name(a));
+        const PlaneBlueprint &bp = WorkPlanes.Prints[a];
+        ini->setValue(k + "file", bp.File);
+        ini->setValue(k + "show", bp.Show);
+        ini->setValue(k + "width", double(bp.Width));
+        ini->setValue(k + "center_h", double(bp.CenterH));
+        ini->setValue(k + "center_v", double(bp.CenterV));
+        ini->setValue(k + "opacity", double(bp.Opacity));
+        ini->setValue(k + "rotate", bp.Rotate);
+        ini->setValue(k + "mirror", bp.Mirror);
+    }
     for(auto &f : ViewBarRefresh) f();
 }
 
@@ -9360,6 +9432,15 @@ void MainWindow::ShowPlaneMenu(int a, const QPoint &global)
     work->setChecked(WorkPlanes.Work == a);
     menu.addSeparator();
     QAction *show = menu.addAction(WorkPlanes.Show[a] ? tr("Hide plane") : tr("Show plane"));
+    menu.addSeparator();
+    PlaneBlueprint &bp = WorkPlanes.Prints[a];
+    QAction *bpLoad = menu.addAction(bp.Image.isNull() ? tr("Blueprint picture ...") : tr("Other blueprint picture ..."));
+    QAction *bpAdjust = menu.addAction(tr("Blueprint size and position ..."));
+    QAction *bpShow = menu.addAction(tr("Show blueprint"));
+    bpShow->setCheckable(true);
+    bpShow->setChecked(bp.Show);
+    QAction *bpRemove = menu.addAction(tr("Remove blueprint"));
+    for(QAction *x : { bpAdjust, bpShow, bpRemove }) x->setEnabled(!bp.Image.isNull());
     menu.setToolTipsVisible(true);
     QAction *chosen = menu.exec(global);
     if(!chosen) return;
@@ -9428,6 +9509,110 @@ void MainWindow::ShowPlaneMenu(int a, const QPoint &global)
         SaveWorkPlanes();
         RefreshGLViews();
     }
+    else if(chosen == bpLoad)
+    {
+        const QString start = bp.File.isEmpty() ? AppSettings->appsett->value("last_blueprint_dir").toString() : QFileInfo(bp.File).absolutePath();
+        const QString file = QFileDialog::getOpenFileName(this, tr("Blueprint for plane %1").arg(name), start,
+                                                          tr("Pictures (*.png *.jpg *.jpeg *.bmp *.gif *.tga *.dds);;All files (*.*)"));
+        if(file.isEmpty()) return;
+        AppSettings->appsett->setValue("last_blueprint_dir", QFileInfo(file).absolutePath());
+        QImage img(file);
+        if(img.isNull()) { QMessageBox::warning(this, tr("Blueprint"), tr("Cannot read %1").arg(file)); return; }
+        const bool first = bp.Image.isNull();
+        bp.File = file;
+        bp.Image = img;
+        bp.Show = true;
+        if(first) BlueprintFit(a);
+        SaveWorkPlanes();
+        RefreshGLViews();
+        AdjustBlueprintDialog(a);
+    }
+    else if(chosen == bpAdjust) AdjustBlueprintDialog(a);
+    else if(chosen == bpShow) { bp.Show = bpShow->isChecked(); SaveWorkPlanes(); RefreshGLViews(); }
+    else if(chosen == bpRemove)
+    {
+        bp = PlaneBlueprint();
+        SaveWorkPlanes();
+        RefreshGLViews();
+    }
+}
+
+/* Blueprint as large as the vehicle along the plane's horizontal axis, centred on it */
+void MainWindow::BlueprintFit(int a)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    PlaneBlueprint &bp = WorkPlanes.Prints[a];
+    if(nb->Nodes.isEmpty()) return;
+    const int H = WorkPlane::HAxis(a), V = WorkPlane::VAxis(a);
+    QVector3D mn = WorkPlane::Pos(nb->Nodes.at(0)), mx = mn;
+    for(const Node &n : nb->Nodes) { const QVector3D p = WorkPlane::Pos(n); for(int k=0; k<3; k++) { mn[k] = qMin(mn[k], p[k]); mx[k] = qMax(mx[k], p[k]); } }
+    bp.Width = qMax(0.1f, mx[H] - mn[H]);
+    bp.CenterH = 0.5f*(mn[H] + mx[H]);
+    bp.CenterV = 0.5f*(mn[V] + mx[V]);
+}
+
+/* Size, position, look of a blueprint; the views follow every change */
+void MainWindow::AdjustBlueprintDialog(int a)
+{
+    PlaneBlueprint &bp = WorkPlanes.Prints[a];
+    if(bp.Image.isNull()) return;
+    const char *axis = "xyz";
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Blueprint in plane %1").arg(WorkPlane::Name(a)));
+    QFormLayout *f = new QFormLayout(&dialog);
+    QLabel *file = new QLabel(QFileInfo(bp.File).fileName() + QString("  (%1 x %2 px)").arg(bp.Image.width()).arg(bp.Image.height()));
+    file->setStyleSheet("color: #555;");
+    f->addRow(tr("Picture"), file);
+    auto spin = [&dialog](double v, double mn, double mx, double step, int dec, const QString &suffix)
+    {
+        QDoubleSpinBox *s = new QDoubleSpinBox(&dialog);
+        s->setRange(mn, mx); s->setDecimals(dec); s->setSingleStep(step); s->setValue(v); s->setSuffix(suffix);
+        s->setKeyboardTracking(false);
+        return s;
+    };
+    QDoubleSpinBox *width = spin(bp.Width, 0.01, 1000, 0.05, 3, " m");
+    QDoubleSpinBox *ch = spin(bp.CenterH, -1000, 1000, 0.05, 3, " m");
+    QDoubleSpinBox *cv = spin(bp.CenterV, -1000, 1000, 0.05, 3, " m");
+    QDoubleSpinBox *opacity = spin(bp.Opacity*100.0, 5, 100, 5, 0, " %");
+    QComboBox *rotate = new QComboBox(&dialog);
+    rotate->addItems(QStringList() << QString::fromUtf8("0\xC2\xB0") << QString::fromUtf8("90\xC2\xB0") << QString::fromUtf8("180\xC2\xB0") << QString::fromUtf8("270\xC2\xB0"));
+    rotate->setCurrentIndex((bp.Rotate/90) % 4);
+    QCheckBox *mirror = new QCheckBox(tr("Mirror"), &dialog);
+    mirror->setChecked(bp.Mirror);
+    f->addRow(tr("Width (along %1)").arg(QChar(axis[WorkPlane::HAxis(a)])), width);
+    f->addRow(tr("Centre %1").arg(QChar(axis[WorkPlane::HAxis(a)])), ch);
+    f->addRow(tr("Centre %1").arg(QChar(axis[WorkPlane::VAxis(a)])), cv);
+    f->addRow(tr("Opacity"), opacity);
+    f->addRow(tr("Rotate"), rotate);
+    f->addRow(QString(), mirror);
+    QPushButton *fit = new QPushButton(tr("Fit to the vehicle"));
+    fit->setToolTip(tr("As wide as the vehicle along %1, centred on it").arg(QChar(axis[WorkPlane::HAxis(a)])));
+    f->addRow(QString(), fit);
+    const PlaneBlueprint before = bp;
+    auto apply = [this, &bp, width, ch, cv, opacity, rotate, mirror]()
+    {
+        bp.Width = float(width->value()); bp.CenterH = float(ch->value()); bp.CenterV = float(cv->value());
+        bp.Opacity = float(opacity->value()/100.0); bp.Rotate = rotate->currentIndex()*90; bp.Mirror = mirror->isChecked();
+        RefreshGLViews();
+    };
+    for(QDoubleSpinBox *s : { width, ch, cv, opacity }) QObject::connect(s, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dialog, apply);
+    QObject::connect(rotate, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog, apply);
+    QObject::connect(mirror, &QCheckBox::toggled, &dialog, apply);
+    QObject::connect(fit, &QPushButton::clicked, &dialog, [this, a, &bp, width, ch, cv]()
+    {
+        BlueprintFit(a);
+        const QSignalBlocker b1(width), b2(ch), b3(cv);
+        width->setValue(bp.Width); ch->setValue(bp.CenterH); cv->setValue(bp.CenterV);
+        RefreshGLViews();
+    });
+    QDialogButtonBox *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    QObject::connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    f->addRow(box);
+    if(dialog.exec() == QDialog::Accepted) apply();
+    else bp = before;
+    SaveWorkPlanes();
+    RefreshGLViews();
 }
 
 /* ===== Vehicle type: which tabs ===== */
@@ -9494,8 +9679,8 @@ static const QVector<ListDef> &ListDefs(int which)
                                       "S (ruddervator right)", "T (ruddervator left)"};
         aircraft = {
             {"wings", "Wings", "Wings", "wing", "Lift", "wing", {"wings"},
-             {{"Nodes", 8, 0, 'n', {}, "", -1}, {"Control surface", 16, 120, 'c', surfaces, "", -1}, {"Ratio", 17, 42, 'e', {}, "", -1},
-              {"Min deg", 18, 42, 'e', {}, "", -1}, {"Max deg", 19, 42, 'e', {}, "", -1}, {"Airfoil", 20, 110, 't', {}, "", -1}}, -1, ""},
+             {{"Nodes", 8, 0, 'n', {}, "", -1}, {"Control surface", 16, 88, 'c', surfaces, "", -1}, {"Ratio", 17, 40, 'e', {}, "", -1},
+              {"Min deg", 18, 40, 'e', {}, "", -1}, {"Max deg", 19, 40, 'e', {}, "", -1}, {"Airfoil", 20, 84, 't', {}, "", -1}}, -1, ""},
             {"airbrakes", "Airbrakes", "Airbrakes", "airbrake", "Lift", "airbrake", {"airbrakes"},
              {{"Nodes", 4, 0, 'n', {}, "", -1}, {"Width", 7, 46, 'e', {}, "", -1}, {"Height", 8, 46, 'e', {}, "", -1}, {"Max deg", 9, 46, 'e', {}, "", -1}}, -1, ""},
             {"turboprops", "Turboprop", "Turboprops", "turboprop", "Propulsion", "turboprop", {"turboprops2", "turboprops"},
@@ -9549,10 +9734,11 @@ static int ListSpecIndex(const QString &tab, const QString &label)
     return -1;
 }
 
-QScrollArea *MainWindow::LeftPanelOfTop(QWidget *top) const
+QWidget *MainWindow::LeftPanelOfTop(QWidget *top) const
 {
     if(!top) return nullptr;
     if(top == DrivetrainTopPage) return RoREngineView;
+    if(top == SectionTopPage) return SectionLeftPage;
     for(int i=0; i<2; i++) if(top == ListTopPages[i]) return ListViews[i];
     return nullptr;
 }
@@ -9805,12 +9991,13 @@ void MainWindow::UpdateListPanel(int which)
             continue;
         }
         QGridLayout *g = new QGridLayout;
-        g->setHorizontalSpacing(4);
-        g->setVerticalSpacing(2);
+        g->setHorizontalSpacing(6);
+        g->setVerticalSpacing(3);
         if(!lines.isEmpty())
         {
             g->addWidget(new QLabel("<b>#</b>"), 0, 0);
-            for(int c=0; c<d.cols.size(); c++) g->addWidget(new QLabel("<b>" + tr(d.cols.at(c).header.toUtf8().constData()) + "</b>"), 0, c + 1);
+            for(int c=0; c<d.cols.size(); c++)
+                if(d.cols.at(c).kind != 'n') g->addWidget(new QLabel("<b>" + tr(d.cols.at(c).header.toUtf8().constData()) + "</b>"), 0, c + 2);
         }
         for(int r=0; r<lines.size(); r++)
         {
@@ -9819,7 +10006,10 @@ void MainWindow::UpdateListPanel(int which)
             const QStringList tok = RoRTokenize(nb->RoRLine(line)).tok;
             QToolButton *num = new QToolButton;
             num->setText(QString::number(r + 1));
-            num->setToolTip(tr("Select its nodes (line %1)").arg(line + 1));
+            num->setFixedSize(28, 24);
+            num->setCheckable(true);
+            num->setChecked(nb->RoRGlowLine == line);
+            num->setToolTip(tr("Light it up in 3D and select its nodes (line %1); click again: off").arg(line + 1));
             g->addWidget(num, r + 1, 0);
             int nodeCount = 0;
             for(int c=0; c<d.cols.size(); c++)
@@ -9827,12 +10017,10 @@ void MainWindow::UpdateListPanel(int which)
                 const ListCol &col = d.cols.at(c);
                 if(col.kind == 'n')
                 {
+                    //nodes: in the tooltip of the number (keeps the table narrow)
                     nodeCount = col.tok;
-                    const QStringList nodes = tok.mid(0, col.tok);
-                    QLabel *l = new QLabel(nodes.size() > 4 ? nodes.mid(0, 2).join(", ") + " ... " + nodes.last() : nodes.join(", "));
-                    l->setToolTip(nodes.join(", "));
-                    l->setStyleSheet("color: #555;");
-                    g->addWidget(l, r + 1, c + 1);
+                    num->setToolTip(tr("Nodes: %1\nClick: light it up in 3D and select its nodes (line %2); again: off")
+                                    .arg(tok.mid(0, col.tok).join(", ")).arg(line + 1));
                     continue;
                 }
                 const int k = (!col.altSection.isEmpty() && col.altSection == sec && col.altTok >= 0) ? col.altTok : col.tok;
@@ -9857,18 +10045,16 @@ void MainWindow::UpdateListPanel(int which)
                     int idx = -1;
                     for(int o=0; o<cb->count(); o++) if(cb->itemText(o).section(' ', 0, 0) == value) idx = o;
                     if(idx >= 0) cb->setCurrentIndex(idx); else cb->setEditText(value);
-                    cb->setMinimumWidth(col.width);
-                    cb->setMaximumWidth(col.width + 20);
+                    cb->setFixedSize(col.width + 24, 24);
                     auto apply = [cb, store]() { store(cb->currentText().section(' ', 0, 0)); };
                     QObject::connect(cb, QOverload<int>::of(&QComboBox::activated), cb, apply);
                     QObject::connect(cb->lineEdit(), &QLineEdit::editingFinished, cb, apply);
-                    g->addWidget(cb, r + 1, c + 1);
+                    g->addWidget(cb, r + 1, c + 2);
                 }
                 else
                 {
                     QLineEdit *le = new QLineEdit(value);
-                    le->setMinimumWidth(col.width);
-                    le->setMaximumWidth(col.width + 30);
+                    le->setFixedSize(col.width + 10, 24);
                     const bool number = col.kind == 'e';
                     QObject::connect(le, &QLineEdit::editingFinished, le, [le, value, number, store]()
                     {
@@ -9878,15 +10064,22 @@ void MainWindow::UpdateListPanel(int which)
                         if(number) t.toDouble(&ok);
                         if(!ok || !store(t)) le->setText(value);
                     });
-                    g->addWidget(le, r + 1, c + 1);
+                    g->addWidget(le, r + 1, c + 2);
                 }
             }
             //select the nodes of the row
             const QStringList nodes = tok.mid(0, nodeCount);
-            QObject::connect(num, &QToolButton::clicked, this, [this, nodes]()
+            QObject::connect(num, &QToolButton::clicked, this, [this, nodes, line, which]()
             {
                 NodeBeam *nb = CurrentNodeBeam;
+                //light it up in 3D (click again: off)
+                const bool off = nb->RoRGlowLine == line;
+                nb->RoRGlowLine = off ? -1 : line;
+                nb->RoRGlowNodes.clear();
+                if(!off) for(QString n : nodes) { if(n.startsWith('-')) n.remove(0, 1); nb->RoRGlowNodes << n; }
+                QTimer::singleShot(0, this, [this, which]() { UpdateListPanel(which); });
                 nb->SelectedNodes.clear();
+                if(off) { UpdateSelection(); RefreshGLViews(); return; }
                 for(QString n : nodes)
                 {
                     if(n.startsWith('-')) n.remove(0, 1);
@@ -9897,15 +10090,18 @@ void MainWindow::UpdateListPanel(int which)
             });
             QToolButton *del = new QToolButton;
             del->setText(QString::fromUtf8("\xC3\x97"));   //multiplication sign
+            del->setFixedSize(24, 24);
             del->setToolTip(tr("Remove this line (Undo: Ctrl+Z)"));
-            g->addWidget(del, r + 1, d.cols.size() + 1);
+            g->addWidget(del, r + 1, 1);   //next to the number: always in view
             QObject::connect(del, &QToolButton::clicked, this, [this, line]()
             {
+                CurrentNodeBeam->RoRGlowLine = -1;
+                CurrentNodeBeam->RoRGlowNodes.clear();
                 CurrentNodeBeam->RoRRemoveLines(QVector<int>() << line);
                 QTimer::singleShot(0, this, [this]() { UpdateRoRAll(); RefreshGLViews(); UndoCheckpoint(); });
             });
         }
-        g->setColumnStretch(d.cols.size() + 2, 1);
+        g->setColumnStretch(d.cols.size() + 3, 1);
         bl->addLayout(g);
         QHBoxLayout *ab = new QHBoxLayout;
         const RoRCreateSpec spec = RoRCreateSpecs().value(ListSpecIndex(tab, d.spec));
@@ -9924,13 +10120,30 @@ void MainWindow::UpdateListPanel(int which)
     }
     v->addStretch();
     view->setWidget(page);
+    //wide enough for the tables (the splitter gives the left side that much)
+    const int need = qMin(page->sizeHint().width() + view->verticalScrollBar()->sizeHint().width() + 12, 760);
+    QTimer::singleShot(0, this, [this, need]()
+    {
+        QSplitter *splitter = qobject_cast<QSplitter*>(ui->frame->parentWidget());
+        if(!splitter || splitter->count() < 2) return;
+        QList<int> sizes = splitter->sizes();
+        const int total = sizes.at(0) + sizes.at(1);
+        const int want = qMin(need, total*55/100);
+        if(sizes.at(0) >= want) return;
+        splitter->setSizes(QList<int>() << want << total - want);
+    });
     view->verticalScrollBar()->setValue(scroll);
     const char *prop = which == 0 ? "listScroll0" : "listScroll1";
     if(property(prop).toBool() && marked)
     {
         setProperty(prop, false);
         QPointer<QFrame> box = marked;
-        QTimer::singleShot(0, this, [view, box]() { if(box) view->ensureWidgetVisible(box, 0, 12); });
+        QTimer::singleShot(0, this, [view, box]()
+        {
+            if(!box) return;
+            view->ensureWidgetVisible(box, 0, 12);
+            view->horizontalScrollBar()->setValue(0);   //only up/down
+        });
     }
 }
 

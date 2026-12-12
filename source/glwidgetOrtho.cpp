@@ -607,6 +607,7 @@ void GLWidgetOrtho::paintGL()
     glRotatef(yRot / 16.0, 0.0, 1.0, 0.0);
     glRotatef(zRot / 16.0, 0.0, 0.0, 1.0);
     if(blueprint_file[textureid].length()>0) DrawBlueprint();
+    WorkPlane::DrawBlueprints(this, Planes);   //pictures in the construction planes
     draw();
     glEnable(GL_BLEND);
     glEnable(GL_MULTISAMPLE);

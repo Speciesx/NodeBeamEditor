@@ -333,7 +333,7 @@ private:
     QWidget *BuildListTopPage(int which);
     void UpdateListPanel(int which);
     void ShowListBlock(int which, const QString &key);
-    QScrollArea *LeftPanelOfTop(QWidget *top) const;   //panel shown on the left for a top tab (nullptr: none)
+    QWidget *LeftPanelOfTop(QWidget *top) const;       //panel shown on the left for a top tab (nullptr: none)
     void LoadRoRMeshesUI();
     void EditRoRMeshFolders();
     QVector<std::function<void()>> RoRDisplayRefresh; //update the Display page from the options
@@ -432,6 +432,8 @@ private:
     void BuildViewBar();
     void ShowPlaneMenu(int axis, const QPoint &global);
     void SaveWorkPlanes();
+    void BlueprintFit(int axis);               //blueprint as large as the vehicle
+    void AdjustBlueprintDialog(int axis);      //size, position, opacity, rotation
     void UpdateSectionUI();
     bool SectionPicked(int node);
     /* Projects and files */

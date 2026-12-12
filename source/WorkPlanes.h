@@ -8,7 +8,22 @@
 #include <QVector3D>
 #include <QHash>
 #include <QStringList>
+#include <QImage>
+#include <QGLWidget>
 #include "NodeBeam.h"
+
+/* Picture lying in a construction plane (side, front, top view drawing) */
+struct PlaneBlueprint
+{
+    QString File;
+    QImage Image;
+    bool Show = true;
+    float Width = 4.0f;              //m, along the plane's horizontal axis
+    float CenterH = 0.0f, CenterV = 0.0f;
+    float Opacity = 0.6f;
+    int Rotate = 0;                  //0, 90, 180, 270 degrees
+    bool Mirror = false;
+};
 
 struct WorkPlaneState
 {
@@ -17,11 +32,75 @@ struct WorkPlaneState
     int Symmetric = -1;      //plane for "create symmetric" (-1: off)
     int Work = -1;           //work plane: nodes added in a view looking at it lie in it (-1: off)
     int RotateCenter = 1;    //0: origin, 1: point under the mouse
+    PlaneBlueprint Prints[3];
 };
 
 namespace WorkPlane
 {
 inline const char *Name(int a) { return a == 0 ? "X" : a == 1 ? "Y" : "Z"; }
+
+/* Horizontal and vertical axis of a plane for pictures (z is up):
+   X plane: y, z; Y plane: x, z; Z plane: x, y */
+inline int HAxis(int a) { return a == 0 ? 1 : 0; }
+inline int VAxis(int a) { return a == 2 ? 1 : 2; }
+
+/* Corners of a blueprint (bottom left, bottom right, top right, top left) */
+inline bool BlueprintCorners(const WorkPlaneState &P, int a, QVector3D c[4], QPointF t[4])
+{
+    const PlaneBlueprint &bp = P.Prints[a];
+    if(bp.Image.isNull() || bp.Image.width() <= 0) return false;
+    const bool swap = (bp.Rotate/90) % 2 == 1;
+    const float aspect = swap ? float(bp.Image.width())/bp.Image.height() : float(bp.Image.height())/bp.Image.width();
+    const float w = bp.Width*0.5f, h = bp.Width*aspect*0.5f;
+    const int H = HAxis(a), V = VAxis(a);
+    const float dh[4] = { -w, w, w, -w }, dv[4] = { -h, -h, h, h };
+    QPointF base[4] = { QPointF(0, 0), QPointF(1, 0), QPointF(1, 1), QPointF(0, 1) };
+    if(bp.Mirror) for(QPointF &b : base) b.setX(1.0 - b.x());
+    const int k = (bp.Rotate/90) % 4;
+    for(int i=0; i<4; i++)
+    {
+        QVector3D p;
+        p[a] = P.Offset[a];
+        p[H] = bp.CenterH + dh[i];
+        p[V] = bp.CenterV + dv[i];
+        c[i] = p;
+        t[i] = base[(i + k) % 4];
+    }
+    return true;
+}
+
+/* Draw the blueprints of the planes (before the vehicle, behind it) */
+inline void DrawBlueprints(QGLWidget *w, const WorkPlaneState *P)
+{
+    if(!P) return;
+    for(int a=0; a<3; a++)
+    {
+        const PlaneBlueprint &bp = P->Prints[a];
+        if(!bp.Show || bp.Image.isNull()) continue;
+        QVector3D c[4]; QPointF t[4];
+        if(!BlueprintCorners(*P, a, c, t)) continue;
+        const GLboolean lighting = glIsEnabled(GL_LIGHTING), cull = glIsEnabled(GL_CULL_FACE), tex = glIsEnabled(GL_TEXTURE_2D);
+        glDisable(GL_LIGHTING);
+        glDisable(GL_CULL_FACE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+        const GLuint id = w->bindTexture(bp.Image, GL_TEXTURE_2D, GL_RGBA,
+                                         QGLContext::LinearFilteringBindOption | QGLContext::InvertedYBindOption | QGLContext::MipmapBindOption);
+        glEnable(GL_TEXTURE_2D);
+        glBindTexture(GL_TEXTURE_2D, id);
+        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+        glColor4f(1.0f, 1.0f, 1.0f, bp.Opacity);
+        glBegin(GL_QUADS);
+        for(int i=0; i<4; i++) { glTexCoord2f(float(t[i].x()), float(t[i].y())); glVertex3f(c[i].x(), c[i].y(), c[i].z()); }
+        glEnd();
+        glBindTexture(GL_TEXTURE_2D, 0);
+        if(!tex) glDisable(GL_TEXTURE_2D);
+        glDepthMask(GL_TRUE);
+        if(lighting) glEnable(GL_LIGHTING);
+        if(cull) glEnable(GL_CULL_FACE);
+    }
+}
 
 inline QVector3D Pos(const Node &n) { return QVector3D(n.locX, n.locY, n.locZ); }
 inline void SetPos(Node &n, const QVector3D &p) { n.locX = p.x(); n.locY = p.y(); n.locZ = p.z(); }

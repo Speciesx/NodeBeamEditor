@@ -903,6 +903,11 @@ void GLWidget::initializeGL()
 
 void GLWidget::paintGL()
 {
+    if(ProjectionDirty)
+    {
+        ProjectionDirty = false;
+        resizeGL(qRound(width()*devicePixelRatioF()), qRound(height()*devicePixelRatioF()));
+    }
     /* Set background color */
     glClearColor(backgroundcolor.at(0), backgroundcolor.at(1), backgroundcolor.at(2), backgroundcolor.at(3));
 
@@ -937,6 +942,7 @@ void GLWidget::paintGL()
     glTranslatef(ViewOffsetX, ViewOffsetY, ViewOffsetZ); //Move 3D view around
     glEnable(GL_MULTISAMPLE);
     SectionClip(true);
+    WorkPlane::DrawBlueprints(this, Planes);   //pictures in the construction planes, behind the vehicle
     draw(); //draw nodes, beams, wheels, lines
     SectionClip(false);
     DrawSections();
@@ -1385,6 +1391,50 @@ void GLWidget::DrawRoRVisuals()
                 glDisable(GL_LINE_STIPPLE);
             }
         }
+    }
+
+    /* Element lit up from the Aircraft / Boat panel: in front of everything */
+    if(NBPointer->RoRGlowLine >= 0)
+    {
+        const GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+        const QVector3D glow(1.0f, 0.82f, 0.15f);
+        bool surface = false;
+        for(const RoRWing &w : e.Wings)
+        {
+            if(w.Line != NBPointer->RoRGlowLine) continue;
+            QVector3D n[8];
+            bool ok = true;
+            for(int k=0; k<8; k++) if(!pos(w.Node[k], n[k])) ok = false;
+            if(!ok) break;
+            const QVector3D A = (n[0]+n[2])*0.5f, B = (n[1]+n[3])*0.5f, D = (n[4]+n[6])*0.5f, C = (n[5]+n[7])*0.5f;
+            glColor4f(glow.x(), glow.y(), glow.z(), 0.45f);
+            glBegin(GL_QUADS); RoRVertex(A); RoRVertex(B); RoRVertex(C); RoRVertex(D); glEnd();
+            glLineWidth(4.0f);
+            glColor4f(glow.x(), glow.y(), glow.z(), 1.0f);
+            glBegin(GL_LINE_LOOP); RoRVertex(A); RoRVertex(B); RoRVertex(C); RoRVertex(D); glEnd();
+            surface = true;
+        }
+        QVector<QVector3D> pts;
+        for(const QString &name : NBPointer->RoRGlowNodes) { QVector3D p; if(pos(name, p)) pts << p; }
+        if(!surface && pts.size() >= 2)
+        {
+            glLineWidth(4.0f);
+            glColor4f(glow.x(), glow.y(), glow.z(), 1.0f);
+            glBegin(pts.size() > 2 ? GL_LINE_LOOP : GL_LINES);
+            for(const QVector3D &p : pts) RoRVertex(p);
+            glEnd();
+        }
+        glPointSize(10.0f);
+        glColor4f(glow.x(), glow.y(), glow.z(), 1.0f);
+        glBegin(GL_POINTS);
+        for(const QVector3D &p : pts) RoRVertex(p);
+        glEnd();
+        glPointSize(1.0f);
+        glLineWidth(1.0f);
+        glDepthMask(GL_TRUE);
+        if(depth) glEnable(GL_DEPTH_TEST);
     }
 
     /* Propellers: disc from the blade nodes, blades, thrust arrow */
@@ -4630,11 +4680,30 @@ void GLWidget::DrawSection2D()
     if(own.isEmpty()) return;
     const QVector4D b = own.first();
     const QVector3D n = b.toVector3D();
-    /* Axes of the 2D view: up is the world's up (z; y for a horizontal cut),
-       right so that the view is not mirrored (looking against the normal) */
-    const QVector3D worldUp = qAbs(n.z()) > 0.9f ? QVector3D(0, 1, 0) : QVector3D(0, 0, 1);
-    QVector3D v = (worldUp - n*QVector3D::dotProduct(worldUp, n)).normalized();
-    QVector3D u = QVector3D::crossProduct(v, n).normalized();
+    /* Axes of the 2D view: like the 3D view (the camera's right and up
+       projected into the plane), so it shows the cut as seen on the screen.
+       Looking along the plane: up is the world's up, not mirrored. */
+    QVector3D u, v;
+    {
+        QMatrix4x4 modelview, projection;
+        GetViewMatrices(&modelview, &projection);
+        const QVector3D camRight(modelview(0, 0), modelview(0, 1), modelview(0, 2));
+        const QVector3D camUp(modelview(1, 0), modelview(1, 1), modelview(1, 2));
+        u = camRight - n*QVector3D::dotProduct(camRight, n);
+        if(u.length() > 0.25f)
+        {
+            u.normalize();
+            v = camUp - n*QVector3D::dotProduct(camUp, n) - u*QVector3D::dotProduct(camUp, u);
+            if(v.length() < 1e-3f) v = QVector3D::crossProduct(n, u);
+            v.normalize();
+        }
+        else
+        {
+            const QVector3D worldUp = qAbs(n.z()) > 0.9f ? QVector3D(0, 1, 0) : QVector3D(0, 0, 1);
+            v = (worldUp - n*QVector3D::dotProduct(worldUp, n)).normalized();
+            u = QVector3D::crossProduct(v, n).normalized();
+        }
+    }
     const QVector<QVector3D> pts = SectionCutPoints(NBPointer, *Sections, b);
     //beams lying in the plane (both nodes within 1 cm)
     QVector<QPair<QVector3D,QVector3D>> inPlane;
@@ -5359,4 +5428,20 @@ int GLWidget::PlaneAt(const QPoint &pos)
         if(inside) { bestT = t; best = k; }
     }
     return best;
+}
+
+/* The orientation, position and zoom the view has after loading */
+void GLWidget::ResetView()
+{
+    dRot = 4510;
+    zRot = 3600;
+    yRot = dRot*(zRot/5760);
+    xRot = dRot*(1-(zRot/5760));
+    ViewOffsetX = ViewOffsetY = ViewOffsetZ = 0;
+    ZoomFactor = 1.0f;
+    RotatePivotValid = RotatePivotShow = false;
+    //projection with the new zoom: when drawn next (a view never shown has no GL yet)
+    ProjectionDirty = true;
+    emit zRotationChanged(zRot);
+    if(isVisible()) updateGL();
 }

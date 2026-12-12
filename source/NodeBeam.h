@@ -527,6 +527,9 @@ public:
     //selected RoR element (shared by all views)
     int RoRSelectedKind = 0;
     int RoRSelectedIndex = -1;
+    /* Element lit up in 3D (Aircraft / Boat panel row): its line and nodes */
+    int RoRGlowLine = -1;
+    QStringList RoRGlowNodes;
     QVector<int> SelectedCinecams;   //several cinecams (rect select, select all)
     bool CinecamSelected(int i) const
     { return (RoRSelectedKind == RoRCinecamKind && RoRSelectedIndex == i) || SelectedCinecams.contains(i); }
