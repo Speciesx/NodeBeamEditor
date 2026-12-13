@@ -2818,7 +2818,7 @@ QTabWidget::tab-bar {
   </action>
   <action name="actionRigs_of_Rods_Wiki">
    <property name="text">
-    <string>Rigs of Rods wiki</string>
+    <string>Rigs of Rods documentation</string>
    </property>
   </action>
   <action name="actionBeamNG_Wiki">

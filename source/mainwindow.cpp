@@ -671,11 +671,12 @@ MainWindow::MainWindow(QWidget *parent) :
     RoRInfoView = new QTextBrowser(this);
     RoRInfoView->hide();
 
-    //Vehicle: first tab, the general values of the file
+    //Vehicle: tab on top, the general values of the file in the panel on the left
     RoRVehicleView = new QScrollArea;
     RoRVehicleView->setWidgetResizable(true);
     RoRVehicleView->setFrameShape(QFrame::NoFrame);
-    ui->tabWidget->insertTab(0, RoRVehicleView, tr("Vehicle"));
+    LeftStackWidget->addWidget(RoRVehicleView);
+    BuildVehicleTopPage();
 
     //Display settings in the top tool row
     QScrollArea *displayScroll = new QScrollArea;
@@ -705,6 +706,7 @@ MainWindow::MainWindow(QWidget *parent) :
     }
     BuildStructureTab();
     BuildAlignPanel();
+    SortTopTabs();
     ui->spinBox_grids->setSuffix(" cm");
     ui->spinBox_grids->setToolTip(tr("Grid size: fine grid of the views and step of Snap to grid"));
     QObject::connect(ui->spinBox_grids, QOverload<int>::of(&QSpinBox::valueChanged), this, [this]() { GridSizeChanged(); });
@@ -728,6 +730,10 @@ MainWindow::MainWindow(QWidget *parent) :
     QObject::connect(rorChecksAction, &QAction::triggered, this, [this]() { ShowRoRPage(1); });
     QAction *rorViewAction = ui->menuView->addAction(tr("RoR display options"));
     QObject::connect(rorViewAction, &QAction::triggered, this, [this]() { ShowRoRViewOptions(); });
+    /* No View menu: its entries only open tabs and panels, which the tabs on
+       top do. The actions stay in the window, so their shortcuts still work. */
+    for(QAction *a : ui->menuView->actions()) addAction(a);
+    ui->menuView->menuAction()->setVisible(false);
 
     //Swap editor axises for RoR if necessary
     if(AppSettings->readsetting("editor_mode")=="2")
@@ -3156,6 +3162,14 @@ void MainWindow::PointerSelectClicked()
 /* A node or beam was clicked in the 3D view (Select tool or Move tool).
    mode 0 = replace the selection, 1 = add, 2 = toggle. A beam also selects
    its two nodes, so it can be moved with the move arrows right away. */
+/* Item of a node (column 0) or beam (column 4) in the lists, not a group row */
+static QTreeWidgetItem *findTreeItem(QTreeWidget *tree, int column, int id)
+{
+    for(QTreeWidgetItemIterator it(tree); *it; ++it)
+        if((*it)->text(2) != "Group" && (*it)->text(column).toInt() == id && !(*it)->text(column).isEmpty()) return *it;
+    return nullptr;
+}
+
 void MainWindow::Picked3D(int node, int beam, int kind, int index, int mode)
 {
     NodeBeam *nb = CurrentNodeBeam;
@@ -3239,10 +3253,15 @@ void MainWindow::Picked3D(int node, int beam, int kind, int index, int mode)
         {
             RefreshLock = 1;
             ui->treeWidget->setCurrentItem(item, 0, QItemSelectionModel::ClearAndSelect);
-            ui->treeWidget->scrollToItem(item);
             RefreshLock = 0;
         }
         showPage(ui->treeWidget);
+        //the list may just have been shown: scroll and repaint once it has its size
+        QTimer::singleShot(0, this, [this, node]()
+        {
+            if(QTreeWidgetItem *item = findTreeItem(ui->treeWidget, 0, node)) ui->treeWidget->scrollToItem(item);
+            ui->treeWidget->viewport()->update();
+        });
         ui->statusBar->showMessage(tr("Node %1").arg(nb->Nodes.at(node).NodeName), 4000);
     }
     else if(beam >= 0 && beam < nb->Beams.size())
@@ -3264,11 +3283,15 @@ void MainWindow::Picked3D(int node, int beam, int kind, int index, int mode)
         {
             const QList<int> keep = nb->SelectedBeams.toList();
             ui->treeWidget_2->setCurrentItem(item, 0, QItemSelectionModel::ClearAndSelect);
-            ui->treeWidget_2->scrollToItem(item);
             nb->SelectedBeams = QVector<int>::fromList(keep); //the list handler only knows the clicked beam
             nb->ActiveBeam = beam;
         }
         showPage(ui->treeWidget_2);
+        QTimer::singleShot(0, this, [this, beam]()
+        {
+            if(QTreeWidgetItem *item = findTreeItem(ui->treeWidget_2, 4, beam)) ui->treeWidget_2->scrollToItem(item);
+            ui->treeWidget_2->viewport()->update();
+        });
         QString n1Name = (n1 >= 0 && n1 < nb->Nodes.size()) ? nb->Nodes.at(n1).NodeName : nb->Beams.at(beam).Node1Name;
         QString n2Name = (n2 >= 0 && n2 < nb->Nodes.size()) ? nb->Nodes.at(n2).NodeName : nb->Beams.at(beam).Node2Name;
         ui->statusBar->showMessage(tr("Beam %1 - %2").arg(n1Name, n2Name), 4000);
@@ -3285,6 +3308,8 @@ void MainWindow::Picked3D(int node, int beam, int kind, int index, int mode)
     nb->SelectedNodes2 = nb->SelectedNodes;
     nb->Editing3D_CalculateSelectionCenter();
     RefreshGLViews();
+    //and once more after the panel on the left has switched (else the views showed it only after scrolling)
+    QTimer::singleShot(0, this, [this]() { RefreshGLViews(); });
 }
 
 /* Get's called when rectangle selection is used and the selected
@@ -3855,7 +3880,7 @@ void MainWindow::on_toolButton_27_clicked()
 
 void MainWindow::on_actionRigs_of_Rods_Wiki_triggered()
 {
-    QString wiki = "http://www.rigsofrods.com/wiki/pages/Main_Page";
+    QString wiki = "https://docs.rigsofrods.org";
     QDesktopServices::openUrl(QUrl(wiki));
 }
 
@@ -4498,6 +4523,12 @@ void MainWindow::ShowRoRPage(int page)
         return;
     }
     if(page == 4) { ShowDrivetrainBlock(QString()); return; }
+    if(page == 2)   //Vehicle: tab on top with its values on the left
+    {
+        const int index = ui->EditorTab->indexOf(VehicleTopPage);
+        if(index >= 0 && ui->EditorTab->isTabVisible(index)) ui->EditorTab->setCurrentIndex(index);
+        return;
+    }
     if(page == 1)   //Checks: tab on top with the list on the left
     {
         const int index = ui->EditorTab->indexOf(ChecksTopPage);
@@ -4536,7 +4567,7 @@ void MainWindow::UpdateRoRTabsVisible()
         if(!show && ui->EditorTab->currentIndex() == t) ui->EditorTab->setCurrentIndex(0);
         ui->EditorTab->setTabVisible(t, show);
     }
-    for(QWidget *w : { RoRDisplayTab, PhysicsTopPage, ChecksTopPage })
+    for(QWidget *w : { RoRDisplayTab, PhysicsTopPage, ChecksTopPage, VehicleTopPage })
     {
         int top = w ? ui->EditorTab->indexOf(w) : -1;
         if(top < 0) continue;
@@ -5651,6 +5682,7 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
             if(top == DrivetrainTopPage) UpdateRoREngine();
             else if(ListIndexOfTop(top) >= 0) UpdateListPanel(ListIndexOfTop(top));
             else if(panel == RoRWheelsView) UpdateWheelsPanel();
+            else if(panel == RoRVehicleView) UpdateRoRVehicle();
         }
         //what was lit up belongs to the tab it was clicked in
         if(CurrentNodeBeam->RoRGlowLine >= 0 || !CurrentNodeBeam->RoRGlowNodes.isEmpty())
@@ -5666,7 +5698,8 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
         for(int i=0; i<ListTabCount; i++) if(ListViews[i] && LeftStackWidget->currentWidget() == ListViews[i]) listShown = true;
         if(panel) {}
         else if(LeftStackWidget->currentWidget() == RoREngineView || listShown || LeftStackWidget->currentWidget() == SectionLeftPage
-                || LeftStackWidget->currentWidget() == RoRChecksPage || LeftStackWidget->currentWidget() == RoRWheelsView)
+                || LeftStackWidget->currentWidget() == RoRChecksPage || LeftStackWidget->currentWidget() == RoRWheelsView
+                || LeftStackWidget->currentWidget() == RoRVehicleView)
             LeftStackWidget->setCurrentWidget(ui->tabWidget);
     });
     return page;
@@ -6461,9 +6494,12 @@ static QIcon RoRCreateIcon(const QString &name)
 {
     static const QHash<QString, QString> icons = {
         {"engine", "r 6 10 20 16;p 26 14 30 14 30 22 26 22;p 10 10 10 6 18 6 18 10;l 12 18 20 18"},
-        {"turbo", "c 18 18 11;l 18 18 24 12;l 18 18 10 20;l 18 18 20 26"},
-        {"abs", "c 18 18 12;p 11 23 14 13 17 23;p 20 13 20 23"},
-        {"tc", "c 18 18 12;l 10 14 18 14;l 14 14 14 24;p 27 14 23 14 23 22 27 22"},
+        //turbo: turbine wheel in its housing with the outlet
+        {"turbo", "c 15 18 11;c 15 18 2.5;l 15 15.5 15 9;l 17.2 16.8 22.8 13.5;l 17.2 19.2 22.8 22.5;l 15 20.5 15 27;l 12.8 19.2 7.2 22.5;l 12.8 16.8 7.2 13.5;l 26 13 33 13;l 33 13 33 23;l 33 23 26 23"},
+        //ABS: the warning light (letters in a circle between two brackets)
+        {"abs", "c 18 18 10;a 2 6 12 24 110 140;a 22 6 12 24 -70 140;t 18 18 7 ABS"},
+        //traction control: car with skid lines under the wheels
+        {"tc", "p 8 15 11 9 25 9 28 15;r 6 15 24 7;c 11 24 2.5;c 25 24 2.5;p 9 34 12 31 9 28;p 25 34 28 31 25 28"},
         {"cruise", "p 6 24 9 15 18 12 27 15 30 24;l 18 24 23 15"},
         {"limit", "c 18 18 12;l 12 18 24 18"},
         {"slope", "p 4 28 32 12 32 28 4 28;c 16 20 3"},
@@ -6473,7 +6509,8 @@ static QIcon RoRCreateIcon(const QString &name)
         {"v_truck", "r 3 10 18 12;p 21 14 28 14 33 19 33 22 21 22;c 9 25 3;c 27 25 3"},
         {"v_trailer", "r 8 9 25 12;l 2 17 8 17;c 15 24 3;c 25 24 3"},
         {"v_boat", "p 3 21 33 21 28 28 8 28 3 21;l 18 21 18 5;p 18 6 28 18 18 18"},
-        {"v_airplane", "l 3 18 33 18;l 16 18 10 28;l 16 18 10 8;l 31 18 34 12;l 31 18 34 24"},
+        //airplane seen from above: fuselage, wings, tail
+        {"v_airplane", "p 18 2 20 5 20 13 34 20 34 23 20 20 20 28 25 31 25 33 18 31 11 33 11 31 16 28 16 20 2 23 2 20 16 13 16 5 18 2"},
         {"v_train", "r 6 5 24 18;l 6 15 30 15;c 12 19 1;c 24 19 1;l 11 25 8 29;l 25 25 28 29"},
         {"v_load", "p 6 12 18 6 30 12 30 25 18 31 6 25 6 12;p 6 12 18 18 30 12;l 18 18 18 31"},
         {"v_fixed", "r 9 4 4 26;p 13 6 31 6 27 11;l 27 11 27 19;r 23 19 8 5;l 4 30 18 30"},
@@ -6586,6 +6623,18 @@ static QIcon RoRCreateIcon(const QString &name)
         if(t.at(0) == "c" && v.size() >= 3) p.drawEllipse(QPointF(v[0], v[1]), v[2], v[2]);
         else if(t.at(0) == "l" && v.size() >= 4) p.drawLine(QPointF(v[0], v[1]), QPointF(v[2], v[3]));
         else if(t.at(0) == "r" && v.size() >= 4) p.drawRect(QRectF(v[0], v[1], v[2], v[3]));
+        //a x y w h start span: arc in its box, angles in degrees
+        else if(t.at(0) == "a" && v.size() >= 6) p.drawArc(QRectF(v[0], v[1], v[2], v[3]), int(v[4]*16), int(v[5]*16));
+        //t x y size text: text centred on x, y
+        else if(t.at(0) == "t" && t.size() >= 5)
+        {
+            QFont f = p.font();
+            f.setPixelSize(int(t.at(3).toDouble()));
+            f.setBold(true);
+            p.setFont(f);
+            const double x = t.at(1).toDouble(), y = t.at(2).toDouble();
+            p.drawText(QRectF(x - 16, y - 8, 32, 16), Qt::AlignCenter, t.mid(4).join(' '));
+        }
         else if(t.at(0) == "p" && v.size() >= 4)
         {
             QPolygonF poly;
@@ -7708,7 +7757,114 @@ void MainWindow::UpdateSectionUI()
         .arg(tr("Cut meshes")).arg(bounds.isEmpty() ? 0 : Section.CutMeshCount));
 }
 
-/* Left tab "Vehicle": the general values of the RoR file */
+/* Top tab "Vehicle" (like Drivetrain): what the file is, its size and
+   where it lies; the values themselves are in the panel on the left */
+void MainWindow::BuildVehicleTopPage()
+{
+    VehicleTopPage = new QWidget;
+    QHBoxLayout *row = new QHBoxLayout(VehicleTopPage);
+    row->setContentsMargins(6, 4, 6, 0);
+    row->setSpacing(10);
+    auto group = [row](const QString &title, QWidget *content)
+    {
+        QVBoxLayout *g = new QVBoxLayout;
+        g->setSpacing(1);
+        g->addWidget(content, 1);
+        QLabel *t = new QLabel(title);
+        t->setAlignment(Qt::AlignCenter);
+        t->setStyleSheet("color: #555; border-top: 1px solid #d6d6d6;");
+        g->addWidget(t);
+        row->addLayout(g);
+        QFrame *sep = new QFrame;
+        sep->setFrameShape(QFrame::VLine);
+        sep->setFrameShadow(QFrame::Sunken);
+        row->addWidget(sep);
+    };
+    QLabel *name = new QLabel;
+    name->setMinimumWidth(220);
+    QLabel *size = new QLabel;
+    size->setMinimumWidth(260);
+    QWidget *fileBox = new QWidget;
+    QVBoxLayout *fl = new QVBoxLayout(fileBox);
+    fl->setContentsMargins(0, 0, 0, 0);
+    QLabel *file = new QLabel;
+    file->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    QPushButton *folder = new QPushButton(tr("Open folder"));
+    folder->setToolTip(tr("Show the folder of the file"));
+    fl->addWidget(file);
+    QHBoxLayout *fb = new QHBoxLayout;
+    fb->addWidget(folder);
+    fb->addStretch();
+    fl->addLayout(fb);
+    group(tr("Vehicle"), name);
+    group(tr("Size"), size);
+    group(tr("File"), fileBox);
+    row->addStretch();
+    QObject::connect(folder, &QPushButton::clicked, this, [this]()
+    {
+        const QString src = CurrentNodeBeam->RoRExtra.Info.SourceFile;
+        if(!src.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(src).absolutePath()));
+    });
+    RoRDisplayRefresh.append([this, name, size, file, folder]()
+    {
+        NodeBeam *nb = CurrentNodeBeam;
+        const RoRExtras &e = nb->RoRExtra;
+        const bool open = !e.Info.WorkText.isEmpty();
+        const QString type = RoRVehicleType();
+        QString title;   //the first line of the file is the vehicle's name
+        for(const QString &l : e.Info.WorkText.split('\n')) if(!l.trimmed().isEmpty()) { title = l.trimmed(); break; }
+        if(title.isEmpty()) title = QFileInfo(e.Info.SourceFile).completeBaseName();
+        name->setText(open ? QString("<span style='font-size:13pt'><b>%1</b></span><br>%2")
+                                 .arg(title.toHtmlEscaped(), tr("Type: %1").arg(type.isEmpty() ? QString("truck") : type))
+                           : tr("No vehicle open"));
+        size->setText(open ? tr("%1 nodes, %2 beams<br>%3 wheels, %4 skin triangles<br>dry mass %5 kg, cargo %6 kg")
+                                 .arg(nb->Nodes.size()).arg(nb->Beams.size()).arg(e.Wheels.size()).arg(nb->RoRCab.size())
+                                 .arg(QString::number(e.Info.DryMass, 'f', 0), QString::number(e.Info.CargoMass, 'f', 0))
+                           : QString());
+        file->setText(open ? QFileInfo(e.Info.SourceFile).fileName().toHtmlEscaped() + "<br><span style='color:#777'>"
+                                 + QDir::toNativeSeparators(QFileInfo(e.Info.SourceFile).absolutePath()).toHtmlEscaped() + "</span>"
+                           : QString());
+        folder->setEnabled(open && !e.Info.SourceFile.isEmpty());
+    });
+    ui->EditorTab->insertTab(0, VehicleTopPage, tr("Vehicle"));
+}
+
+/* Order of the tabs on top: the vehicle, its structure, then the parts
+   from the ground up (wheels, drive, hydraulics, aircraft/boat parts,
+   hooks, lights, cameras, meshes), then the tools (section, physics,
+   checks, display). Tabs not named here (BeamNG) keep their order after. */
+void MainWindow::SortTopTabs()
+{
+    QList<QWidget*> order;
+    auto add = [&order](QWidget *w) { if(w && !order.contains(w)) order << w; };
+    auto create = [this](const QString &tab) -> QWidget*
+    {
+        for(QWidget *p : RoRCreatePages) if(p->property("rorTab").toString() == tab) return p;
+        return nullptr;
+    };
+    add(VehicleTopPage);
+    add(ui->tab);
+    add(ui->tab_4);
+    add(DrivetrainTopPage ? DrivetrainTopPage : create("Drivetrain"));
+    for(const QString &t : {"Hydraulics", "Aircraft", "Boat", "Hooks & Ropes", "Lights & Sounds", "Cameras", "Meshes"}) add(create(t));
+    add(SectionTopPage);
+    add(PhysicsTopPage);
+    add(ChecksTopPage);
+    add(RoRDisplayTab);
+    QTabBar *bar = ui->EditorTab->tabBar();
+    QWidget *current = ui->EditorTab->currentWidget();
+    int to = 0;
+    for(QWidget *w : order)
+    {
+        const int from = ui->EditorTab->indexOf(w);
+        if(from < 0) continue;
+        if(from != to) bar->moveTab(from, to);
+        to++;
+    }
+    if(current) ui->EditorTab->setCurrentWidget(current);
+}
+
+/* Panel of the Vehicle tab: the general values of the RoR file */
 void MainWindow::UpdateRoRVehicle()
 {
     if(!RoRVehicleView) return;
@@ -9574,6 +9730,19 @@ static QIcon ViewBarIcon(const QString &kind)
         p.drawPolygon(arrow);
         p.setBrush(Qt::NoBrush); pen(QColor(47, 127, 193), 2.5); p.drawEllipse(QPointF(30, 30), 6, 6);
     }
+    else if(kind == "views")
+    {
+        //eye over a small cube: choose the direction of view
+        p.setBrush(QColor(220, 232, 244)); pen(QColor(40, 40, 40), 2);
+        p.drawRect(QRectF(16, 16, 18, 18));
+        p.setBrush(Qt::NoBrush);
+        pen(QColor(47, 127, 193), 2.5);
+        QPainterPath eye;
+        eye.moveTo(3, 12); eye.quadTo(12, 2, 21, 12); eye.quadTo(12, 22, 3, 12);
+        p.drawPath(eye);
+        p.setBrush(QColor(47, 127, 193)); p.drawEllipse(QPointF(12, 12), 2.5, 2.5);
+        pen(QColor(40, 40, 40), 2); p.drawLine(QPointF(29, 4), QPointF(36, 4)); p.drawLine(QPointF(36, 4), QPointF(32.5, 8));
+    }
     else if(kind == "home")
     {
         //view cube in the standard orientation
@@ -9723,6 +9892,28 @@ void MainWindow::BuildViewBar()
         home->setToolTip(tr("Standard view: orientation, position and zoom as after loading"));
         h->addWidget(home);
         QObject::connect(home, &QToolButton::clicked, this, [this]() { for(int i=0; i<2; i++) glWidgetViews[i]->ResetView(); });
+        //fixed views: front, back, left, right, top, bottom
+        QToolButton *views = new QToolButton;
+        views->setIcon(ViewBarIcon("views"));
+        views->setIconSize(QSize(20, 20));
+        views->setToolTip(tr("View from the front, back, side, top or bottom"));
+        views->setPopupMode(QToolButton::InstantPopup);
+        views->setStyleSheet("QToolButton::menu-indicator { image: none; width: 0; }");
+        QMenu *menu = new QMenu(views);
+        struct V { const char *name; int tilt, heading; };
+        /* tilt 270 degrees: looking level; heading turns about the vertical axis.
+           Editor axes of a RoR vehicle: front towards -Y, left towards +X, up +Z */
+        const V list[] = { {"Front", 270*16, 0}, {"Back", 270*16, 180*16}, {"Left", 270*16, 270*16},
+                           {"Right", 270*16, 90*16}, {"Top", 0, 180*16}, {"Bottom", 180*16, 0} };
+        for(const V &d : list)
+        {
+            const int tilt = d.tilt, heading = d.heading;
+            menu->addAction(tr(d.name), this, [this, tilt, heading]() { for(int i=0; i<2; i++) glWidgetViews[i]->SetViewDirection(tilt, heading); });
+        }
+        menu->addSeparator();
+        menu->addAction(ViewBarIcon("home"), tr("Standard view"), this, [this]() { for(int i=0; i<2; i++) glWidgetViews[i]->ResetView(); });
+        views->setMenu(menu);
+        h->addWidget(views);
     }
     ViewBarRefresh.append([this, centerButtons, planeButtons]()
     {
@@ -10252,6 +10443,7 @@ QWidget *MainWindow::LeftPanelOfTop(QWidget *top) const
     if(top == DrivetrainTopPage) return RoREngineView;
     if(top == SectionTopPage) return SectionLeftPage;
     if(top == ChecksTopPage) return RoRChecksPage;
+    if(top == VehicleTopPage) return RoRVehicleView;
     if(top == ui->tab_4 && RoRMode) return RoRWheelsView;   //Wheels in RoR mode
     const int list = ListIndexOfTop(top);
     if(list >= 0) return ListViews[list];
@@ -11290,6 +11482,9 @@ void MainWindow::ShowStartPage(bool on)
     if(!on && StartPageShown) ui->EditorTab->setCurrentIndex(0);   //a new / opened vehicle starts on Nodes
     StartPage->setVisible(on);
     StartPageShown = on;
+    //nothing open: no Edit menu (nothing to work on), no mode marker
+    ui->menuEdit->menuAction()->setVisible(!on);
+    if(RoRModeChip) RoRModeChip->setVisible(!on && RoRMode);
     if(!on) StartPageLeft = true;
     if(!on)
     {

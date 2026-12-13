@@ -183,6 +183,7 @@ public:
     int OverlayTop = 10;                     //top of the 2D section window (below the view bar)
     int PlaneAt(const QPoint &pos);          //visible plane under the mouse (-1: none)
     void ResetView();                        //orientation, position and zoom as after loading
+    void SetViewDirection(int tilt, int heading);   //fixed view (front, top, ...): angles in 1/16 degree, centred, zoom kept
     bool ProjectionDirty = false;            //zoom changed: projection before the next drawing
 
 public slots:

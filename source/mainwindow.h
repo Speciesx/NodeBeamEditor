@@ -417,7 +417,10 @@ private:
     void StartRoRCreate(int spec);
     void FinishRoRCreate();
     /* Left tab "Vehicle": globals, title, fileinfo, author, ... */
-    QScrollArea *RoRVehicleView = nullptr;
+    QScrollArea *RoRVehicleView = nullptr;   //panel on the left while the Vehicle tab on top is open
+    QWidget *VehicleTopPage = nullptr;       //top tab "Vehicle": name, type, size, file
+    void BuildVehicleTopPage();
+    void SortTopTabs();
     /* Tab "Section": cut the 3D views (planes, slab, box) */
     SectionState Section;
 

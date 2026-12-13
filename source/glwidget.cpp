@@ -5478,6 +5478,20 @@ int GLWidget::PlaneAt(const QPoint &pos)
 }
 
 /* The orientation, position and zoom the view has after loading */
+void GLWidget::SetViewDirection(int tilt, int heading)
+{
+    qNormalizeAngle(tilt);
+    qNormalizeAngle(heading);
+    dRot = tilt;
+    zRot = heading;
+    xRot = dRot;
+    yRot = 0;
+    ViewOffsetX = ViewOffsetY = ViewOffsetZ = 0;
+    RotatePivotValid = RotatePivotShow = false;
+    emit zRotationChanged(zRot);
+    if(isVisible()) updateGL();
+}
+
 void GLWidget::ResetView()
 {
     dRot = 4510;
