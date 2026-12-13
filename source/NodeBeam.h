@@ -226,9 +226,37 @@ struct RoRCinecam
     QString Node[8];
 };
 
+/* A set_beam_defaults line of a Rigs of Rods file: the beams after it use
+   its values (spring, damp, deform, break, diameter, material, plastic) */
+struct RoRBeamDefaults
+{
+    QString Args, OrigArgs;              //values as written (OrigArgs: as in the file, empty: new)
+    bool Deleted = false;
+};
+
+/* What RoR knows of a beam besides its nodes. Kept apart from the beams
+   (they are read again from the JBEAM text), by the beam's nodes. */
+struct RoRBeamAttr
+{
+    QString Props;                       //fields after the nodes: options, extension break limit
+    int Block = 0;                       //set_beam_defaults block (RoRInfo::BeamDefaults)
+};
+inline QString RoRBeamKey(const QString &a, const QString &b) { return a < b ? a + "\n" + b : b + "\n" + a; }
+
+/* Fields of a RoR beam after the nodes: options, extension break limit */
+inline QStringList RoRBeamFields(const QString &properties)
+{
+    QStringList f;
+    for(const QString &p : properties.split(',')) f << p.trimmed();
+    while(!f.isEmpty() && f.last().isEmpty()) f.removeLast();
+    return f;
+}
+
 /* General information from a Rigs of Rods file */
 struct RoRInfo
 {
+    QVector <RoRBeamDefaults> BeamDefaults;   //[0]: before the first set_beam_defaults (RoR defaults)
+    QHash <QString, QVector<RoRBeamAttr>> BeamAttrs;   //by RoRBeamKey, in file order
     QString FileInfo, Description, Material;
     QStringList Authors;
     float DryMass = 0.0f, CargoMass = 0.0f;
@@ -503,6 +531,13 @@ public:
     void ParseRoRText(const QString &text, bool structure);
     int CurrentRoRLine = -1;
     bool ParsingStructure = true;
+    int RoRParseBlock = 0;               //set_beam_defaults block of the beams being read
+    int RoRNewBeamBlock = 0;             //block of beams added in the editor
+    int RoRBeamBlock(int block) const;   //a block that exists (deleted ones: the one before)
+    RoRBeamAttr *RoRAttrOf(int beam, bool create = false);   //RoR fields of a beam (nullptr: none, e.g. typed in the text)
+    QVector<const RoRBeamAttr*> RoRAttrList() const;          //the same for all beams at once
+    QString RoRBeamStateText() const;    //blocks and fields (undo)
+    void SetRoRBeamStateText(const QString &text);
 
     /* Editing the RoR text: each element knows its line in WorkText.
        After a change the RoR elements are parsed again. */

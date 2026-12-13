@@ -952,6 +952,7 @@ void GLWidget::paintGL()
     WorkPlane::DrawBlueprints(this, Planes, true, true);    //or over it
     DrawSections();
     DrawPrintHandles();
+    DrawSupportBeams();
     DrawWorkPlanes();
 
     //Adjust the world matrix for 3D reference mesh
@@ -5832,6 +5833,55 @@ void GLWidget::DrawPrintHandles()
     glLineWidth(1.0f);
     glPointSize(1.0f);
     glEnable(GL_DEPTH_TEST);
+    if(lighting) glEnable(GL_LIGHTING);
+    if(tex) glEnable(GL_TEXTURE_2D);
+}
+
+/* RoR support beams: violet dashes over the beam; the selected ones show
+   their extension break limit and the length at which they break */
+void GLWidget::DrawSupportBeams()
+{
+    if(!NBPointer || NBPointer->RoRExtra.Info.BeamAttrs.isEmpty()) return;
+    const QVector<const RoRBeamAttr*> attrs = NBPointer->RoRAttrList();
+    const GLboolean lighting = glIsEnabled(GL_LIGHTING), tex = glIsEnabled(GL_TEXTURE_2D);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    glEnable(GL_LINE_STIPPLE);
+    glLineStipple(int(qMax(1.0, devicePixelRatioF()*2)), 0x0F0F);
+    glLineWidth(3.0f*devicePixelRatioF());
+    glDepthFunc(GL_LEQUAL);
+    glColor4f(0.78f, 0.49f, 1.0f, 1.0f);
+    struct Label { QVector3D at; QString text; };
+    QVector<Label> labels;
+    glBegin(GL_LINES);
+    for(int i=0; i<NBPointer->Beams.size() && i<attrs.size(); i++)
+    {
+        if(!attrs.at(i)) continue;
+        const QStringList f = RoRBeamFields(attrs.at(i)->Props);
+        if(f.isEmpty() || !f.first().contains('s')) continue;
+        const Beam &b = NBPointer->Beams.at(i);
+        if(b.Node1GlobalID < 0 || b.Node2GlobalID < 0 || b.Node1GlobalID >= NBPointer->Nodes.size() || b.Node2GlobalID >= NBPointer->Nodes.size()) continue;
+        const Node &n1 = NBPointer->Nodes.at(b.Node1GlobalID), &n2 = NBPointer->Nodes.at(b.Node2GlobalID);
+        const QVector3D p1(n1.locX, n1.locY, n1.locZ), p2(n2.locX, n2.locY, n2.locZ);
+        glVertex3f(p1.x(), p1.y(), p1.z());
+        glVertex3f(p2.x(), p2.y(), p2.z());
+        if(NBPointer->SelectedBeams.contains(i))
+        {
+            const float limit = f.size() > 1 && f.at(1).toFloat() > 0.0f ? f.at(1).toFloat() : 4.0f;
+            const QString l = f.size() > 1 && f.at(1).toFloat() > 0.0f ? f.at(1) : tr("4 (default)");
+            labels.append({ (p1 + p2)*0.5f, tr("s  limit %1  (breaks at %2 m)").arg(l).arg((p2 - p1).length()*limit, 0, 'f', 2) });
+        }
+    }
+    glEnd();
+    glDisable(GL_LINE_STIPPLE);
+    glDepthFunc(GL_LESS);
+    glLineWidth(1.0f);
+    glColor3f(0.88f, 0.72f, 1.0f);
+    for(const Label &l : labels)
+    {
+        QPointF sp; float z;
+        if(ProjectToScreen(l.at, sp, z) && z < 1.0f) renderText(int(sp.x()) + 8, int(sp.y()) - 6, l.text, QFont("Arial", 10, QFont::Bold));
+    }
     if(lighting) glEnable(GL_LIGHTING);
     if(tex) glEnable(GL_TEXTURE_2D);
 }

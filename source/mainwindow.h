@@ -457,6 +457,18 @@ private:
     void ShowPlaneMenu(int axis, const QPoint &global);
     void SaveWorkPlanes();
     void BlueprintFit(int slot);               //blueprint as large as the vehicle
+    /* Structure tab, RoR mode: beam options and set_beam_defaults instead of
+       the BeamNG group / arguments / organize */
+    QList<QWidget*> BeamNGBeamTools, RoRBeamTools;
+    QToolButton *RoRBeamChip[4] = {};
+    QLabel *RoRBeamOptTitle = nullptr;
+    class QDoubleSpinBox *RoRSupportLimit = nullptr;
+    class QComboBox *RoRBeamDefCombo = nullptr;
+    QString RoRBeamToolsSig;
+    void UpdateRoRBeamTools(bool force = false);
+    void ApplyRoRBeamChip(int chip);
+    void RoRBeamDefaultsDialog();
+    void RoRBeamsChanged();
     /* Top tab "Blueprints": all pictures, their size, position and look */
     QWidget *BlueprintsTopPage = nullptr, *BlueprintsLeftPage = nullptr;
     QListWidget *BlueprintList = nullptr;

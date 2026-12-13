@@ -49,6 +49,7 @@
 #include <QPainter>
 #include <QScrollArea>
 #include <QHeaderView>
+#include <QTableWidget>
 #include <QSignalBlocker>
 #include <QSet>
 #include <QKeyEvent>
@@ -1328,7 +1329,11 @@ void MainWindow::on_treeWidget_2_itemSelectionChanged()
         {
         ui->lineEdit_6->setText(CurrentNodeBeam->Beams[ui->treeWidget_2->currentItem()->text(4).toInt()].Node1Name);
         ui->lineEdit_7->setText(CurrentNodeBeam->Beams[ui->treeWidget_2->currentItem()->text(4).toInt()].Node2Name);
-        ui->lineEdit_8->setText(CurrentNodeBeam->Beams[ui->treeWidget_2->currentItem()->text(4).toInt()].Properties);
+        {
+            const int bi = ui->treeWidget_2->currentItem()->text(4).toInt();
+            const RoRBeamAttr *ra = RoRMode ? CurrentNodeBeam->RoRAttrOf(bi) : nullptr;   //RoR: options, limit
+            ui->lineEdit_8->setText(ra ? ra->Props : CurrentNodeBeam->Beams[bi].Properties);
+        }
         CurrentNodeBeam->ActiveBeam = ui->treeWidget_2->currentItem()->text(4).toInt();
 
         //For testing purposes, line where's beam information...
@@ -1461,6 +1466,7 @@ void MainWindow::MainNodeBeamUpdated()
 
     /* Refresh beams tree widget */
     i3=0;
+    const QVector<const RoRBeamAttr*> rorAttrs = RoRMode ? CurrentNodeBeam->RoRAttrList() : QVector<const RoRBeamAttr*>();
     ui->treeWidget_2->clear();
     for(int i2=0; i2<CurrentNodeBeam->BeamGroups.size(); i2++)
     {
@@ -1477,6 +1483,13 @@ void MainWindow::MainNodeBeamUpdated()
             QString CurrentLine = CurrentNodeBeam->Beams[i3].Node1Name;
             CurrentLine.append(", ");
             CurrentLine.append(CurrentNodeBeam->Beams[i3].Node2Name);
+            //RoR: options, limit and beam defaults block
+            if(i3 < rorAttrs.size() && rorAttrs.at(i3))
+            {
+                const RoRBeamAttr *a = rorAttrs.at(i3);
+                if(!a->Props.isEmpty()) CurrentLine += "   [" + a->Props + "]";
+                if(a->Block > 0) CurrentLine += QString("   #%1").arg(a->Block);
+            }
             item->setText(0,CurrentLine);
             item->setText(3, QString::number(CurrentNodeBeam->Beams[i3].BeamGroupID));
             item->setText(4,QString::number(i3));
@@ -6179,6 +6192,9 @@ void MainWindow::SetRoRMode(bool on)
     RoRMode = on;
     const bool beamng = !on;
     ui->toolButton_19->setVisible(beamng);                 //hubwheels
+    for(QWidget *w : BeamNGBeamTools) w->setVisible(beamng);   //group, arguments, organize (JBEAM)
+    for(QWidget *w : RoRBeamTools) w->setVisible(on);          //beam options, set_beam_defaults
+    if(on) UpdateRoRBeamTools(true);
     if(RoRWheelPanel) RoRWheelPanel->setVisible(on);
     if(LeftStackWidget && RoRWheelsView && ui->EditorTab->currentWidget() == ui->tab_4)
     {
@@ -6647,6 +6663,7 @@ static QIcon RoRCreateIcon(const QString &name)
         {"bpplane", "p 4 26 14 12 32 12 22 26 4 26;l 11 19 25 19;p 14 16 11 19 14 22;p 22 16 25 19 22 22"},
         {"bpaxis", "p 4 26 14 12 32 12 22 26 4 26;l 18 33 18 3;p 14 7 18 3 22 7;p 14 29 18 33 22 29"},
         {"bprot", "p 26 11 21 7 14 7 9 12 8 20 12 27 20 29 27 24 28 18;p 26 5 26 12 19 12"},
+        {"bdefs", "r 4 4 24 26;l 9 11 23 11;l 9 17 23 17;l 9 23 17 23;c 27 26 6;l 27 22 27 30;l 23 26 31 26"},
         {"chigh", "c 18 18 5;l 18 3 18 9;l 18 27 18 33;l 3 18 9 18;l 27 18 33 18;l 8 8 12 12;l 28 28 24 24;l 28 8 24 12;l 8 28 12 24"},
         {"spicker", "c 15 15 9;l 22 22 31 31;c 15 15 2"},
         {"sorg", "c 7 8 2;c 7 18 2;c 7 28 2;l 12 8 30 8;l 12 18 26 18;l 12 28 30 28"},
@@ -7086,8 +7103,10 @@ void MainWindow::BuildStructureTab()
     place(ui->toolButton_8, tr("Single"), tr("Add single beams: click two nodes"));
     place(ui->toolButton_9, tr("Chain"), tr("Add beams in a chain: each click connects to the last node"));
     place(ui->toolButton_10, tr("Delete"), tr("Delete the selected beams"));
+    const int beamToolsX = x;
     {
         QLabel *gl = new QLabel(tr("Group"), tab);
+        BeamNGBeamTools << gl << ui->comboBox << ui->toolButton_12 << ui->toolButton_11 << ui->toolButton_36;
         gl->setStyleSheet("color: #555;");
         gl->setGeometry(x, 0, 120, 18);
         gl->show();
@@ -7104,6 +7123,112 @@ void MainWindow::BuildStructureTab()
         x += 120 + gap;
     }
     place(ui->toolButton_11, tr("Options"), tr("Options (arguments) of the selected beams"));
+    const int beamngEnd = x;
+    {
+        //RoR mode: options of the selected beams and their set_beam_defaults block
+        x = beamToolsX;
+        QFrame *opt = new QFrame(tab);
+        opt->setObjectName("rorBeamOpt");
+        opt->setStyleSheet("QFrame#rorBeamOpt { border: 1px solid #d0a060; border-radius: 4px; background: #fffaf2; }");
+        opt->setGeometry(x, 0, 172, bh);
+        QVBoxLayout *ov = new QVBoxLayout(opt);
+        ov->setContentsMargins(5, 2, 5, 3);
+        ov->setSpacing(2);
+        RoRBeamOptTitle = new QLabel(opt);
+        RoRBeamOptTitle->setStyleSheet("border: none; background: transparent;");
+        ov->addWidget(RoRBeamOptTitle);
+        QHBoxLayout *chips = new QHBoxLayout;
+        chips->setSpacing(2);
+        const char *chipText[] = { QT_TR_NOOP("normal"), "i", "r", "s" };
+        const char *chipTip[] = { QT_TR_NOOP("Normal beam (no rope, no support)"), QT_TR_NOOP("i: invisible"),
+                                  QT_TR_NOOP("r: rope, pulls only"), QT_TR_NOOP("s: support beam, pushes only; breaks when extended beyond its limit") };
+        for(int c=0; c<4; c++)
+        {
+            QToolButton *b = new QToolButton(opt);
+            b->setCheckable(true);
+            b->setToolButtonStyle(Qt::ToolButtonTextOnly);
+            b->setToolTip(tr(chipTip[c]));
+            b->setProperty("chipText", tr(chipText[c]));
+            b->setStyleSheet("QToolButton { border: 1px solid #bdbdbd; border-radius: 3px; background: white; padding: 1px 4px; }"
+                             "QToolButton:checked { border: 1px solid #2f7fc1; background: #dbe9f6; }");
+            QObject::connect(b, &QToolButton::clicked, this, [this, c]() { ApplyRoRBeamChip(c); });
+            RoRBeamChip[c] = b;
+            chips->addWidget(b);
+        }
+        chips->addStretch();
+        ov->addLayout(chips);
+        QHBoxLayout *lim = new QHBoxLayout;
+        QLabel *ll = new QLabel(tr("s: limit"), opt);
+        ll->setStyleSheet("border: none; background: transparent;");
+        ll->setToolTip(tr("Extension break limit of support beams: times the spawn length (RoR default 4)"));
+        RoRSupportLimit = new QDoubleSpinBox(opt);
+        RoRSupportLimit->setRange(0.0, 1000.0);
+        RoRSupportLimit->setDecimals(2);
+        RoRSupportLimit->setSingleStep(0.5);
+        RoRSupportLimit->setSpecialValueText(tr("default (4)"));
+        RoRSupportLimit->setKeyboardTracking(false);
+        RoRSupportLimit->setToolTip(ll->toolTip());
+        lim->addWidget(ll);
+        lim->addWidget(RoRSupportLimit, 1);
+        ov->addLayout(lim);
+        QObject::connect(RoRSupportLimit, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double v)
+        {
+            NodeBeam *nb = CurrentNodeBeam;
+            int n = 0;
+            for(int i : nb->SelectedBeams)
+            {
+                RoRBeamAttr *a = nb->RoRAttrOf(i, true);
+                if(!a) continue;
+                QStringList f = RoRBeamFields(a->Props);
+                if(f.isEmpty() || !f.first().contains('s')) continue;
+                while(f.size() < 2) f << QString();
+                f[1] = v > 0.0 ? QString::number(v, 'g', 6) : QString();
+                while(!f.isEmpty() && f.last().isEmpty()) f.removeLast();
+                a->Props = f.join(", ");
+                n++;
+            }
+            if(n) RoRBeamsChanged();
+        });
+        x += 172 + gap;
+        QFrame *defs = new QFrame(tab);
+        defs->setObjectName("rorBeamDefs");
+        defs->setStyleSheet("QFrame#rorBeamDefs { border: 1px solid #d0a060; border-radius: 4px; background: #fffaf2; }");
+        defs->setGeometry(x, 0, 170, bh);
+        QVBoxLayout *dv = new QVBoxLayout(defs);
+        dv->setContentsMargins(5, 2, 5, 3);
+        dv->setSpacing(2);
+        QLabel *dt = new QLabel("<b style='color:#8a4a00'>" + tr("Beam defaults") + "</b>", defs);
+        dt->setStyleSheet("border: none; background: transparent;");
+        dv->addWidget(dt);
+        RoRBeamDefCombo = new QComboBox(defs);
+        RoRBeamDefCombo->setToolTip(tr("set_beam_defaults of new beams"));
+        dv->addWidget(RoRBeamDefCombo);
+        QPushButton *assign = new QPushButton(tr("Assign to selection"), defs);
+        assign->setToolTip(tr("Put the selected beams under these beam defaults"));
+        dv->addWidget(assign);
+        QObject::connect(RoRBeamDefCombo, QOverload<int>::of(&QComboBox::activated), this, [this](int)
+        {
+            CurrentNodeBeam->RoRNewBeamBlock = RoRBeamDefCombo->currentData().toInt();
+        });
+        QObject::connect(assign, &QPushButton::clicked, this, [this]()
+        {
+            NodeBeam *nb = CurrentNodeBeam;
+            const int b = RoRBeamDefCombo->currentData().toInt();
+            for(int i : nb->SelectedBeams) if(RoRBeamAttr *a = nb->RoRAttrOf(i, true)) a->Block = b;
+            if(!nb->SelectedBeams.isEmpty()) RoRBeamsChanged();
+            statusBar()->showMessage(tr("%n beam(s) under beam defaults #%1", nullptr, nb->SelectedBeams.size()).arg(b), 6000);
+        });
+        x += 170 + gap;
+        QToolButton *defsButton = new QToolButton;
+        defsButton->setIcon(RoRCreateIcon("bdefs"));
+        place(defsButton, tr("Defaults"), tr("The set_beam_defaults of the vehicle: values, new, delete"));
+        QObject::connect(defsButton, &QToolButton::clicked, this, [this]() { RoRBeamDefaultsDialog(); });
+        RoRBeamTools << opt << defs << defsButton;
+        x = qMax(x, beamngEnd);
+        QTimer *poll = new QTimer(this);   //the selection changes in the views: counts follow
+        QObject::connect(poll, &QTimer::timeout, this, [this]() { UpdateRoRBeamTools(); });
+        poll->start(400);
+    }
     endGroup(tr("Beams"));
     //Transform
     place(ui->toolButton_2, tr("Move"));
@@ -8627,7 +8752,8 @@ QStringList MainWindow::UndoTakeSnapshot()
     QStringList snapshot;
     for(int i=0; i<JBEAMwidgets.size(); i++) snapshot.append(JBEAMwidgets.at(i)->toPlainText());
     //the RoR text (edited RoR elements) as last entry
-    snapshot.append(QString("\x01RoR\x01") + CurrentNodeBeam->RoRExtra.Info.WorkText);
+    snapshot.append(QString("\x01RoR\x01") + CurrentNodeBeam->RoRExtra.Info.WorkText
+                    + QString("\x01RoRBeams\x01") + CurrentNodeBeam->RoRBeamStateText());
     return snapshot;
 }
 
@@ -8681,7 +8807,13 @@ void MainWindow::UndoRestore(const QStringList &snapshot)
     UndoCurrent = snapshot;
     if(!snapshot.isEmpty() && snapshot.last().startsWith(QString("\x01RoR\x01")))
     {
-        const QString work = snapshot.last().mid(5);
+        QString work = snapshot.last().mid(5);
+        const int beams = work.indexOf(QString("\x01RoRBeams\x01"));
+        if(beams >= 0)
+        {
+            CurrentNodeBeam->SetRoRBeamStateText(work.mid(beams + 10));   //beam options, beam defaults
+            work.truncate(beams);
+        }
         if(work != CurrentNodeBeam->RoRExtra.Info.WorkText)
         {
             CurrentNodeBeam->RoRExtra.Info.WorkText = work;
@@ -12042,4 +12174,247 @@ void MainWindow::BuildBlueprintsTab()
         RefreshGLViews();
     });
     UpdateBlueprintsUI();
+}
+
+/* ===== Structure tab, RoR mode: beam options and beam defaults ===== */
+
+static QString RoRBeamDefsShort(const QString &args)
+{
+    const QStringList f = RoRBeamFields(args);
+    QStringList v;
+    for(int k=0; k<qMin(2, f.size()); k++) v << f.at(k);
+    return v.join(" / ");
+}
+
+/* Counts of the options in the selection, the blocks in the list */
+void MainWindow::UpdateRoRBeamTools(bool force)
+{
+    if(!RoRMode || !RoRBeamOptTitle || RoRBeamTools.isEmpty()) return;
+    if(!force && ui->EditorTab->currentWidget() != ui->tab) return;
+    NodeBeam *nb = CurrentNodeBeam;
+    const QVector<const RoRBeamAttr*> attrs = nb->RoRAttrList();
+    int count[4] = {0, 0, 0, 0}, sel = 0;
+    QString limit;
+    bool sameLimit = true, anyS = false;
+    for(int i : nb->SelectedBeams)
+    {
+        if(i < 0 || i >= attrs.size()) continue;
+        sel++;
+        const QStringList f = attrs.at(i) ? RoRBeamFields(attrs.at(i)->Props) : QStringList();
+        const QString o = f.isEmpty() ? QString() : f.first();
+        if(o.contains('r')) count[2]++;
+        else if(o.contains('s')) count[3]++;
+        else count[0]++;
+        if(o.contains('i')) count[1]++;
+        if(o.contains('s'))
+        {
+            const QString l = f.size() > 1 ? f.at(1) : QString();
+            if(!anyS) limit = l; else if(l != limit) sameLimit = false;
+            anyS = true;
+        }
+    }
+    QString defs;
+    for(const RoRBeamDefaults &d : nb->RoRExtra.Info.BeamDefaults) defs += d.Args + (d.Deleted ? "x" : "") + "|";
+    const QString sig = QString("%1;%2,%3,%4,%5;%6;%7;%8").arg(sel).arg(count[0]).arg(count[1]).arg(count[2]).arg(count[3]).arg(limit).arg(defs).arg(nb->RoRNewBeamBlock);
+    if(!force && sig == RoRBeamToolsSig) return;
+    RoRBeamToolsSig = sig;
+    RoRBeamOptTitle->setText("<b style='color:#8a4a00'>" + tr("Options") + "</b> <span style='color:#666'>" +
+                             (sel ? tr("(%n selected)", nullptr, sel) : tr("(no beam selected)")) + "</span>");
+    for(int c=0; c<4; c++)
+    {
+        QToolButton *b = RoRBeamChip[c];
+        b->setText(b->property("chipText").toString() + (count[c] ? QString(" %1").arg(count[c]) : QString()));
+        const QSignalBlocker block(b);
+        b->setChecked(sel > 0 && count[c] == sel);
+        b->setEnabled(sel > 0);
+    }
+    {
+        const QSignalBlocker block(RoRSupportLimit);
+        RoRSupportLimit->setEnabled(anyS);
+        RoRSupportLimit->setValue(anyS && sameLimit ? limit.toDouble() : 0.0);
+    }
+    const QSignalBlocker block(RoRBeamDefCombo);
+    RoRBeamDefCombo->clear();
+    const QVector<RoRBeamDefaults> &d = nb->RoRExtra.Info.BeamDefaults;
+    RoRBeamDefCombo->addItem(tr("#0  RoR defaults"), 0);
+    for(int b=1; b<d.size(); b++)
+        if(!d.at(b).Deleted) RoRBeamDefCombo->addItem(QString("#%1  %2").arg(b).arg(RoRBeamDefsShort(d.at(b).Args)), b);
+    const int at = RoRBeamDefCombo->findData(nb->RoRBeamBlock(nb->RoRNewBeamBlock));
+    RoRBeamDefCombo->setCurrentIndex(qMax(0, at));
+}
+
+/* Chip clicked: normal / rope / support for all selected beams, invisible on or off */
+void MainWindow::ApplyRoRBeamChip(int chip)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    if(nb->SelectedBeams.isEmpty()) return;
+    //all selected have it already: rope/support -> normal, invisible -> off
+    bool all = true;
+    for(int i : nb->SelectedBeams)
+    {
+        const RoRBeamAttr *a = nb->RoRAttrOf(i);
+        const QStringList f = a ? RoRBeamFields(a->Props) : QStringList();
+        const QString o = f.isEmpty() ? QString() : f.first();
+        const bool has = chip == 0 ? !(o.contains('r') || o.contains('s')) : o.contains(chip == 1 ? 'i' : chip == 2 ? 'r' : 's');
+        if(!has) all = false;
+    }
+    for(int i : nb->SelectedBeams)
+    {
+        RoRBeamAttr *a = nb->RoRAttrOf(i, true);
+        if(!a) continue;
+        QStringList f = RoRBeamFields(a->Props);
+        QString o = f.isEmpty() ? QString() : f.first();
+        o.remove('v');
+        if(chip == 1) { if(all) o.remove('i'); else if(!o.contains('i')) o += 'i'; }
+        else
+        {
+            o.remove('r'); o.remove('s'); o.remove('n');
+            if(!all && chip == 2) o.prepend('r');
+            if(!all && chip == 3) o.prepend('s');
+        }
+        if(f.isEmpty()) f << QString();
+        f[0] = o;
+        if(!o.contains('s') && f.size() > 1) f = f.mid(0, 1) + f.mid(2);   //the limit only goes with support beams
+        if(f.size() > 1 && f.first().isEmpty()) f[0] = "v";               //RoR needs an option in front of the limit
+        while(!f.isEmpty() && f.last().isEmpty()) f.removeLast();
+        a->Props = f.join(", ");
+    }
+    RoRBeamsChanged();
+}
+
+/* After a change of beam options or defaults: lists, views, undo */
+void MainWindow::RoRBeamsChanged()
+{
+    UpdateRoRBeamTools(true);
+    //the labels of the beams list (the selection stays)
+    const QVector<const RoRBeamAttr*> attrs = CurrentNodeBeam->RoRAttrList();
+    for(QTreeWidgetItemIterator it(ui->treeWidget_2); *it; ++it)
+    {
+        if((*it)->type() != 1100) continue;
+        const int i = (*it)->text(4).toInt();
+        if(i < 0 || i >= CurrentNodeBeam->Beams.size()) continue;
+        QString t = CurrentNodeBeam->Beams.at(i).Node1Name + ", " + CurrentNodeBeam->Beams.at(i).Node2Name;
+        if(i < attrs.size() && attrs.at(i))
+        {
+            if(!attrs.at(i)->Props.isEmpty()) t += "   [" + attrs.at(i)->Props + "]";
+            if(attrs.at(i)->Block > 0) t += QString("   #%1").arg(attrs.at(i)->Block);
+        }
+        (*it)->setText(0, t);
+    }
+    RefreshGLViews();
+    UndoCheckpoint();
+}
+
+/* Table of the set_beam_defaults blocks: values, new, delete */
+void MainWindow::RoRBeamDefaultsDialog()
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    QVector<RoRBeamDefaults> defs = nb->RoRExtra.Info.BeamDefaults;
+    if(defs.isEmpty()) defs.append(RoRBeamDefaults());
+    QHash<QString, QVector<RoRBeamAttr>> attrs = nb->RoRExtra.Info.BeamAttrs;
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Beam defaults (set_beam_defaults)"));
+    dialog.resize(820, 360);
+    QVBoxLayout *v = new QVBoxLayout(&dialog);
+    QTableWidget *table = new QTableWidget(&dialog);
+    const QStringList heads = { "#", tr("Spring"), tr("Damp"), tr("Deform"), tr("Break"), tr("Diameter"), tr("Material"), tr("Plastic"), tr("Beams") };
+    table->setColumnCount(heads.size());
+    table->setHorizontalHeaderLabels(heads);
+    table->verticalHeader()->hide();
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    v->addWidget(table);
+    QLabel *note = new QLabel(tr("The beams after a set_beam_defaults line use its values; -1 or empty: RoR default. "
+                                 "Saved in the vehicle file exactly where RoR reads them."));
+    note->setWordWrap(true);
+    note->setStyleSheet("color: #555;");
+    v->addWidget(note);
+    static const char *ror[] = { "9000000", "12000", "400000", "1000000", "0.05", "tracks/beam", "0" };
+    auto beamsIn = [&attrs](int b)
+    {
+        int n = 0;
+        for(const QVector<RoRBeamAttr> &l : attrs) for(const RoRBeamAttr &a : l) if(a.Block == b) n++;
+        return n;
+    };
+    std::function<void()> fill = [&]()
+    {
+        table->setRowCount(0);
+        for(int b=0; b<defs.size(); b++)
+        {
+            if(defs.at(b).Deleted) continue;
+            const int r = table->rowCount();
+            table->insertRow(r);
+            const QStringList f = RoRBeamFields(defs.at(b).Args);
+            QTableWidgetItem *id = new QTableWidgetItem(b == 0 ? tr("0 (RoR)") : QString::number(b));
+            id->setData(Qt::UserRole, b);
+            id->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+            table->setItem(r, 0, id);
+            for(int c=0; c<7; c++)
+            {
+                QTableWidgetItem *it = new QTableWidgetItem(b == 0 ? QString(ror[c]) : (c < f.size() ? f.at(c) : QString()));
+                if(b == 0) { it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable); it->setForeground(QColor(120, 120, 120)); }
+                table->setItem(r, c + 1, it);
+            }
+            QTableWidgetItem *n = new QTableWidgetItem(QString::number(beamsIn(b)));
+            n->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+            table->setItem(r, 8, n);
+        }
+    };
+    auto collect = [&]()
+    {
+        for(int r=0; r<table->rowCount(); r++)
+        {
+            const int b = table->item(r, 0)->data(Qt::UserRole).toInt();
+            if(b <= 0) continue;
+            QStringList f;
+            for(int c=1; c<=7; c++) f << table->item(r, c)->text().trimmed();
+            while(!f.isEmpty() && f.last().isEmpty()) f.removeLast();
+            for(QString &x : f) if(x.isEmpty()) x = "-1";
+            defs[b].Args = f.join(", ");
+        }
+    };
+    fill();
+    QHBoxLayout *buttons = new QHBoxLayout;
+    QPushButton *add = new QPushButton(tr("New block"));
+    add->setToolTip(tr("A new set_beam_defaults with the values of the selected one"));
+    QPushButton *del = new QPushButton(tr("Delete (beams to the block before)"));
+    buttons->addWidget(add);
+    buttons->addWidget(del);
+    buttons->addStretch();
+    QDialogButtonBox *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->addWidget(box);
+    v->addLayout(buttons);
+    QObject::connect(add, &QPushButton::clicked, &dialog, [&]()
+    {
+        collect();
+        const QList<QTableWidgetItem*> s = table->selectedItems();
+        const int from = s.isEmpty() ? 0 : table->item(s.first()->row(), 0)->data(Qt::UserRole).toInt();
+        RoRBeamDefaults d;
+        d.Args = from > 0 ? defs.at(from).Args : QString("9000000, 12000, 400000, 1000000, 0.05");
+        defs.append(d);   //OrigArgs empty: new in the file
+        fill();
+        table->selectRow(table->rowCount() - 1);
+    });
+    QObject::connect(del, &QPushButton::clicked, &dialog, [&]()
+    {
+        collect();
+        const QList<QTableWidgetItem*> s = table->selectedItems();
+        if(s.isEmpty()) return;
+        const int b = table->item(s.first()->row(), 0)->data(Qt::UserRole).toInt();
+        if(b <= 0) return;
+        defs[b].Deleted = true;
+        int to = b - 1;
+        while(to > 0 && defs.at(to).Deleted) to--;
+        for(QVector<RoRBeamAttr> &l : attrs) for(RoRBeamAttr &a : l) if(a.Block == b) a.Block = to;
+        fill();
+    });
+    QObject::connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    QObject::connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if(dialog.exec() != QDialog::Accepted) return;
+    collect();
+    nb->RoRExtra.Info.BeamDefaults = defs;
+    nb->RoRExtra.Info.BeamAttrs = attrs;
+    nb->RoRNewBeamBlock = nb->RoRBeamBlock(nb->RoRNewBeamBlock);
+    RoRBeamsChanged();
 }

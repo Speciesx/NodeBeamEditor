@@ -178,6 +178,7 @@ public:
     bool PrintPress(QMouseEvent *event);
     void PrintMove(QMouseEvent *event);
     void DrawPrintHandles();
+    void DrawSupportBeams();           //RoR support beams ("s"): dashed, limit of the selected ones
     bool SectionClipOn = false;
     float SectionDragOffset = 0.0f;
     QPoint SectionDragStart;

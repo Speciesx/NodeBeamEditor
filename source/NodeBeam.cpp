@@ -26,6 +26,7 @@
 #include <QPair>
 
 #include <QJsonValue>
+#include <QJsonDocument>
 #include <QJsonArray>
 #include <QJsonObject>
 
@@ -136,6 +137,7 @@ void NodeBeam::ParseRoRText(const QString &text, bool structure)
     const QVector<RoRSyntax::LineInfo> info = RoRSyntax::Classify(lines);
     ParsingStructure = structure;
     CurrentRoRLine = 0;
+    if(structure) { RoRExtra.Info.BeamDefaults = { RoRBeamDefaults() }; RoRExtra.Info.BeamAttrs.clear(); RoRParseBlock = 0; }
     if(structure) VehicleName = lines.isEmpty() ? QString() : lines.first().trimmed();
 
     int ParsingMode = 0;
@@ -189,6 +191,13 @@ void NodeBeam::ParseRoRText(const QString &text, bool structure)
             else if(l.keyword == "fileinfo") RoRExtra.Info.FileInfo = CurrentLine.mid(8).simplified();
             else if(l.keyword == "submesh") { SubmeshStart = RoRCab.size(); RoRExtra.CabTexcoords.append(QHash<QString, QPointF>()); }
             else if(l.keyword == "backmesh") { for(int k=SubmeshStart; k<RoRCab.size(); k++) RoRCab[k].BackMesh = true; }
+            else if(l.keyword == "set_beam_defaults" && structure)
+            {
+                RoRBeamDefaults d;
+                d.Args = d.OrigArgs = a.mid(1).join(", ");
+                RoRExtra.Info.BeamDefaults.append(d);
+                RoRParseBlock = RoRExtra.Info.BeamDefaults.size() - 1;
+            }
             else if(l.keyword == "set_node_defaults" && structure && a.size() > 1)
             {
                 //set_node_defaults loadweight, friction, volume, surface, options (-1 = RoR default)
@@ -219,6 +228,8 @@ void NodeBeam::ParseRoRText(const QString &text, bool structure)
             for(int k=0; k<count; k++) RoRExtra.GeneratedNodes.insert(QString::number(FileNodes++), qMakePair(wheelsBefore, k));
         }
     }
+    //new beams: in the beam defaults that are active at the end of the file
+    if(structure) RoRNewBeamBlock = RoRParseBlock;
     ParsingStructure = true;
 }
 
@@ -818,6 +829,10 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
                 return;
             }
             TempBeam.draw = 1;
+            RoRBeamAttr attr;
+            attr.Props = TempBeam.Properties;
+            attr.Block = RoRParseBlock;
+            RoRExtra.Info.BeamAttrs[RoRBeamKey(TempBeam.Node1Name, TempBeam.Node2Name)].append(attr);
             AddBeamT(1);
         }
     }
@@ -2863,13 +2878,27 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
     };
     //explicit QString: with QT_USE_QSTRINGBUILDER the lambda would return a builder of dead temporaries
     auto beamKey = [](const QString &a, const QString &b) -> QString { return a < b ? a + "\n" + b : b + "\n" + a; };
-    QHash<QString, int> beamCount;
+    //editor beams by their nodes (in editor order): the file's beam lines take them one by one
+    QHash<QString, QList<int>> beamQueue;
     QStringList beamOrder;
     for(int i=0; i<Beams.size(); i++)
     {
         const QString k = beamKey(Beams.at(i).Node1Name, Beams.at(i).Node2Name);
-        if(!beamCount.contains(k)) beamOrder.append(k);
-        beamCount[k]++;
+        if(!beamQueue.contains(k)) beamOrder.append(k);
+        beamQueue[k].append(i);
+    }
+    //RoR fields of each beam (options, limit, beam defaults); none: as in the file
+    QVector<const RoRBeamAttr*> beamAttr(Beams.size(), nullptr);
+    {
+        QHash<QString, int> seen;
+        for(int i=0; i<Beams.size(); i++)
+        {
+            const QString k = RoRBeamKey(Beams.at(i).Node1Name, Beams.at(i).Node2Name);
+            const int occ = seen.value(k, 0);
+            seen[k] = occ + 1;
+            auto it = RoRExtra.Info.BeamAttrs.constFind(k);
+            if(it != RoRExtra.Info.BeamAttrs.constEnd() && occ < it.value().size()) beamAttr[i] = &it.value().at(occ);
+        }
     }
 
     /* All nodes of the file in RoR's order: numbered, named, generated */
@@ -2975,6 +3004,26 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
     QStringList out;
     int moved = 0, removedNodes = 0, removedBeams = 0, removedLines = 0, renumbered = 0;
     int outLastNodeLine = -1, outLastBeamLine = -1;
+    /* set_beam_defaults blocks: the block of the line being written, the last
+       beam line of each block in out, the beams that go to another block */
+    const QVector<RoRBeamDefaults> &defs = RoRExtra.Info.BeamDefaults;
+    int defsSeen = 0, curBlock = 0, blockAtLastBeam = 0, changedBeams = 0, movedBeams = 0;
+    QHash<int, int> lastBeamOfBlock;
+    QMap<int, QStringList> toBlock;
+    auto beamLine = [&](int bi) -> QString
+    {
+        const Beam &b = Beams.at(bi);
+        QString t = QString("%1, %2").arg(rename.value(b.Node1Name, b.Node1Name), rename.value(b.Node2Name, b.Node2Name));
+        const QStringList f = beamAttr.at(bi) ? RoRBeamFields(beamAttr.at(bi)->Props) : QStringList();
+        if(!f.isEmpty()) t += ", " + f.join(", ");
+        return t;
+    };
+    auto beamWritten = [&]()
+    {
+        outLastBeamLine = out.size() - 1;
+        lastBeamOfBlock[curBlock] = outLastBeamLine;
+        blockAtLastBeam = curBlock;
+    };
     const QString lastNodeBlock = lastNodeLine >= 0 ? info.at(lastNodeLine).block : QString();
     int nodeEntry = 0;                       //index in all
     int outHeader = -1;                      //header of the current block in out
@@ -3021,6 +3070,25 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
             out << t.Join();
             continue;
         }
+        if(l.kind == RoRSyntax::Directive && l.keyword == "set_beam_defaults")
+        {
+            //the editor's values (deleted: its beams belong to the block before)
+            defsSeen++;
+            if(defsSeen < defs.size())
+            {
+                if(defs.at(defsSeen).Deleted) continue;
+                curBlock = defsSeen;
+                if(defs.at(defsSeen).Args != defs.at(defsSeen).OrigArgs)
+                {
+                    const int c = line.indexOf(';');
+                    const int at = line.indexOf("set_beam_defaults", 0, Qt::CaseInsensitive);
+                    out << line.left(qMax(0, at)) + "set_beam_defaults " + defs.at(defsSeen).Args + (c >= 0 ? " " + line.mid(c) : QString());
+                    continue;
+                }
+            }
+            out << line;
+            continue;
+        }
         if(!l.data) { out << line; continue; }
         const QStringList a = RoRSyntax::Args(line);
         if((l.block == "nodes" || l.block == "nodes2") && a.size() >= 4)
@@ -3064,8 +3132,33 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
         if(l.block == "beams" && a.size() >= 2 && fileNodes.contains(a.at(0)) && fileNodes.contains(a.at(1)))
         {
             const QString k = beamKey(a.at(0), a.at(1));
-            if(beamCount.value(k, 0) <= 0) { removedBeams++; continue; } //removed in the editor
-            beamCount[k]--;
+            QList<int> &queue = beamQueue[k];
+            if(queue.isEmpty()) { removedBeams++; continue; } //removed in the editor
+            const int bi = queue.takeFirst();
+            const RoRBeamAttr *attr = beamAttr.at(bi);
+            //another set_beam_defaults block: the line moves there
+            const int want = attr ? RoRBeamBlock(attr->Block) : curBlock;
+            if(want != curBlock) { toBlock[want] << beamLine(bi); movedBeams++; continue; }
+            //options or extension break limit changed: the line gets the editor's
+            QStringList fileFields;
+            for(int f=2; f<a.size(); f++) fileFields << a.at(f).trimmed();
+            const QStringList fields = attr ? RoRBeamFields(attr->Props) : fileFields;
+            if(fileFields != fields)
+            {
+                RoRSyntax::Tokens t = RoRSyntax::Tokenize(line);
+                for(int n=0; n<2 && n<t.tok.size(); n++) { bool removed = false; t.tok[n] = remap(t.tok.at(n), removed); }
+                const QString tail = t.sep.isEmpty() ? QString() : t.sep.last().trimmed().isEmpty() ? t.sep.last().left(0) : QString();
+                QString style = t.sep.isEmpty() ? QString(", ") : t.sep.first();
+                if(style.trimmed().isEmpty() && style.isEmpty()) style = ", ";
+                while(t.tok.size() > 2) { t.tok.removeLast(); t.sep.removeLast(); }
+                if(t.sep.size() == 2) t.sep[1] = fields.isEmpty() ? QString() : style;
+                for(int f=0; f<fields.size(); f++) { t.tok << fields.at(f); t.sep << (f + 1 < fields.size() ? style : tail); }
+                if(!t.comment.isEmpty() && !t.sep.isEmpty() && t.sep.last().isEmpty()) t.sep.last() = " ";
+                out << t.Join();
+                beamWritten();
+                changedBeams++;
+                continue;
+            }
         }
         if(l.block == "axles")
         {
@@ -3093,7 +3186,7 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
         if(refs.isEmpty())
         {
             out << line;
-            if(l.block == "beams") outLastBeamLine = out.size() - 1;
+            if(l.block == "beams") beamWritten();
             continue;
         }
         RoRSyntax::Tokens t = RoRSyntax::Tokenize(line);
@@ -3137,7 +3230,7 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
             }
         }
         out << (changed ? t.Join() : line);
-        if(l.block == "beams") outLastBeamLine = out.size() - 1;
+        if(l.block == "beams") beamWritten();
     }
 
     //Sections left without values: their header goes too (wheels of deleted nodes, ...)
@@ -3152,16 +3245,31 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
         };
         outLastNodeLine = shift(outLastNodeLine);
         outLastBeamLine = shift(outLastBeamLine);
+        for(auto it = lastBeamOfBlock.begin(); it != lastBeamOfBlock.end(); ++it) it.value() = shift(it.value());
         for(int k=drop.size()-1; k>=0; k--) out.removeAt(drop.at(k));
     }
 
-    //New beams go to the end of the last beams section (after the new nodes)
-    QStringList newBeams;
+    //New beams go to their set_beam_defaults block (else the end of the last beams section)
+    int newBeamCount = 0;
     for(int i=0; i<beamOrder.size(); i++)
+        for(int idx : beamQueue.value(beamOrder.at(i)))
+        {
+            //without RoR fields (typed in the text): at the end of the last beams, as before
+            const int b = beamAttr.at(idx) ? RoRBeamBlock(beamAttr.at(idx)->Block) : -1;
+            toBlock[b] << QString(";added beam (NodeBeam Editor)") << beamLine(idx);
+            newBeamCount++;
+        }
+    //one comment for the added beams of a block
+    for(auto it = toBlock.begin(); it != toBlock.end(); ++it)
     {
-        int left = beamCount.value(beamOrder.at(i), 0);
-        const QStringList names = beamOrder.at(i).split('\n');
-        while(left-- > 0) newBeams << QString("%1, %2").arg(rename.value(names.at(0), names.at(0)), rename.value(names.at(1), names.at(1)));
+        QStringList l;
+        bool comment = false;
+        for(const QString &x : it.value())
+        {
+            if(x.startsWith(";added beam")) { if(!comment) { l.prepend(";added/moved beams (NodeBeam Editor)"); comment = true; } continue; }
+            l << x;
+        }
+        it.value() = l;
     }
     auto endLine = [&out]() -> int
     {
@@ -3177,28 +3285,36 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
         for(int k=block.size()-1; k>=0; k--) out.insert(at, block.at(k));
         outLastNodeLine = at + block.size() - 2;
         if(outLastBeamLine >= at) outLastBeamLine += block.size();
+        for(auto it = lastBeamOfBlock.begin(); it != lastBeamOfBlock.end(); ++it) if(it.value() >= at) it.value() += block.size();
     }
-    if(!newBeams.isEmpty())
+    if(!toBlock.isEmpty())
     {
-        QStringList block;
-        int at;
-        if(outLastBeamLine >= 0 && outLastBeamLine > outLastNodeLine)
+        auto defsLine = [&defs](int b) -> QString
         {
-            block << ";added beams (NodeBeam Editor)" << newBeams;
-            at = outLastBeamLine + 1;
-        }
-        else if(outLastNodeLine >= 0)
+            return "set_beam_defaults " + ((b > 0 && b < defs.size()) ? defs.at(b).Args : QString("-1, -1, -1, -1, -1"));
+        };
+        //blocks with beams in the file: after their last beam
+        QVector<QPair<int, QStringList>> inserts;
+        QStringList atEnd;   //blocks without beams: at the end, with their set_beam_defaults
+        for(auto it = toBlock.constBegin(); it != toBlock.constEnd(); ++it)
         {
-            //beams in front of the last nodes (or none): a beams section after the nodes
-            block << "beams" << ";added beams (NodeBeam Editor)" << newBeams;
-            at = outLastNodeLine + 1;
+            if(it.value().isEmpty()) continue;
+            if(it.key() < 0) continue;
+            if(lastBeamOfBlock.contains(it.key())) inserts.append(qMakePair(lastBeamOfBlock.value(it.key()) + 1, it.value()));
+            else atEnd << defsLine(it.key()) << it.value();
         }
-        else
+        //the beams after them keep the values they had
+        if(!atEnd.isEmpty()) atEnd << defsLine(outLastBeamLine >= 0 ? blockAtLastBeam : 0);
+        if(toBlock.contains(-1)) atEnd << toBlock.value(-1);
+        if(!atEnd.isEmpty())
         {
-            block << "beams" << ";added beams (NodeBeam Editor)" << newBeams << QString();
-            at = endLine();
+            if(outLastBeamLine >= 0 && outLastBeamLine > outLastNodeLine) inserts.append(qMakePair(outLastBeamLine + 1, atEnd));
+            else if(outLastNodeLine >= 0) inserts.append(qMakePair(outLastNodeLine + 1, QStringList() << "beams" << atEnd));
+            else inserts.append(qMakePair(endLine(), QStringList() << "beams" << atEnd << QString()));
         }
-        for(int k=block.size()-1; k>=0; k--) out.insert(at, block.at(k));
+        std::sort(inserts.begin(), inserts.end(), [](const QPair<int, QStringList> &x, const QPair<int, QStringList> &y) { return x.first > y.first; });
+        for(const auto &ins : inserts)
+            for(int k=ins.second.size()-1; k>=0; k--) out.insert(ins.first, ins.second.at(k));
     }
 
     //For every node of the text its name in the editor
@@ -3255,6 +3371,40 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
     RoRExtra.Info.SourceText = text;
     RoRExtra.Info.WorkText = text;
     ReparseRoRElements(); //added nodes/beams moved the lines
+    {
+        //set_beam_defaults blocks as they are in the saved file, each beam in its block
+        QStringList saved = text.split('\n');
+        for(QString &x : saved) if(x.endsWith('\r')) x.chop(1);
+        const QVector<RoRSyntax::LineInfo> si = RoRSyntax::Classify(saved);
+        QVector<RoRBeamDefaults> blocks = { RoRBeamDefaults() };
+        QHash<QString, QVector<RoRBeamAttr>> attrs;
+        int block = 0;
+        for(int i=0; i<saved.size(); i++)
+        {
+            const RoRSyntax::LineInfo &l = si.at(i);
+            const QStringList a = RoRSyntax::Args(saved.at(i));
+            if(l.kind == RoRSyntax::Directive && l.keyword == "set_beam_defaults")
+            {
+                RoRBeamDefaults d;
+                d.Args = d.OrigArgs = a.mid(1).join(", ");
+                blocks.append(d);
+                block = blocks.size() - 1;
+            }
+            else if(l.data && l.block == "beams" && a.size() >= 2)
+            {
+                RoRBeamAttr attr;
+                attr.Props = a.mid(2).join(", ");
+                attr.Block = block;
+                attrs[RoRBeamKey(a.at(0), a.at(1))].append(attr);
+            }
+        }
+        const int newBlock = RoRBeamBlock(RoRNewBeamBlock);
+        const QString newArgs = (newBlock > 0 && newBlock < defs.size()) ? defs.at(newBlock).Args : QString();
+        RoRExtra.Info.BeamDefaults = blocks;
+        RoRExtra.Info.BeamAttrs = attrs;
+        RoRNewBeamBlock = 0;
+        for(int b=blocks.size()-1; b>0 && !newArgs.isEmpty(); b--) if(blocks.at(b).Args == newArgs) { RoRNewBeamBlock = b; break; }
+    }
 
     QStringList parts;
     if(elementsEdited) parts << "RoR elements edited";
@@ -3262,7 +3412,9 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
     if(newNodes.size()) parts << QString("%1 nodes added (nodes2)").arg(newNodes.size());
     if(removedNodes) parts << QString("%1 nodes removed").arg(removedNodes);
     if(renumbered) parts << QString("%1 nodes renumbered").arg(renumbered);
-    if(newBeams.size()) parts << QString("%1 beams added").arg(newBeams.size());
+    if(newBeamCount) parts << QString("%1 beams added").arg(newBeamCount);
+    if(changedBeams) parts << QString("%1 beams with new options").arg(changedBeams);
+    if(movedBeams) parts << QString("%1 beams moved to other beam defaults").arg(movedBeams);
     if(removedBeams) parts << QString("%1 beams removed").arg(removedBeams);
     if(removedLines) parts << QString("%1 lines with removed nodes removed").arg(removedLines);
     if(!replaced.isEmpty()) parts << QString("CHECK: removed nodes replaced by the nearest node in line %1").arg(replaced.join(", "));
@@ -3518,6 +3670,13 @@ void NodeBeam::AddBeam(int Node1ID, int Node2ID, int BeamGroup, bool jbeamAdd)
     TempBeam.Node2Name = Nodes[Node2ID].NodeName;
     TempBeam.HasBeamDefs=0;
     TempBeam.draw=1;
+    TempBeam.Properties.clear();          //a new beam: no options of the last beam read
+    if(!RoRExtra.Info.SourceText.isEmpty())
+    {
+        RoRBeamAttr attr;                 //RoR: in the beam defaults chosen for new beams
+        attr.Block = RoRNewBeamBlock;
+        RoRExtra.Info.BeamAttrs[RoRBeamKey(TempBeam.Node1Name, TempBeam.Node2Name)].append(attr);
+    }
     qDebug() << BeamGroup;
 
     AddBeamT(jbeamAdd);
@@ -5731,4 +5890,96 @@ void NodeBeam::cutNodes()
     {
         JBEAM_temp.DeleteNode(Nodes.at(SelectedNodes.at(i)));
     }
+}
+
+/* A set_beam_defaults block that exists: a deleted one gives the block before it */
+int NodeBeam::RoRBeamBlock(int block) const
+{
+    const QVector<RoRBeamDefaults> &d = RoRExtra.Info.BeamDefaults;
+    block = qBound(0, block, qMax(0, d.size() - 1));
+    while(block > 0 && block < d.size() && d.at(block).Deleted) block--;
+    return block < d.size() ? block : 0;
+}
+
+/* RoR fields of beam i: the n-th entry of its nodes (n: how many beams with
+   the same nodes come before it) */
+RoRBeamAttr *NodeBeam::RoRAttrOf(int beam, bool create)
+{
+    if(beam < 0 || beam >= Beams.size()) return nullptr;
+    const QString k = RoRBeamKey(Beams.at(beam).Node1Name, Beams.at(beam).Node2Name);
+    int occ = 0;
+    for(int i=0; i<beam; i++) if(RoRBeamKey(Beams.at(i).Node1Name, Beams.at(i).Node2Name) == k) occ++;
+    auto it = RoRExtra.Info.BeamAttrs.find(k);
+    if(it == RoRExtra.Info.BeamAttrs.end() || occ >= it.value().size())
+    {
+        if(!create) return nullptr;
+        QVector<RoRBeamAttr> &list = RoRExtra.Info.BeamAttrs[k];
+        while(list.size() <= occ) list.append(RoRBeamAttr());
+        return &list[occ];
+    }
+    return &it.value()[occ];
+}
+
+QVector<const RoRBeamAttr*> NodeBeam::RoRAttrList() const
+{
+    QVector<const RoRBeamAttr*> list(Beams.size(), nullptr);
+    if(RoRExtra.Info.BeamAttrs.isEmpty()) return list;
+    QHash<QString, int> seen;
+    for(int i=0; i<Beams.size(); i++)
+    {
+        const QString k = RoRBeamKey(Beams.at(i).Node1Name, Beams.at(i).Node2Name);
+        const int occ = seen.value(k, 0);
+        seen[k] = occ + 1;
+        auto it = RoRExtra.Info.BeamAttrs.constFind(k);
+        if(it != RoRExtra.Info.BeamAttrs.constEnd() && occ < it.value().size()) list[i] = &it.value().at(occ);
+    }
+    return list;
+}
+
+/* Beam defaults and RoR fields of the beams as text (for undo) */
+QString NodeBeam::RoRBeamStateText() const
+{
+    QJsonObject o;
+    QJsonArray defs;
+    for(const RoRBeamDefaults &d : RoRExtra.Info.BeamDefaults)
+        defs.append(QJsonArray({d.Args, d.OrigArgs, d.Deleted}));
+    o["defs"] = defs;
+    QJsonObject attrs;
+    for(auto it = RoRExtra.Info.BeamAttrs.constBegin(); it != RoRExtra.Info.BeamAttrs.constEnd(); ++it)
+    {
+        QJsonArray a;
+        for(const RoRBeamAttr &x : it.value()) a.append(QJsonArray({x.Props, x.Block}));
+        attrs[it.key()] = a;
+    }
+    o["attrs"] = attrs;
+    o["new"] = RoRNewBeamBlock;
+    return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
+}
+
+void NodeBeam::SetRoRBeamStateText(const QString &text)
+{
+    const QJsonObject o = QJsonDocument::fromJson(text.toUtf8()).object();
+    if(o.isEmpty()) return;
+    QVector<RoRBeamDefaults> defs;
+    for(const QJsonValue &v : o.value("defs").toArray())
+    {
+        const QJsonArray a = v.toArray();
+        RoRBeamDefaults d;
+        d.Args = a.at(0).toString(); d.OrigArgs = a.at(1).toString(); d.Deleted = a.at(2).toBool();
+        defs.append(d);
+    }
+    if(defs.isEmpty()) defs.append(RoRBeamDefaults());
+    QHash<QString, QVector<RoRBeamAttr>> attrs;
+    const QJsonObject ao = o.value("attrs").toObject();
+    for(auto it = ao.constBegin(); it != ao.constEnd(); ++it)
+        for(const QJsonValue &v : it.value().toArray())
+        {
+            RoRBeamAttr x;
+            x.Props = v.toArray().at(0).toString();
+            x.Block = v.toArray().at(1).toInt();
+            attrs[it.key()].append(x);
+        }
+    RoRExtra.Info.BeamDefaults = defs;
+    RoRExtra.Info.BeamAttrs = attrs;
+    RoRNewBeamBlock = o.value("new").toInt();
 }
