@@ -30,8 +30,19 @@ Qt VS Tools extension.
 4. Build "Release". The program is `Build\release\BNEditor.exe`.
 5. Copy the Qt libraries next to it once:
    ```powershell
-   C:\Qt\5.15.2\msvc2019_64\bin\windeployqt.exe --release <repo>\Build\release\BNEditor.exe
+   C:\Qt\5.15.2\msvc2019_64\bin\windeployqt.exe --release --no-angle --no-svg --no-translations <repo>\Build\release\BNEditor.exe
    ```
+   Needed are `Qt5Core`, `Qt5Gui`, `Qt5Widgets`, `Qt5OpenGL` and the folders
+   `platforms` (`qwindows.dll`, the program does not start without it),
+   `imageformats` (JPG, TGA, ... for blueprints) and `styles`.
+   - `--no-angle` leaves out `libEGL.dll`, `libGLESv2.dll` and
+     `D3Dcompiler_47.dll`: the editor draws with desktop OpenGL, which ANGLE
+     (OpenGL ES on DirectX) cannot do.
+   - `--no-svg` leaves out `Qt5Svg.dll`: the editor uses no SVG.
+   - `opengl32sw.dll` (about 20 MB) is software OpenGL for PCs without a
+     working OpenGL driver (virtual machines, remote desktop): slow, but it
+     runs. Keep it when giving the editor to others, otherwise add
+     `--no-opengl-sw`.
 
 Without Visual Studio's project: in the developer shell
 `qmake ..\source\BNEditor.pro` and `nmake release` (or `jom`) in an empty
