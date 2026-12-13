@@ -39,7 +39,7 @@ settings::settings(QWidget *parent) :
         ui->radioButton->setChecked(1);
         ui->radioButton_2->setChecked(0);
     }
-    else if(appsett->value("editor_mode") == "2")
+    else    //"2" or not set: Rigs of Rods axes are the standard
     {
         ui->radioButton->setChecked(0);
         ui->radioButton_2->setChecked(1);
@@ -60,7 +60,7 @@ settings::settings(QWidget *parent) :
         QButtonGroup *group = new QButtonGroup(frame);
         group->addButton(VehicleRoR);
         group->addButton(VehicleBeamNG);
-        const bool ror = appsett->value("vehicle_mode").toString() == "ror";
+        const bool ror = appsett->value("vehicle_mode", "ror").toString() != "beamng";   //RoR unless BeamNG was chosen
         VehicleRoR->setChecked(ror);
         VehicleBeamNG->setChecked(!ror);
         if(page->minimumHeight() < frame->geometry().bottom() + 10) page->setMinimumHeight(frame->geometry().bottom() + 10);
@@ -215,7 +215,7 @@ void settings::showEvent(QShowEvent *)
     //show the stored vehicle type again (Cancel keeps the old one)
     if(VehicleRoR)
     {
-        const bool ror = appsett->value("vehicle_mode").toString() == "ror";
+        const bool ror = appsett->value("vehicle_mode", "ror").toString() != "beamng";   //RoR unless BeamNG was chosen
         VehicleRoR->setChecked(ror);
         VehicleBeamNG->setChecked(!ror);
     }

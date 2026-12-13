@@ -281,10 +281,11 @@ MainWindow::MainWindow(QWidget *parent) :
         PointerSelectButton->show();
         QObject::connect(PointerSelectButton, &QToolButton::clicked, this, [this]() { PointerSelectClicked(); });
     }
-    /* RoR mode marker in front of the menus (the file name is in the window title) */
-    RoRModeChip = new QLabel(tr("RoR mode"));
-    RoRModeChip->setStyleSheet("QLabel { color: #1f5f99; background: #dbe9f6; border: 1px solid #9cc3e6; border-radius: 8px; padding: 0px 8px; margin: 3px 6px; font-weight: bold; }");
-    RoRModeChip->setToolTip(tr("A Rigs of Rods file is open: parts that only apply to BeamNG are hidden"));
+    /* Rigs of Rods is the standard: only the BeamNG mode gets a marker in
+       front of the menus (the file name is in the window title) */
+    RoRModeChip = new QLabel(tr("BeamNG"));
+    RoRModeChip->setStyleSheet("QLabel { color: #8a4b00; background: #fcefdc; border: 1px solid #e8b46c; border-radius: 8px; padding: 0px 8px; margin: 3px 6px; font-weight: bold; }");
+    RoRModeChip->setToolTip(tr("BeamNG mode: menus and tabs for JBEAM vehicles"));
     ui->menuBar->setCornerWidget(RoRModeChip, Qt::TopLeftCorner);
     RoRModeChip->hide();
     BuildRoRWheelPanel();
@@ -736,7 +737,7 @@ MainWindow::MainWindow(QWidget *parent) :
     ui->menuView->menuAction()->setVisible(false);
 
     //Swap editor axises for RoR if necessary
-    if(AppSettings->readsetting("editor_mode")=="2")
+    if(AppSettings->readsetting("editor_mode") != "1")   //Rigs of Rods axes unless BeamNG was chosen
     {
         EditorMode = 1;
         CurrentNodeBeam->EditorMode = 1;
@@ -868,13 +869,13 @@ MainWindow::MainWindow(QWidget *parent) :
     ui->menuFile->insertAction(ui->actionSave_As, SaveProjectAction);
     QObject::connect(SaveProjectAction, &QAction::triggered, this, [this]() { SaveProject(); });
     BuildRoRRecentMenu();
-    LastVehicleMode = AppSettings->appsett->value("vehicle_mode").toString();
+    LastVehicleMode = AppSettings->appsett->value("vehicle_mode", "ror").toString();
     SetRoRMode(PreferRoR()); //Settings > General: start as RoR or BeamNG editor
 }
 
 bool MainWindow::PreferRoR() const
 {
-    return AppSettings->appsett->value("vehicle_mode").toString() == "ror";
+    return AppSettings->appsett->value("vehicle_mode", "ror").toString() != "beamng";   //Rigs of Rods is the standard
 }
 
 MainWindow::~MainWindow()
@@ -3755,9 +3756,9 @@ void MainWindow::on_pushButton_2_clicked()
 void MainWindow::SettingsUpdated()
 {
     //Settings > General: vehicle type changed -> RoR or BeamNG menus and tabs
-    if(AppSettings->appsett->value("vehicle_mode").toString() != LastVehicleMode)
+    if(AppSettings->appsett->value("vehicle_mode", "ror").toString() != LastVehicleMode)
     {
-        LastVehicleMode = AppSettings->appsett->value("vehicle_mode").toString();
+        LastVehicleMode = AppSettings->appsett->value("vehicle_mode", "ror").toString();
         SetRoRMode(PreferRoR());
     }
     LoadEditorColors(AppSettings->appsett);
@@ -6190,7 +6191,7 @@ void MainWindow::SetRoRMode(bool on)
         RoRBeamLegend->adjustSize();
     }
     RoRBeamLegend->setVisible(on);
-    if(RoRModeChip) RoRModeChip->setVisible(on);
+    if(RoRModeChip) RoRModeChip->setVisible(!on && !StartPageShown);   //marker only for BeamNG
     //JBEAM text only for BeamNG; RoR mode shows its own tabs on the left
     ui->actionJBEAM->setVisible(beamng);                   //View > JBEAM
     if(RoRTree) UpdateRoRTabsVisible();
@@ -11484,7 +11485,7 @@ void MainWindow::ShowStartPage(bool on)
     StartPageShown = on;
     //nothing open: no Edit menu (nothing to work on), no mode marker
     ui->menuEdit->menuAction()->setVisible(!on);
-    if(RoRModeChip) RoRModeChip->setVisible(!on && RoRMode);
+    if(RoRModeChip) RoRModeChip->setVisible(!on && !RoRMode);   //BeamNG marker
     if(!on) StartPageLeft = true;
     if(!on)
     {
