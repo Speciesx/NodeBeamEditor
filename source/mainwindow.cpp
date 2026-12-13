@@ -47,7 +47,6 @@
 #include <QMap>
 #include <QBuffer>
 #include <QPainter>
-#include <QCryptographicHash>
 #include <QScrollArea>
 #include <QHeaderView>
 #include <QSignalBlocker>
@@ -1004,8 +1003,11 @@ void MainWindow::on_actionNew_triggered()
     Section.Active = -1;
     Section.MeasureText.clear();
     UpdateSectionUI();
-    //blueprints belong to the vehicle: unload them (they stay saved for it)
+    //construction aids of the project: planes and blueprints
     for(int s=0; s<BlueprintSlots; s++) WorkPlanes.Prints[s] = PlaneBlueprint();
+    for(int a=0; a<3; a++) { WorkPlanes.Show[a] = false; WorkPlanes.Offset[a] = 0.0f; }
+    WorkPlanes.Symmetric = WorkPlanes.Work = -1;
+    for(auto &f : ViewBarRefresh) f();
     WorkPlanes.PrintSelected = 0;
     WorkPlanes.PrintCalib = 0;
     UpdateBlueprintsUI();
@@ -1068,7 +1070,6 @@ void MainWindow::OpenRoRFile(const QString &fileName, const QString *text)
     ShowStartPage(false);
     ShowRoRPage(0); //Components
     if(!CurrentNodeBeam->RoRExtra.Wheels.isEmpty()) FillRoRWheelPanel(0); //new wheels like the file's
-    LoadBlueprints();   //the pictures of this vehicle
     //the whole vehicle in the 3D views, once the panels have their size
     QTimer::singleShot(50, this, [this]() { for(int i=0; i<2; i++) glWidgetViews[i]->ResetView(); });
     //Widen the left panel so all RoR tabs fit without scroll buttons
@@ -2257,6 +2258,7 @@ void MainWindow::SaveRoRProject(const QString &fileName)
     sec["cap_color"] = Section.CapColor.name(); sec["step"] = Section.Step; sec["measure"] = Section.MeasureText;
     o["sections"] = sec;
     if(!RefMeshPath.isEmpty()) o["reference_model"] = RefMeshPath;
+    o["construction"] = ConstructionToJson(fileName);   //planes and blueprints
     QSaveFile f(fileName);
     if(!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(o).toJson()) < 0 || !f.commit())
     {
@@ -2315,9 +2317,11 @@ void MainWindow::OpenRoRProject(const QString &fileName)
         RefMeshPath = ref;
         glWidgetViews[0]->LoadRefMesh(ref);
     }
+    const QString missing = ConstructionFromJson(o.value("construction").toObject(), fileName);
     setWindowTitle(EditorTitle + " - " + QFileInfo(fileName).fileName());
     UpdateSectionUI();
     RefreshGLViews();
+    if(!missing.isEmpty()) QMessageBox::warning(this, tr("Open project"), tr("Blueprint pictures not found: %1").arg(missing));
     ui->statusBar->showMessage(tr("Project opened: %1").arg(QFileInfo(fileName).fileName()), 10000);
 }
 
@@ -9831,15 +9835,22 @@ void MainWindow::BuildViewBar()
 {
     //settings
     QSettings *ini = AppSettings->appsett;
+    /* Only how things are shown is a setting; the construction aids (planes,
+       blueprints, sections) belong to the project (see SaveRoRProject).
+       Remove what older versions kept in the settings. */
     for(int a=0; a<3; a++)
     {
-        WorkPlanes.Show[a] = ini->value(QString("work_planes/show_%1").arg(WorkPlane::Name(a)), false).toBool();
-        WorkPlanes.Offset[a] = ini->value(QString("work_planes/offset_%1").arg(WorkPlane::Name(a)), 0.0).toFloat();
+        ini->remove(QString("work_planes/show_%1").arg(WorkPlane::Name(a)));
+        ini->remove(QString("work_planes/offset_%1").arg(WorkPlane::Name(a)));
+        ini->remove(QString("work_planes/blueprint_%1").arg(WorkPlane::Name(a)));
     }
+    ini->remove("work_planes/symmetric");
+    ini->remove("work_planes/work");
+    ini->beginGroup("blueprints");
+    for(const QString &g : ini->childGroups()) ini->remove(g);   //pictures per vehicle (0.38-dev)
+    ini->endGroup();
     WorkPlanes.RotateCenter = ini->value("work_planes/rotate_center", 1).toInt() == 0 ? 0 : 1;
-    WorkPlanes.Symmetric = qBound(-1, ini->value("work_planes/symmetric", -1).toInt(), 2);
-    WorkPlanes.Work = qBound(-1, ini->value("work_planes/work", -1).toInt(), 2);
-    //display of the blueprints (the pictures themselves belong to the vehicle, see LoadBlueprints)
+    //display of the blueprints
     WorkPlanes.PrintsAll = ini->value("blueprints/show_all", true).toBool();
     WorkPlanes.Prints3D = ini->value("blueprints/in_3d", true).toBool();
     WorkPlanes.PrintsOrtho = ini->value("blueprints/in_ortho", true).toBool();
@@ -9989,22 +10000,15 @@ void MainWindow::BuildViewBar()
 
 void MainWindow::SaveWorkPlanes()
 {
+    //settings: only the display; the planes themselves go into the project
     QSettings *ini = AppSettings->appsett;
-    for(int a=0; a<3; a++)
-    {
-        ini->setValue(QString("work_planes/show_%1").arg(WorkPlane::Name(a)), WorkPlanes.Show[a]);
-        ini->setValue(QString("work_planes/offset_%1").arg(WorkPlane::Name(a)), double(WorkPlanes.Offset[a]));
-    }
     ini->setValue("work_planes/rotate_center", WorkPlanes.RotateCenter);
-    ini->setValue("work_planes/symmetric", WorkPlanes.Symmetric);
-    ini->setValue("work_planes/work", WorkPlanes.Work);
     ini->setValue("blueprints/show_all", WorkPlanes.PrintsAll);
     ini->setValue("blueprints/in_3d", WorkPlanes.Prints3D);
     ini->setValue("blueprints/in_ortho", WorkPlanes.PrintsOrtho);
     ini->setValue("blueprints/behind", WorkPlanes.PrintsBehind);
     ini->setValue("blueprints/own_view", WorkPlanes.PrintsOwnView);
     ini->setValue("blueprints/opacity_all", double(WorkPlanes.PrintsOpacity));
-    SaveBlueprints();
     for(auto &f : ViewBarRefresh) f();
 }
 
@@ -11456,71 +11460,74 @@ static QString BlueprintSlotName(int s)
     return QCoreApplication::translate("MainWindow", names[qBound(0, s, 5)]);
 }
 
-/* Settings group of the open vehicle (the pictures belong to it) */
-QString MainWindow::BlueprintKey() const
+/* Blueprints and construction planes in the RoR project (JSON). Picture
+   files are kept by name relative to the project (else absolute). */
+QJsonObject MainWindow::ConstructionToJson(const QString &projectFile) const
 {
-    const QString file = CurrentNodeBeam ? CurrentNodeBeam->RoRExtra.Info.SourceFile : QString();
-    if(file.isEmpty()) return QStringLiteral("blueprints/new/");
-    const QByteArray h = QCryptographicHash::hash(QFileInfo(file).absoluteFilePath().toLower().toUtf8(), QCryptographicHash::Md5).toHex().left(12);
-    return QStringLiteral("blueprints/") + QString::fromLatin1(h) + "/";
-}
-
-void MainWindow::LoadBlueprints()
-{
-    QSettings *ini = AppSettings->appsett;
-    const QString key = BlueprintKey();
+    QJsonObject o;
+    QJsonArray show, offset;
+    for(int a=0; a<3; a++) { show.append(WorkPlanes.Show[a]); offset.append(qRound64(double(WorkPlanes.Offset[a])*10000.0)/10000.0); }
+    QJsonObject planes;
+    planes["show"] = show; planes["offset"] = offset;
+    planes["symmetric"] = WorkPlanes.Symmetric; planes["work"] = WorkPlanes.Work;
+    o["planes"] = planes;
+    const QDir dir = QFileInfo(projectFile).absoluteDir();
+    QJsonArray prints;
     for(int s=0; s<BlueprintSlots; s++)
     {
-        const QString k = key + QString("slot%1/").arg(s);
-        PlaneBlueprint bp;
-        bp.File = ini->value(k + "file").toString();
+        const PlaneBlueprint &bp = WorkPlanes.Prints[s];
+        QJsonObject b;
         if(!bp.File.isEmpty())
         {
-            bp.Image = QImage(bp.File);
-            bp.Show = ini->value(k + "show", true).toBool();
-            bp.Width = ini->value(k + "width", 4.0).toFloat();
-            bp.CenterH = ini->value(k + "center_h", 0.0).toFloat();
-            bp.CenterV = ini->value(k + "center_v", 0.0).toFloat();
-            bp.Depth = ini->value(k + "depth", 0.0).toFloat();
-            bp.Opacity = ini->value(k + "opacity", 0.6).toFloat();
-            bp.Rotate = ini->value(k + "rotate", 0).toInt();
-            bp.Angle = ini->value(k + "angle", 0.0).toFloat();
-            bp.Mirror = ini->value(k + "mirror", false).toBool();
-            bp.MirrorV = ini->value(k + "mirror_v", false).toBool();
-            bp.Locked = ini->value(k + "locked", false).toBool();
+            b["file"] = dir.relativeFilePath(bp.File);
+            b["file_absolute"] = QFileInfo(bp.File).absoluteFilePath();
+            auto r = [](float v) { return qRound64(double(v)*10000.0)/10000.0; };   //no float noise in the file
+            b["show"] = bp.Show; b["width"] = r(bp.Width); b["center_h"] = r(bp.CenterH); b["center_v"] = r(bp.CenterV);
+            b["depth"] = r(bp.Depth); b["opacity"] = r(bp.Opacity); b["rotate"] = bp.Rotate; b["angle"] = r(bp.Angle);
+            b["mirror"] = bp.Mirror; b["mirror_v"] = bp.MirrorV; b["locked"] = bp.Locked;
+        }
+        prints.append(b);
+    }
+    o["blueprints"] = prints;
+    o["blueprint_selected"] = WorkPlanes.PrintSelected;
+    return o;
+}
+
+QString MainWindow::ConstructionFromJson(const QJsonObject &o, const QString &projectFile)
+{
+    const QJsonObject planes = o.value("planes").toObject();
+    const QJsonArray show = planes.value("show").toArray(), offset = planes.value("offset").toArray();
+    for(int a=0; a<3; a++) { WorkPlanes.Show[a] = show.at(a).toBool(false); WorkPlanes.Offset[a] = float(offset.at(a).toDouble(0.0)); }
+    WorkPlanes.Symmetric = qBound(-1, planes.value("symmetric").toInt(-1), 2);
+    WorkPlanes.Work = qBound(-1, planes.value("work").toInt(-1), 2);
+    const QDir dir = QFileInfo(projectFile).absoluteDir();
+    const QJsonArray prints = o.value("blueprints").toArray();
+    QStringList missing;
+    for(int s=0; s<BlueprintSlots; s++)
+    {
+        const QJsonObject b = prints.at(s).toObject();
+        PlaneBlueprint bp;
+        QString file = b.value("file").toString();
+        if(!file.isEmpty())
+        {
+            file = dir.absoluteFilePath(file);
+            if(!QFileInfo::exists(file)) file = b.value("file_absolute").toString();
+            bp.File = file;
+            bp.Image = QImage(file);
+            if(bp.Image.isNull()) missing << QFileInfo(file).fileName();
+            bp.Show = b.value("show").toBool(true); bp.Width = float(b.value("width").toDouble(4.0));
+            bp.CenterH = float(b.value("center_h").toDouble()); bp.CenterV = float(b.value("center_v").toDouble());
+            bp.Depth = float(b.value("depth").toDouble()); bp.Opacity = float(b.value("opacity").toDouble(0.6));
+            bp.Rotate = b.value("rotate").toInt(); bp.Angle = float(b.value("angle").toDouble());
+            bp.Mirror = b.value("mirror").toBool(); bp.MirrorV = b.value("mirror_v").toBool(); bp.Locked = b.value("locked").toBool();
         }
         WorkPlanes.Prints[s] = bp;
     }
-    WorkPlanes.PrintSelected = qBound(0, ini->value(key + "selected", 0).toInt(), int(BlueprintSlots) - 1);
+    WorkPlanes.PrintSelected = qBound(0, o.value("blueprint_selected").toInt(0), int(BlueprintSlots) - 1);
     WorkPlanes.PrintCalib = 0;
+    for(auto &f : ViewBarRefresh) f();
     UpdateBlueprintsUI();
-    RefreshGLViews();
-}
-
-void MainWindow::SaveBlueprints()
-{
-    QSettings *ini = AppSettings->appsett;
-    const QString key = BlueprintKey();
-    if(CurrentNodeBeam) ini->setValue(key + "vehicle", CurrentNodeBeam->RoRExtra.Info.SourceFile);
-    ini->setValue(key + "selected", WorkPlanes.PrintSelected);
-    for(int s=0; s<BlueprintSlots; s++)
-    {
-        const QString k = key + QString("slot%1/").arg(s);
-        const PlaneBlueprint &bp = WorkPlanes.Prints[s];
-        if(bp.File.isEmpty()) { ini->remove(key + QString("slot%1").arg(s)); continue; }
-        ini->setValue(k + "file", bp.File);
-        ini->setValue(k + "show", bp.Show);
-        ini->setValue(k + "width", double(bp.Width));
-        ini->setValue(k + "center_h", double(bp.CenterH));
-        ini->setValue(k + "center_v", double(bp.CenterV));
-        ini->setValue(k + "depth", double(bp.Depth));
-        ini->setValue(k + "opacity", double(bp.Opacity));
-        ini->setValue(k + "rotate", bp.Rotate);
-        ini->setValue(k + "angle", double(bp.Angle));
-        ini->setValue(k + "mirror", bp.Mirror);
-        ini->setValue(k + "mirror_v", bp.MirrorV);
-        ini->setValue(k + "locked", bp.Locked);
-    }
+    return missing.join(", ");
 }
 
 void MainWindow::OpenBlueprintsTab(int slot)
@@ -11547,7 +11554,7 @@ void MainWindow::LoadBlueprintPicture(int slot)
     bp.Show = true;
     if(first) BlueprintFit(slot);
     WorkPlanes.PrintSelected = slot;
-    SaveBlueprints();
+    statusBar()->showMessage(tr("Blueprints are saved with the project (File > Save project), not in the vehicle file"), 10000);
     UpdateBlueprintsUI();
     RefreshGLViews();
 }
@@ -11816,7 +11823,6 @@ void MainWindow::BuildBlueprintsTab()
     auto current = [this]() -> PlaneBlueprint& { return WorkPlanes.Prints[qBound(0, WorkPlanes.PrintSelected, int(BlueprintSlots) - 1)]; };
     auto changed = [this]()
     {
-        SaveBlueprints();
         RefreshGLViews();
         UpdateBlueprintsUI();
     };
@@ -11927,7 +11933,6 @@ void MainWindow::BuildBlueprintsTab()
         if(current().Image.isNull()) return;
         { const QSignalBlocker b(opacityValue); opacityValue->setValue(val); }
         current().Opacity = val/100.0f;
-        SaveBlueprints();
         RefreshGLViews();
     });
     QObject::connect(opacityValue, QOverload<int>::of(&QSpinBox::valueChanged), opacity, &QSlider::setValue);
@@ -11947,7 +11952,6 @@ void MainWindow::BuildBlueprintsTab()
         const int s = BlueprintList->row(it);
         if(s < 0 || WorkPlanes.Prints[s].Image.isNull()) return;
         WorkPlanes.Prints[s].Show = it->checkState() == Qt::Checked;
-        SaveBlueprints();
         RefreshGLViews();
     });
     QObject::connect(BlueprintList, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *it)
@@ -11980,7 +11984,6 @@ void MainWindow::BuildBlueprintsTab()
     {
         WorkPlanes.Prints[WorkPlanes.PrintSelected] = PlaneBlueprint();
         WorkPlanes.PrintCalib = 0;
-        SaveBlueprints();
         UpdateBlueprintsUI();
         RefreshGLViews();
     });
@@ -12008,7 +12011,7 @@ void MainWindow::BuildBlueprintsTab()
         {
             if(BlueprintFieldsRefresh) BlueprintFieldsRefresh();
             for(int k=0; k<2; k++) glWidgetViews[k]->update();
-            if(done) { SaveBlueprints(); UpdateBlueprintsUI(); RefreshGLViews(); }
+            if(done) { UpdateBlueprintsUI(); RefreshGLViews(); }
         });
         QObject::connect(glWidgetViews[i], &GLWidget::BlueprintPicked, this, [this](int) { UpdateBlueprintsUI(); RefreshGLViews(); });
         QObject::connect(glWidgetViews[i], &GLWidget::BlueprintCalibrated, this, [=](QVector3D p1, QVector3D p2)

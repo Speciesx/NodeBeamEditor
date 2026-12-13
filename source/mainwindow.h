@@ -5,6 +5,7 @@
 #include <QListWidgetItem>
 #include <QListWidget>
 #include <QAbstractButton>
+#include <QJsonObject>
 #include <QTreeWidget>
 #include <QTime>
 #include <QLabel>
@@ -465,9 +466,8 @@ private:
     void UpdateBlueprintsUI();
     void OpenBlueprintsTab(int slot);
     void LoadBlueprintPicture(int slot);
-    QString BlueprintKey() const;              //settings group of the open vehicle
-    void LoadBlueprints();
-    void SaveBlueprints();
+    QJsonObject ConstructionToJson(const QString &projectFile) const;      //planes, blueprints for the project
+    QString ConstructionFromJson(const QJsonObject &o, const QString &projectFile);   //returns missing pictures
     void UpdateSectionUI();
     bool SectionPicked(int node);
     /* Projects and files */
