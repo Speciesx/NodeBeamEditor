@@ -1056,6 +1056,8 @@ void MainWindow::OpenRoRFile(const QString &fileName, const QString *text)
     ShowStartPage(false);
     ShowRoRPage(0); //Components
     if(!CurrentNodeBeam->RoRExtra.Wheels.isEmpty()) FillRoRWheelPanel(0); //new wheels like the file's
+    //the whole vehicle in the 3D views, once the panels have their size
+    QTimer::singleShot(50, this, [this]() { for(int i=0; i<2; i++) glWidgetViews[i]->ResetView(); });
     //Widen the left panel so all RoR tabs fit without scroll buttons
     QTimer::singleShot(0, this, [this]()
     {

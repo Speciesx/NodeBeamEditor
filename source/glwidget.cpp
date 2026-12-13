@@ -5508,8 +5508,64 @@ void GLWidget::ResetView()
     ViewOffsetX = ViewOffsetY = ViewOffsetZ = 0;
     ZoomFactor = 1.0f;
     RotatePivotValid = RotatePivotShow = false;
+    FitView();   //the whole vehicle in the view
     //projection with the new zoom: when drawn next (a view never shown has no GL yet)
     ProjectionDirty = true;
     emit zRotationChanged(zRot);
     if(isVisible()) updateGL();
+}
+
+/* Centre the vehicle and move the camera so that all of it is seen in the
+   current direction: nodes plus the tyres around the wheel axes. The camera
+   is 10*ZoomFactor away, the frustum has a half height of 1/4 at the near
+   plane (see resizeGL). */
+void GLWidget::FitView()
+{
+    if(!NBPointer || NBPointer->Nodes.isEmpty()) return;
+    QVector<QVector3D> pts;
+    pts.reserve(NBPointer->Nodes.size() + 16*NBPointer->RoRExtra.Wheels.size());
+    QHash<QString, QVector3D> byName;
+    for(const auto &n : NBPointer->Nodes)
+    {
+        const QVector3D p(n.locX, n.locY, n.locZ);
+        pts << p;
+        byName.insert(n.NodeName, p);
+    }
+    //tyres reach out of the nodes: their radius in every direction around both axis nodes
+    for(const RoRWheel &w : NBPointer->RoRExtra.Wheels)
+    {
+        if(!byName.contains(w.Node1) || !byName.contains(w.Node2)) continue;
+        const float r = qMax(w.Radius, w.RimRadius);
+        for(const QVector3D &c : { byName.value(w.Node1), byName.value(w.Node2) })
+            for(int a=0; a<3; a++)
+                for(int s=-1; s<=1; s+=2)
+                {
+                    QVector3D d(0, 0, 0);
+                    d[a] = s*r;
+                    pts << c + d;
+                }
+    }
+    QVector3D lo = pts.first(), hi = pts.first();
+    for(const QVector3D &p : pts)
+        for(int a=0; a<3; a++) { lo[a] = qMin(lo[a], p[a]); hi[a] = qMax(hi[a], p[a]); }
+    const QVector3D centre = (lo + hi)*0.5f;
+    QMatrix4x4 rot;
+    rot.rotate(xRot/16.0f, 1, 0, 0);
+    rot.rotate(zRot/16.0f, 0, 0, 1);
+    const float aspect = height() > 0 ? float(width())/height() : 1.0f;
+    const float tanV = 0.25f, tanH = 0.25f*qMax(aspect, 0.1f);
+    float dist = 0.0f;   //camera distance from the centre so that every point is inside
+    for(const QVector3D &p : pts)
+    {
+        const QVector3D q = rot.map(p - centre);
+        dist = qMax(dist, q.z() + qAbs(q.y())/tanV);
+        dist = qMax(dist, q.z() + qAbs(q.x())/tanH);
+    }
+    if(dist <= 0.0f) return;
+    dist *= 1.08f;   //a small margin
+    ViewOffsetX = -centre.x();
+    ViewOffsetY = -centre.y();
+    ViewOffsetZ = -centre.z();
+    ZoomFactor = qBound(0.05f, dist/10.0f, 200.0f);
+    ProjectionDirty = true;
 }
