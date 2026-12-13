@@ -13,6 +13,7 @@
 #include <QLinkedList>
 
 #include "NodeBeam.h"
+#include "EditorPrefs.h"
 #include "RoRSyntax.h"
 #include "RoRTexture.h"
 #include <QRegularExpression>
@@ -2931,7 +2932,8 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
         const Node &n = Nodes.at(i);
         if(fileNodes.contains(n.NodeName)) continue;
         const QVector3D p = fileCoords(n);
-        QString l = QString("%1, %2, %3, %4").arg(n.NodeName).arg(p.x(), 0, 'f', 4).arg(p.y(), 0, 'f', 4).arg(p.z(), 0, 'f', 4);
+        const int dec = qBound(1, Prefs().NodeDecimals, 6);   //Settings > Saving
+        QString l = QString("%1, %2, %3, %4").arg(n.NodeName).arg(p.x(), 0, 'f', dec).arg(p.y(), 0, 'f', dec).arg(p.z(), 0, 'f', dec);
         if(!n.Properties.trimmed().isEmpty()) l += ", " + n.Properties.trimmed();
         newNodes << l;
         newNames << n.NodeName;
@@ -3123,7 +3125,8 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
                 if(!newNodes.isEmpty())
                 {
                     if(lastNodeBlock != "nodes2") out << "nodes2";
-                    out << ";added nodes (NodeBeam Editor)" << newNodes;
+                    if(Prefs().EditorComments) out << ";added nodes (NodeBeam Editor)";
+                    out << newNodes;
                 }
                 outLastNodeLine = out.size() - 1;
             }
@@ -3266,7 +3269,7 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
         bool comment = false;
         for(const QString &x : it.value())
         {
-            if(x.startsWith(";added beam")) { if(!comment) { l.prepend(";added/moved beams (NodeBeam Editor)"); comment = true; } continue; }
+            if(x.startsWith(";added beam")) { if(!comment && Prefs().EditorComments) { l.prepend(";added/moved beams (NodeBeam Editor)"); comment = true; } continue; }
             l << x;
         }
         it.value() = l;
@@ -3280,7 +3283,9 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
     {
         //no nodes in the file yet: a nodes2 section in front of "end"
         QStringList block;
-        block << "nodes2" << ";added nodes (NodeBeam Editor)" << newNodes << QString();
+        block << "nodes2";
+        if(Prefs().EditorComments) block << ";added nodes (NodeBeam Editor)";
+        block << newNodes << QString();
         const int at = endLine();
         for(int k=block.size()-1; k>=0; k--) out.insert(at, block.at(k));
         outLastNodeLine = at + block.size() - 2;
@@ -3332,8 +3337,10 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
                 fileNames->insert(QString::number(newIndex.at(k)), QString::number(k));
     }
 
-    QString text = out.join(eol);
-    if(endsWithNewline) text += eol;
+    //line endings: as in the file, or as set in Settings > Saving
+    const QString lineEnd = Prefs().LineEndings == 1 ? QString("\r\n") : Prefs().LineEndings == 2 ? QString("\n") : eol;
+    QString text = out.join(lineEnd);
+    if(endsWithNewline) text += lineEnd;
     if(textOnly) { *textOnly = text; return true; } //project save: nothing written, nothing changed
 
     QSaveFile file(fileName);

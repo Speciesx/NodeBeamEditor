@@ -179,6 +179,7 @@ public:
     void PrintMove(QMouseEvent *event);
     void DrawPrintHandles();
     void DrawSupportBeams();           //RoR support beams ("s"): dashed, limit of the selected ones
+    static QGLFormat ViewFormat();     //antialiasing from Settings > View
     bool SectionClipOn = false;
     float SectionDragOffset = 0.0f;
     QPoint SectionDragStart;

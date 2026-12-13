@@ -65,6 +65,7 @@ HEADERS  += mainwindow.h \
     RoRSyntax.h \
     RoRTexture.h \
     WorkPlanes.h \
+    EditorPrefs.h \
     glwidget.h \
     glwidgetOrtho.h \
     newprojectdialog.h \

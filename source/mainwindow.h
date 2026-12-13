@@ -457,6 +457,10 @@ private:
     void ShowPlaneMenu(int axis, const QPoint &global);
     void SaveWorkPlanes();
     void BlueprintFit(int slot);               //blueprint as large as the vehicle
+    void BackupFile(const QString &fileName);  //.bak copies (Settings > Saving)
+    int RecentMax() const;                     //Settings > General
+    QTimer *AutosaveTimer = nullptr;
+    void ApplyEditorPrefs();                   //after Settings: autosave timer, views
     /* Structure tab, RoR mode: beam options and set_beam_defaults instead of
        the BeamNG group / arguments / organize */
     QList<QWidget*> BeamNGBeamTools, RoRBeamTools;

@@ -3,6 +3,7 @@
 #include "NodeBeam.h"
 #include <QSplashScreen>
 #include <QDebug>
+#include "settings.h"
 
 
 int main(int argc, char *argv[])
@@ -13,6 +14,11 @@ int main(int argc, char *argv[])
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
 
     QApplication a(argc, argv);
+    {
+        //settings that the views need before they are made (antialiasing)
+        EditorSettings ini(a.applicationDirPath() + "/editor.ini", a.applicationDirPath() + "/user.ini");
+        LoadEditorPrefs(&ini);
+    }
     QPixmap pixmap(":/images/images/logo.png");
     QSplashScreen splash(pixmap);
     splash.show();

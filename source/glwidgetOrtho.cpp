@@ -46,6 +46,7 @@
 #include <math.h>
 
 #include "glwidgetOrtho.h"
+#include "EditorPrefs.h"
 #include "NodeBeam.h"
 #include <QInputDialog>
 
@@ -1047,7 +1048,7 @@ void GLWidgetOrtho::mouseReleaseEvent(QMouseEvent *event)
 void GLWidgetOrtho::wheelEvent(QWheelEvent *event)
 {
     this->updateGL();
-    float NewZoom = ViewHeight - (event->delta()*0.001f);
+    float NewZoom = ViewHeight - (event->delta()*0.001f*Prefs().ZoomSpeed*(Prefs().ZoomInvert ? -1.0f : 1.0f));   //Settings > View
     if(NewZoom > 0) ViewHeight = NewZoom;
     resizeGL(qRound(this->width()*devicePixelRatioF()), qRound(this->height()*devicePixelRatioF()));
     this->updateGL();

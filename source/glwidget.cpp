@@ -8,6 +8,7 @@
 #include <math.h>
 
 #include "glwidget.h"
+#include "EditorPrefs.h"
 #include "RoRPhysics.h"
 #include <QHash>
 #include "NodeBeam.h"
@@ -56,7 +57,7 @@ static const char *fragmentShaderSource =
 
 GLWidget::GLWidget(QGLContext *context, QWidget *parent,
      const QGLWidget * shareWidget, Qt::WindowFlags f)
-    : QGLWidget(QGLFormat(QGL::DoubleBuffer), parent)
+    : QGLWidget(GLWidget::ViewFormat(), parent)
 {
     /* Isometric standard view like Creo: 35.26 degrees over the horizon,
        45 degrees from the front; the front of a RoR vehicle (-Y) points to the
@@ -2468,7 +2469,7 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
             {
                 float delta = param - MoveStartParam;
                 //Ctrl: 0.1 m steps, otherwise 1 mm
-                const float step = ManipulateByStep || (event->modifiers() & Qt::ControlModifier) ? 0.1f : 0.001f;
+                const float step = ManipulateByStep || (event->modifiers() & Qt::ControlModifier) ? Prefs().MoveStep : 0.001f;
                 delta = qRound(delta/step)*step;
                 MoveDelta = delta;
                 const QVector3D offset = AxisVector(MoveAxis)*delta;
@@ -2761,7 +2762,7 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
             RectSel_4 = RayTraceVector(RectSelect_end.x(), RectSelect_end.y());
         }
 
-    } else if (event->buttons() & Qt::RightButton) {
+    } else if ((event->buttons() & Qt::RightButton) && Prefs().RightRotates) {
 
         RotateViewBy(8 * dx, 8 * dy);
 
@@ -2981,7 +2982,8 @@ void GLWidget::wheelEvent(QWheelEvent * event)
         }
     }
     this->updateGL();
-    float NewZoom = ZoomFactor * (1.0f - event->delta()*0.001f);
+    const float delta = event->delta()*0.001f*Prefs().ZoomSpeed*(Prefs().ZoomInvert ? -1.0f : 1.0f);
+    float NewZoom = ZoomFactor * (1.0f - qBound(-0.9f, delta, 0.9f));
     if(NewZoom > 0.05f) ZoomFactor = NewZoom;
     resizeGL(qRound(this->width()*devicePixelRatioF()), qRound(this->height()*devicePixelRatioF()));
     updateGL();
@@ -5229,6 +5231,7 @@ void GLWidget::BindRoRTexture(const RoRMaterialTexture &t, float alpha)
         QImage img = t.Image.convertToFormat(QImage::Format_RGBA8888);
         GLint maxSize = 0;
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
+        if(Prefs().TextureMax > 0 && (maxSize <= 0 || Prefs().TextureMax < maxSize)) maxSize = Prefs().TextureMax;   //Settings > Rigs of Rods
         if(maxSize > 0 && (img.width() > maxSize || img.height() > maxSize))
             img = img.scaled(maxSize, maxSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         glGenTextures(1, &id);
@@ -5528,7 +5531,7 @@ void GLWidget::ResetView()
     ViewOffsetX = ViewOffsetY = ViewOffsetZ = 0;
     ZoomFactor = 1.0f;
     RotatePivotValid = RotatePivotShow = false;
-    FitView();   //the whole vehicle in the view
+    if(Prefs().FitView) FitView();   //the whole vehicle in the view (Settings > View)
     //projection with the new zoom: when drawn next (a view never shown has no GL yet)
     ProjectionDirty = true;
     emit zRotationChanged(zRot);
@@ -5884,4 +5887,16 @@ void GLWidget::DrawSupportBeams()
     }
     if(lighting) glEnable(GL_LIGHTING);
     if(tex) glEnable(GL_TEXTURE_2D);
+}
+
+/* Pixel format of the 3D views: antialiasing from Settings > View (read at the start) */
+QGLFormat GLWidget::ViewFormat()
+{
+    QGLFormat f(QGL::DoubleBuffer);
+    if(Prefs().Antialiasing > 0)
+    {
+        f.setSampleBuffers(true);
+        f.setSamples(Prefs().Antialiasing);
+    }
+    return f;
 }

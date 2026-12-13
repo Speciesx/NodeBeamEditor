@@ -6,6 +6,7 @@
 #include <QString>
 #include <QHash>
 #include <QColor>
+#include <functional>
 
 namespace Ui {
 class settings;
@@ -38,6 +39,9 @@ private:
     QSettings *For(const QString &key) const { return IsUserKey(Full(key)) ? User : Editor; }
 };
 
+/* Settings used by the views and the file writer (EditorPrefs.h) from the ini */
+void LoadEditorPrefs(EditorSettings *ini);
+
 class settings : public QDialog
 {
     Q_OBJECT
@@ -69,6 +73,12 @@ private slots:
 
 private:
     Ui::settings *ui;
+    /* Fields of the pages Rigs of Rods, Editing, Saving, View and General
+       (start): read, written and reset per page */
+    struct Bind { int page; std::function<void()> load, save, reset; };
+    QList<Bind> Binds;
+    void BuildPages();
+    void LoadBinds();
     void showEvent(QShowEvent *);
 
 

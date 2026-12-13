@@ -12,6 +12,7 @@
 #include <QLabel>
 
 #include "mainwindow.h"
+#include "EditorPrefs.h"
 #include <QDateTime>
 #include <QMenu>
 #include <QButtonGroup>
@@ -885,6 +886,16 @@ MainWindow::MainWindow(QWidget *parent) :
     SaveProjectAction->setStatusTip(tr("Saves the project with the sections and the reference model; the RoR file stays as it is"));
     ui->menuFile->insertAction(ui->actionSave_As, SaveProjectAction);
     QObject::connect(SaveProjectAction, &QAction::triggered, this, [this]() { SaveProject(); });
+    {
+        //start RoR with the vehicle (Settings > Rigs of Rods)
+        QAction *test = new QAction(tr("Test in Rigs of Rods"), this);
+        test->setShortcut(QKeySequence("Ctrl+T"));
+        test->setStatusTip(tr("Saves the vehicle and starts Rigs of Rods with it"));
+        ui->menuFile->insertAction(ui->actionImport_OBJ, test);
+        ui->menuFile->insertSeparator(ui->actionImport_OBJ);
+        QObject::connect(test, &QAction::triggered, this, [this]() { on_toolButton_27_clicked(); });
+    }
+    ApplyEditorPrefs();
     BuildRoRRecentMenu();
     LastVehicleMode = AppSettings->appsett->value("vehicle_mode", "ror").toString();
     SetRoRMode(PreferRoR()); //Settings > General: start as RoR or BeamNG editor
@@ -1245,6 +1256,7 @@ void MainWindow::on_actionExport_to_Rigs_of_Rods_triggered()
         return;
     }
     QString summary;
+    BackupFile(fileName);   //file.truck.bak before it is overwritten (Settings > Saving)
     if(!CurrentNodeBeam->SaveRoRAs(fileName, summary))
     {
         QMessageBox::warning(this, tr("Save As Rigs of Rods"), summary);
@@ -3048,6 +3060,9 @@ void MainWindow::keyReleaseEvent(QKeyEvent *eventti)
 /* Delete nodes */
 void MainWindow::on_toolButton_7_clicked()
 {
+    const int count = CurrentNodeBeam->SelectedNodes.size();
+    if(Prefs().ConfirmDelete && count > 1
+       && QMessageBox::question(this, tr("Delete"), tr("Delete %1 nodes with their beams?").arg(count)) != QMessageBox::Yes) return;
     for(int i=0; i<CurrentNodeBeam->SelectedNodes.size(); i++)
     {
         qDebug() << "Deleting Node " << CurrentNodeBeam->SelectedNodes[i];
@@ -3533,6 +3548,9 @@ void MainWindow::on_toolButton_11_clicked()
 /* Delete beams */
 void MainWindow::on_toolButton_10_clicked()
 {
+    const int count = CurrentNodeBeam->SelectedBeams.size();
+    if(Prefs().ConfirmDelete && count > 1
+       && QMessageBox::question(this, tr("Delete"), tr("Delete %1 beams?").arg(count)) != QMessageBox::Yes) return;
     CurrentNodeBeam->JBEAM_temp.clear();
     for(int i=0; i<CurrentNodeBeam->SelectedBeams.size(); i++)
     {
@@ -3802,6 +3820,10 @@ void MainWindow::on_pushButton_2_clicked()
 
 void MainWindow::SettingsUpdated()
 {
+    ApplyEditorPrefs();
+    //Settings > Rigs of Rods: textures on/off (also in the Display tab)
+    CurrentNodeBeam->RoRView.Textures = AppSettings->appsett->value("ror_view/Textures", CurrentNodeBeam->RoRView.Textures).toBool();
+    for(auto &f : RoRDisplayRefresh) f();
     //Settings > General: vehicle type changed -> RoR or BeamNG menus and tabs
     if(AppSettings->appsett->value("vehicle_mode", "ror").toString() != LastVehicleMode)
     {
@@ -3917,16 +3939,92 @@ void MainWindow::on_toolButton_16_clicked()
 /* Launch Rigs of Rods with command line parameters */
 void MainWindow::on_toolButton_27_clicked()
 {
-    QString program = AppSettings->readsetting("rorlocation");
-    QProcess *myProcess = new QProcess(this);
-    QString arguments = "-map ";
-    arguments.append(AppSettings->readsetting("rormap"));
-    arguments.append(" -truck ");
-    arguments.append(AppSettings->readsetting("rorveh"));
+    EditorSettings *ini = AppSettings->appsett;
+    const QString program = ini->value("rorlocation").toString();
+    if(program.isEmpty() || !QFileInfo::exists(program))
+    {
+        QMessageBox::information(this, tr("Test in Rigs of Rods"), tr("Set RoR.exe first: Settings > Rigs of Rods."));
+        return;
+    }
+    const QString source = CurrentNodeBeam->RoRExtra.Info.SourceFile;
+    //save the vehicle first (Settings > Rigs of Rods)
+    if(ini->value("ror_test_save", true).toBool() && !source.isEmpty() && !CurrentNodeBeam->RoRExtra.Info.SourceText.isEmpty())
+    {
+        QString summary;
+        BackupFile(source);
+        if(!CurrentNodeBeam->SaveRoRAs(source, summary)) { QMessageBox::warning(this, tr("Test in Rigs of Rods"), summary); return; }
+    }
+    //copy the vehicle's folder into the mods folder of the RoR user folder
+    const QString user = ini->value("ror_user_folder").toString();
+    if(ini->value("ror_test_copy_mods", false).toBool() && !source.isEmpty() && !user.isEmpty())
+    {
+        const QDir from = QFileInfo(source).absoluteDir();
+        const QString mods = QDir(user).filePath("mods");
+        if(!QFileInfo(from.absolutePath()).absoluteFilePath().startsWith(QFileInfo(user).absoluteFilePath(), Qt::CaseInsensitive))
+        {
+            const QString to = QDir(mods).filePath(from.dirName());
+            QDir().mkpath(to);
+            int copied = 0;
+            for(const QFileInfo &f : from.entryInfoList(QDir::Files))
+            {
+                const QString target = QDir(to).filePath(f.fileName());
+                QFile::remove(target);
+                if(QFile::copy(f.absoluteFilePath(), target)) copied++;
+            }
+            statusBar()->showMessage(tr("%1 files copied to %2").arg(copied).arg(to), 8000);
+        }
+    }
+    //command line: %map% and %truck% are replaced
+    QString vehicle = ini->value("rorveh").toString();
+    if(vehicle.isEmpty() && !source.isEmpty()) vehicle = QFileInfo(source).fileName();   //the current vehicle
+    QString arguments = ini->value("ror_test_args", "-map %map% -truck %truck%").toString();
+    arguments.replace("%map%", ini->value("rormap").toString()).replace("%truck%", vehicle);
+    QProcess *process = new QProcess(this);
+    process->setWorkingDirectory(QFileInfo(program).absolutePath());
 #ifdef Q_OS_WIN
-    myProcess->setNativeArguments(arguments);
+    process->setNativeArguments(arguments);
+    process->start(program);
+#else
+    process->start(program, QProcess::splitCommand(arguments));
 #endif
-    myProcess->start(program);
+    QObject::connect(process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), process, &QObject::deleteLater);
+}
+
+/* file.truck.bak (newest) ... file.truck.bakN before a file is overwritten (Settings > Saving) */
+void MainWindow::BackupFile(const QString &fileName)
+{
+    const int keep = qBound(0, Prefs().BackupCount, 9);
+    if(keep <= 0 || !QFileInfo::exists(fileName)) return;
+    auto name = [&fileName](int k) { return fileName + (k == 1 ? QString(".bak") : QString(".bak%1").arg(k)); };
+    QFile::remove(name(keep));
+    for(int k=keep-1; k>=1; k--) if(QFileInfo::exists(name(k))) QFile::rename(name(k), name(k + 1));
+    QFile::copy(fileName, name(1));
+}
+
+int MainWindow::RecentMax() const
+{
+    return qBound(5, AppSettings->appsett->value("recent_max", 10).toInt(), 30);
+}
+
+/* After Settings: the parts that the editor takes over at once */
+void MainWindow::ApplyEditorPrefs()
+{
+    if(!AutosaveTimer)
+    {
+        AutosaveTimer = new QTimer(this);
+        QObject::connect(AutosaveTimer, &QTimer::timeout, this, [this]()
+        {
+            //only a RoR project that was saved once (it has a file)
+            if(ProjectFile.endsWith(".rorproj", Qt::CaseInsensitive) && !CurrentNodeBeam->RoRExtra.Info.SourceText.isEmpty())
+            {
+                SaveRoRProject(ProjectFile);
+                statusBar()->showMessage(tr("Project saved automatically: %1").arg(QFileInfo(ProjectFile).fileName()), 5000);
+            }
+        });
+    }
+    if(Prefs().AutosaveMinutes > 0) AutosaveTimer->start(Prefs().AutosaveMinutes*60*1000);
+    else AutosaveTimer->stop();
+    RefreshGLViews();
 }
 
 void MainWindow::on_actionRigs_of_Rods_Wiki_triggered()
@@ -5929,6 +6027,14 @@ QWidget *MainWindow::BuildRoRDisplayPage()
 void MainWindow::LoadRoRMeshesUI()
 {
     QStringList folders = AppSettings->appsett->value("ror_mesh_folders").toStringList();
+    //Settings > Rigs of Rods: the mods and vehicles of the RoR user folder
+    const QString user = AppSettings->appsett->value("ror_user_folder").toString();
+    if(!user.isEmpty())
+        for(const char *sub : { "mods", "vehicles", "packs" })
+        {
+            const QString d = QDir(user).filePath(sub);
+            if(QFileInfo(d).isDir() && !folders.contains(d)) folders << d;
+        }
     QApplication::setOverrideCursor(Qt::WaitCursor);
     QString summary = CurrentNodeBeam->LoadRoRMeshes(folders);
     QApplication::restoreOverrideCursor();
@@ -8789,7 +8895,7 @@ void MainWindow::UndoCheckpoint()
     if(snapshot == UndoCurrent) return;
 
     UndoStack.append(UndoCurrent);
-    if(UndoStack.size() > 100) UndoStack.removeFirst();
+    while(UndoStack.size() > qMax(1, Prefs().UndoSteps)) UndoStack.removeFirst();   //Settings > Editing
     RedoStack.clear();
     UndoCurrent = snapshot;
     UndoUpdateActions();
@@ -11395,7 +11501,7 @@ void MainWindow::AddRecentFile(const QString &fileName)
     if(old >= 0) { recent.removeAt(old); times.removeAt(old); }
     recent.prepend(path);
     times.prepend(QDateTime::currentDateTime().toString(Qt::ISODate));
-    while(recent.size() > 10) { recent.removeLast(); times.removeLast(); }
+    while(recent.size() > RecentMax()) { recent.removeLast(); times.removeLast(); }
     AppSettings->appsett->setValue("ror_recent", recent);
     AppSettings->appsett->setValue("ror_recent_times", times);
 }
@@ -11465,7 +11571,7 @@ void MainWindow::BuildStartPage()
     QLabel *ht = new QLabel("<b>" + tr("Recently opened") + "</b>");
     head->addWidget(ht);
     head->addStretch();
-    QLabel *hn = new QLabel(tr("up to 10"));
+    QLabel *hn = new QLabel(tr("up to %1").arg(RecentMax()));
     hn->setStyleSheet("color: #777;");
     head->addWidget(hn);
     bv->addLayout(head);
@@ -11561,6 +11667,16 @@ void MainWindow::BuildStartPage()
     page->hide();
     //after the window is built (the views move into splitters later); not when a file was opened meanwhile
     QTimer::singleShot(0, this, [this]() { if(!StartPageLeft) ShowStartPage(true); });
+    //Settings > General: open the last vehicle or project at the start
+    if(AppSettings->appsett->value("start_open_last", false).toBool())
+    {
+        const QStringList recent = AppSettings->appsett->value("ror_recent").toStringList();
+        if(!recent.isEmpty() && QFileInfo::exists(recent.first()))
+        {
+            const QString last = recent.first();
+            QTimer::singleShot(100, this, [this, last]() { if(!StartPageLeft) OpenRecentFile(last); });
+        }
+    }
 }
 
 /* Start page instead of the tabs and views (no vehicle open) */
