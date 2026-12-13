@@ -110,6 +110,7 @@ struct RoRPhysicsSim
     int Wheels = 0;
 
     //view switches (set by the Physics tab)
+    int HighlightBeam = -1;             //clicked in the result list: glows in the 3D view
     bool Shown = false, ShowTravel = true, ShowStress = true, ShowLoad = false, ShowGhost = false, ShowForces = false, ShowGraph = true;
     QString Status;
 

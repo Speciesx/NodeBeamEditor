@@ -220,7 +220,7 @@ void GLWidget::draw()
 
     /* Physics test: the simulated vehicle on its own ground instead of the
        editor grid (z = 0) and geometry - one grid only */
-    if(Physics && Physics->Shown && Physics->Valid) { DrawPhysics(); return; }
+    if(Physics && Physics->Shown && Physics->Valid) { DrawPhysics(); DrawPhysicsHighlight(); return; }
 
     double x_min = -10 - 0.5;
     double x_max = 10 + 0.5;
@@ -5901,4 +5901,48 @@ QGLFormat GLWidget::ViewFormat()
         f.setSamples(Prefs().Antialiasing);
     }
     return f;
+}
+
+/* Physics: the shock or beam clicked in the result list glows (always on top) */
+void GLWidget::DrawPhysicsHighlight()
+{
+    const RoRPhysicsSim &s = *Physics;
+    if(s.HighlightBeam < 0 || s.HighlightBeam >= s.B.size()) return;
+    const PhysBeam &b = s.B.at(s.HighlightBeam);
+    if(b.A < 0 || b.B < 0 || b.A >= s.N.size() || b.B >= s.N.size()) return;
+    const QVector3D p1 = s.N.at(b.A).P, p2 = s.N.at(b.B).P;
+    const float dpr = devicePixelRatioF();
+    const GLboolean lighting = glIsEnabled(GL_LIGHTING), depth = glIsEnabled(GL_DEPTH_TEST);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    const float w[3] = { 14.0f, 8.0f, 3.5f };
+    const float c[3][4] = { { 1.0f, 0.85f, 0.1f, 0.25f }, { 1.0f, 0.75f, 0.1f, 0.55f }, { 1.0f, 1.0f, 0.85f, 1.0f } };
+    for(int k=0; k<3; k++)
+    {
+        glLineWidth(w[k]*dpr);
+        glColor4f(c[k][0], c[k][1], c[k][2], c[k][3]);
+        glBegin(GL_LINES);
+        glVertex3f(p1.x(), p1.y(), p1.z());
+        glVertex3f(p2.x(), p2.y(), p2.z());
+        glEnd();
+    }
+    glPointSize(11.0f*dpr);
+    glColor4f(1.0f, 0.55f, 0.05f, 1.0f);
+    glBegin(GL_POINTS);
+    glVertex3f(p1.x(), p1.y(), p1.z());
+    glVertex3f(p2.x(), p2.y(), p2.z());
+    glEnd();
+    glLineWidth(1.0f);
+    glPointSize(1.0f);
+    QPointF sp; float z;
+    if(ProjectToScreen((p1 + p2)*0.5f, sp, z))
+    {
+        glColor3f(1.0f, 0.9f, 0.4f);
+        renderText(int(sp.x()) + 12, int(sp.y()) - 8, QString("%1 - %2").arg(s.N.at(b.A).Name, s.N.at(b.B).Name), QFont("Arial", 11, QFont::Bold));
+    }
+    if(depth) glEnable(GL_DEPTH_TEST);
+    if(lighting) glEnable(GL_LIGHTING);
 }

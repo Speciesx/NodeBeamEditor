@@ -9390,6 +9390,16 @@ void MainWindow::BuildPhysicsTabs()
     head(tr("Result (since start / last drop)"));
     QLabel *impact = box(new QLabel);
     lv->addWidget(impact);
+    impact->setTextInteractionFlags(Qt::LinksAccessibleByMouse);
+    impact->setToolTip(tr("Click a shock or the beam: it lights up in the 3D view (click again: off)"));
+    QObject::connect(impact, &QLabel::linkActivated, this, [this](const QString &link)
+    {
+        if(!Physics || !link.startsWith("beam:")) return;
+        const int b = link.mid(5).toInt();
+        Physics->HighlightBeam = (b == Physics->HighlightBeam) ? -1 : b;
+        if(PhysicsUpdateUI) PhysicsUpdateUI();
+        RefreshGLViews();
+    });
     QHBoxLayout *ib = new QHBoxLayout;
     QPushButton *selDeformed = new QPushButton(tr("Select deformed beams"));
     QPushButton *selBump = new QPushButton(tr("Select shock at bump stop"));
@@ -9514,17 +9524,25 @@ void MainWindow::BuildPhysicsTabs()
         //result since the start or the last drop
         QString r = "<table>";
         auto rowR = [&r](const QString &a, const QString &b) { r += "<tr><td>" + a + "</td><td align=right><b>" + b + "</b></td></tr>"; };
+        //clickable: the shock/beam glows in the 3D view
+        auto rowL = [&r, s](int beam, const QString &a, const QString &b)
+        {
+            const bool on = beam >= 0 && beam == s->HighlightBeam;
+            r += QString("<tr%1><td><a href='beam:%2' style='color:%3; text-decoration:none'>%4</a></td><td align=right><b>%5</b></td></tr>")
+                     .arg(on ? " bgcolor='#ffe7a8'" : "").arg(beam).arg(on ? "#a04800" : "#1d1d1d").arg(a, b);
+        };
         int bumps = 0;
         for(const PhysShock &sh : s->S)
         {
             bumps += sh.Bumps;
-            rowR(tr("Max. travel %1").arg(sh.Name), QString("%1 %").arg(qRound(sh.MaxRatio*100.0f)));
+            rowL(sh.Beam, tr("Max. travel %1").arg(sh.Name), QString("%1 %").arg(qRound(sh.MaxRatio*100.0f)));
         }
         rowR(tr("Bump stop hits"), QString::number(bumps));
         QString beam = "-";
         if(s->MaxStressBeam >= 0) beam = QString("%1 % break - %2-%3").arg(qRound(s->MaxStress*100.0f))
                                           .arg(s->N.at(s->B.at(s->MaxStressBeam).A).Name, s->N.at(s->B.at(s->MaxStressBeam).B).Name);
-        rowR(tr("Highest beam stress"), beam);
+        if(s->MaxStressBeam >= 0) rowL(s->MaxStressBeam, tr("Highest beam stress"), beam);
+        else rowR(tr("Highest beam stress"), beam);
         rowR(tr("Deformed for good (deform)"), QString::number(s->DeformedCount));
         rowR(tr("Broken"), QString::number(s->BrokenCount));
         const double from = s->ReleaseTime >= 0.0 ? s->ReleaseTime : 0.0;
