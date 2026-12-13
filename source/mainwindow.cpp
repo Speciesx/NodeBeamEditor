@@ -11199,6 +11199,7 @@ void MainWindow::UpdateWheelsPanel()
             g->addWidget(new QLabel("<b>" + tr("Wheel A") + "</b>"), 0, 2);
             g->addWidget(new QLabel("<b>" + tr("Wheel B") + "</b>"), 0, 3);
             g->addWidget(new QLabel("<b>" + tr("Differential") + "</b>"), 0, 4);
+            g->addWidget(new QLabel("<b>" + tr("Modes in the game (switched in this order)") + "</b>"), 0, 5);
         }
         auto wheelOf = [nb](const QString &a, const QString &b) -> QString
         {
@@ -11261,8 +11262,33 @@ void MainWindow::UpdateWheelsPanel()
             QObject::connect(cb, QOverload<int>::of(&QComboBox::activated), cb, apply);
             QObject::connect(cb->lineEdit(), &QLineEdit::editingFinished, cb, apply);
             g->addWidget(cb, r + 1, 4);
+            //what the letters mean, in the order RoR switches through them
+            QLabel *meaning = new QLabel;
+            meaning->setStyleSheet("color: #444;");
+            auto explain = [meaning](const QString &letters)
+            {
+                QStringList modes;
+                bool bad = false;
+                for(const QChar c : letters)
+                {
+                    if(c.isSpace()) continue;
+                    switch(c.toLower().toLatin1())
+                    {
+                        case 'o': modes << tr("open"); break;
+                        case 'l': modes << tr("locked"); break;
+                        case 's': modes << tr("split (equal torque)"); break;
+                        case 'v': modes << tr("viscous (2020.01+)"); break;
+                        default: modes << QString("<span style='color:#c00'>%1 ?</span>").arg(c); bad = true;
+                    }
+                }
+                meaning->setText(modes.isEmpty() ? tr("RoR default") : modes.join(QString(" %1 ").arg(QChar(0x2192))));
+                meaning->setToolTip(bad ? tr("Letters RoR knows: o open, l locked, s split, v viscous") : QString());
+            };
+            explain(value);
+            QObject::connect(cb, &QComboBox::editTextChanged, meaning, explain);
+            g->addWidget(meaning, r + 1, 5);
         }
-        g->setColumnStretch(5, 1);
+        g->setColumnStretch(6, 1);
         bl->addLayout(g);
         QHBoxLayout *ab = new QHBoxLayout;
         QPushButton *add = new QPushButton(tr("+ Axle (click two wheels)"));
