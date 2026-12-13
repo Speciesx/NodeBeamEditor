@@ -946,10 +946,12 @@ void GLWidget::paintGL()
     glTranslatef(ViewOffsetX, ViewOffsetY, ViewOffsetZ); //Move 3D view around
     glEnable(GL_MULTISAMPLE);
     SectionClip(true);
-    WorkPlane::DrawBlueprints(this, Planes);   //pictures in the construction planes, behind the vehicle
+    WorkPlane::DrawBlueprints(this, Planes, true, false);   //pictures behind the vehicle
     draw(); //draw nodes, beams, wheels, lines
     SectionClip(false);
+    WorkPlane::DrawBlueprints(this, Planes, true, true);    //or over it
     DrawSections();
+    DrawPrintHandles();
     DrawWorkPlanes();
 
     //Adjust the world matrix for 3D reference mesh
@@ -1931,6 +1933,8 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
             return;
         }
     }
+    //tab "Blueprints": pick and drag the pictures
+    if(Planes && Planes->PrintTool && event->button() == Qt::LeftButton && PrintPress(event)) return;
     //Section handle: drag the active section along its normal
     if(Sections && (event->buttons() & Qt::LeftButton))
     {
@@ -2385,6 +2389,11 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
     }
     if(Physics && Physics->Shown && Physics->Valid && Physics->HandMode) setCursor(Qt::OpenHandCursor);
     else if(cursor().shape() == Qt::OpenHandCursor || cursor().shape() == Qt::ClosedHandCursor) unsetCursor();
+    if(PrintDrag && Planes)
+    {
+        PrintMove(event);
+        return;
+    }
     if(SectionDragging && Sections && Sections->Active >= 0 && Sections->Active < Sections->Planes.size())
     {
         //mouse movement along the handle on screen = movement along the normal
@@ -2835,6 +2844,13 @@ void GLWidget::mouseReleaseEvent(QMouseEvent *event)
     {
         Physics->GrabNode = -1;
         setCursor(Qt::OpenHandCursor);
+        updateGL();
+        return;
+    }
+    if(PrintDrag)
+    {
+        PrintDrag = 0;
+        emit BlueprintChanged(true);
         updateGL();
         return;
     }
@@ -5571,4 +5587,251 @@ void GLWidget::FitView()
     ViewOffsetZ = -centre.z();
     ZoomFactor = qBound(0.05f, dist/10.0f, 200.0f);
     ProjectionDirty = true;
+}
+
+/* ===== Tab "Blueprints": pick, drag and handles of the pictures ===== */
+
+/* Where the mouse ray meets the plane of a blueprint */
+bool GLWidget::PrintRay(const QPoint &pos, const PlaneBlueprint &bp, int slot, QVector3D &hit)
+{
+    const int a = WorkPlane::SlotAxis(slot);
+    const QVector3D p0 = UnprojectAt(pos, -1.0f), p1 = UnprojectAt(pos, 1.0f);
+    const QVector3D dir = p1 - p0;
+    if(qAbs(dir[a]) < 1e-9f) return false;
+    const float t = (bp.Depth - p0[a])/dir[a];
+    if(t < 0.0f) return false;
+    hit = p0 + dir*t;
+    return true;
+}
+
+static bool PrintInside(const PlaneBlueprint &bp, int slot, const QVector3D &hit)
+{
+    const QPointF l = WorkPlane::BlueprintLocal(bp, slot, hit);
+    return qAbs(l.x()) <= bp.Width*0.5f && qAbs(l.y()) <= WorkPlane::BlueprintHeight(bp)*0.5f;
+}
+
+static double PrintSegDist(const QPointF &m, const QPointF &a, const QPointF &b)
+{
+    const QPointF d = b - a;
+    const double len2 = d.x()*d.x() + d.y()*d.y();
+    const double u = len2 > 1.0 ? qBound(0.0, ((m.x() - a.x())*d.x() + (m.y() - a.y())*d.y())/len2, 1.0) : 0.0;
+    return QLineF(a + d*u, m).length();
+}
+
+bool GLWidget::PrintPress(QMouseEvent *event)
+{
+    WorkPlaneState &P = *Planes;
+    const QPoint pos = event->pos();
+    const int sel = qBound(0, P.PrintSelected, int(BlueprintSlots) - 1);
+    //"2 points": two clicks on the selected picture
+    if(P.PrintCalib > 0)
+    {
+        QVector3D hit;
+        if(P.Prints[sel].Image.isNull() || !PrintRay(pos, P.Prints[sel], sel, hit)) return true;
+        if(P.PrintCalib == 1) { P.PrintCalibP1 = hit; P.PrintCalib = 2; }
+        else { P.PrintCalib = 0; emit BlueprintCalibrated(P.PrintCalibP1, hit); }
+        updateGL();
+        return true;
+    }
+    if(!P.PrintsAll || !P.Prints3D) return false;
+    QMatrix4x4 modelview, projection;
+    GetViewMatrices(&modelview, &projection);
+    const QVector3D forward = -modelview.row(2).toVector3D().normalized();
+    auto start = [&](int mode, const QVector3D &hit)
+    {
+        PrintDrag = mode;
+        PrintDragStart = pos;
+        PrintDragFrom = P.Prints[P.PrintSelected];
+        PrintDragHit = hit;
+        return true;
+    };
+    //handles of the selected picture (hand)
+    const PlaneBlueprint &sb = P.Prints[sel];
+    if(!sb.Image.isNull() && sb.Show && !sb.Locked && P.PrintMode == 0)
+    {
+        const QVector3D c = WorkPlane::BlueprintPoint(sb, sel, 0, 0), n = WorkPlane::SlotNormal(sel);
+        QPointF b, t1, t2; float z;
+        if(ProjectToScreen(c, b, z) && ProjectToScreen(c + n*HandleLength(), t1, z) && ProjectToScreen(c - n*HandleLength(), t2, z)
+           && (PrintSegDist(QPointF(pos), b, t1) < 9.0 || PrintSegDist(QPointF(pos), b, t2) < 9.0)
+           && QLineF(b, QPointF(pos)).length() > 12.0)
+            return start(2, c);
+        QVector3D corners[4]; QPointF tex[4];
+        if(WorkPlane::BlueprintCorners(P, sel, corners, tex))
+            for(int i=0; i<4; i++)
+            {
+                QPointF sp;
+                if(ProjectToScreen(corners[i], sp, z) && QLineF(sp, QPointF(pos)).length() < 10.0) return start(3, corners[i]);
+            }
+    }
+    //the picture under the mouse (the selected one first)
+    int best = -1;
+    float bestD = 1e30f;
+    QVector3D bestHit;
+    const QVector3D eye = UnprojectAt(pos, -1.0f);
+    for(int s=0; s<BlueprintSlots; s++)
+    {
+        if(!WorkPlane::BlueprintVisible(P, s, forward)) continue;
+        QVector3D hit;
+        if(!PrintRay(pos, P.Prints[s], s, hit) || !PrintInside(P.Prints[s], s, hit)) continue;
+        const float d = (hit - eye).length() - (s == sel ? 1e6f : 0.0f);
+        if(d < bestD) { bestD = d; best = s; bestHit = hit; }
+    }
+    if(best < 0) return false;
+    if(best != P.PrintSelected) { P.PrintSelected = best; emit BlueprintPicked(best); }
+    if(P.Prints[best].Locked) { updateGL(); return true; }
+    static const int modes[] = { 1, 1, 2, 4 };
+    return start(modes[qBound(0, P.PrintMode, 3)], bestHit);
+}
+
+void GLWidget::PrintMove(QMouseEvent *event)
+{
+    WorkPlaneState &P = *Planes;
+    const int s = qBound(0, P.PrintSelected, int(BlueprintSlots) - 1);
+    PlaneBlueprint &bp = P.Prints[s];
+    const PlaneBlueprint &from = PrintDragFrom;
+    const bool fine = event->modifiers() & Qt::ShiftModifier, snap = event->modifiers() & Qt::ControlModifier;
+    const int a = WorkPlane::SlotAxis(s), H = WorkPlane::HAxis(a), V = WorkPlane::VAxis(a);
+    auto rounded = [](float v, float step) { return qRound(v/step)*step; };
+    QVector3D hit;
+    if(PrintDrag == 2)
+    {
+        //mouse movement along the arrow on screen = movement along the axis
+        const QVector3D c = WorkPlane::BlueprintPoint(from, s, 0, 0);
+        QPointF b, t; float z;
+        if(ProjectToScreen(c, b, z) && ProjectToScreen(c + WorkPlane::SlotNormal(s)*HandleLength(), t, z))
+        {
+            const QPointF d = t - b, m = QPointF(event->pos() - PrintDragStart);
+            const double len2 = d.x()*d.x() + d.y()*d.y();
+            if(len2 > 1.0)
+            {
+                float moved = float((m.x()*d.x() + m.y()*d.y())/len2)*HandleLength()*WorkPlane::SlotNormal(s)[a];
+                if(fine) moved *= 0.1f;
+                bp.Depth = from.Depth + moved;
+                if(snap) bp.Depth = rounded(bp.Depth, 0.05f);
+            }
+        }
+    }
+    else if(PrintRay(event->pos(), from, s, hit))
+    {
+        if(PrintDrag == 1)
+        {
+            QVector3D d = hit - PrintDragHit;
+            if(fine) d *= 0.1f;
+            bp.CenterH = from.CenterH + d[H];
+            bp.CenterV = from.CenterV + d[V];
+            if(snap) { bp.CenterH = rounded(bp.CenterH, 0.01f); bp.CenterV = rounded(bp.CenterV, 0.01f); }
+        }
+        else if(PrintDrag == 3)
+        {
+            const QPointF l0 = WorkPlane::BlueprintLocal(from, s, PrintDragHit), l1 = WorkPlane::BlueprintLocal(from, s, hit);
+            const double r0 = qSqrt(l0.x()*l0.x() + l0.y()*l0.y()), r1 = qSqrt(l1.x()*l1.x() + l1.y()*l1.y());
+            if(r0 > 1e-6)
+            {
+                float f = float(r1/r0);
+                if(fine) f = 1.0f + (f - 1.0f)*0.1f;
+                bp.Width = qMax(0.01f, from.Width*f);
+                if(snap) bp.Width = qMax(0.01f, rounded(bp.Width, 0.01f));
+            }
+        }
+        else if(PrintDrag == 4)
+        {
+            const QPointF l0 = WorkPlane::BlueprintLocal(from, s, PrintDragHit), l1 = WorkPlane::BlueprintLocal(from, s, hit);
+            float d = float(qRadiansToDegrees(qAtan2(l1.y(), l1.x()) - qAtan2(l0.y(), l0.x())));
+            while(d > 180.0f) d -= 360.0f;
+            while(d < -180.0f) d += 360.0f;
+            if(fine) d *= 0.1f;
+            bp.Angle = from.Angle + d;
+            if(snap) bp.Angle = rounded(bp.Angle, 1.0f);
+        }
+    }
+    emit BlueprintChanged(false);
+    updateGL();
+}
+
+/* Frame, corners and arrow of the selected picture; points of "2 points" */
+void GLWidget::DrawPrintHandles()
+{
+    if(!Planes || !Planes->PrintTool || !Planes->PrintsAll || !Planes->Prints3D) return;
+    const WorkPlaneState &P = *Planes;
+    const int s = qBound(0, P.PrintSelected, int(BlueprintSlots) - 1);
+    const PlaneBlueprint &bp = P.Prints[s];
+    QVector3D c[4]; QPointF t[4];
+    if(!bp.Show || !WorkPlane::BlueprintCorners(P, s, c, t)) return;
+    const float dpr = devicePixelRatioF();
+    const GLboolean lighting = glIsEnabled(GL_LIGHTING), tex = glIsEnabled(GL_TEXTURE_2D);
+    glDisable(GL_LIGHTING);
+    glDisable(GL_TEXTURE_2D);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    //frame
+    glLineWidth(2.0f*dpr);
+    glColor4f(0.18f, 0.5f, 0.85f, 1.0f);
+    glBegin(GL_LINE_LOOP);
+    for(int i=0; i<4; i++) glVertex3f(c[i].x(), c[i].y(), c[i].z());
+    glEnd();
+    const QVector3D m = WorkPlane::BlueprintPoint(bp, s, 0, 0), n = WorkPlane::SlotNormal(s);
+    const QFont font("Arial", 10, QFont::Bold);
+    const int a = WorkPlane::SlotAxis(s);
+    if(!bp.Locked)
+    {
+        //corners (size) and centre (move in the plane)
+        if(P.PrintMode == 0)
+        {
+            glPointSize(10.0f*dpr);
+            glColor4f(0.18f, 0.5f, 0.85f, 1.0f);
+            glBegin(GL_POINTS); for(int i=0; i<4; i++) glVertex3f(c[i].x(), c[i].y(), c[i].z()); glEnd();
+            glPointSize(6.0f*dpr);
+            glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+            glBegin(GL_POINTS); for(int i=0; i<4; i++) glVertex3f(c[i].x(), c[i].y(), c[i].z()); glEnd();
+        }
+        const float cross = HandleLength()*0.12f;
+        const int H = WorkPlane::HAxis(a), V = WorkPlane::VAxis(a);
+        QVector3D dh, dv; dh[H] = cross; dv[V] = cross;
+        glLineWidth(2.0f*dpr);
+        glColor4f(1.0f, 1.0f, 1.0f, 0.95f);
+        glBegin(GL_LINES);
+        for(const QVector3D &d : { dh, dv }) { const QVector3D p = m - d, q = m + d; glVertex3f(p.x(), p.y(), p.z()); glVertex3f(q.x(), q.y(), q.z()); }
+        glEnd();
+        //arrow along the axis
+        if(P.PrintMode == 0 || P.PrintMode == 2)
+        {
+            glLineWidth(3.0f*dpr);
+            glColor4f(1.0f, 0.6f, 0.12f, 1.0f);
+            RoRArrow(m, n, HandleLength());
+            RoRArrow(m, -n, HandleLength());
+        }
+    }
+    //label: position along the axis (while dragging: the value that changes)
+    QPointF tip; float z;
+    if(ProjectToScreen(m + n*HandleLength(), tip, z))
+    {
+        static const char *names = "XYZ";
+        QString text = QString("%1 = %2 m").arg(QChar(names[a])).arg(bp.Depth, 0, 'f', 3);
+        if(PrintDrag == 1) text = tr("centre %1 / %2 m").arg(bp.CenterH, 0, 'f', 3).arg(bp.CenterV, 0, 'f', 3);
+        else if(PrintDrag == 3) text = tr("width %1 m").arg(bp.Width, 0, 'f', 3);
+        else if(PrintDrag == 4) text = tr("angle %1").arg(bp.Angle, 0, 'f', 1) + QChar(0xB0);
+        else if(PrintDrag == 2) text += QString("  (%1 %2)").arg(QChar(0x0394)).arg(bp.Depth - PrintDragFrom.Depth, 0, 'f', 3);
+        if(bp.Locked) text += tr("  (locked)");
+        glColor3f(1.0f, 0.85f, 0.5f);
+        renderText(int(tip.x()) + 10, int(tip.y()) - 6, text, font);
+    }
+    //"2 points"
+    if(P.PrintCalib > 0)
+    {
+        if(P.PrintCalib == 2)
+        {
+            glPointSize(10.0f*dpr);
+            glColor4f(1.0f, 0.6f, 0.12f, 1.0f);
+            glBegin(GL_POINTS); glVertex3f(P.PrintCalibP1.x(), P.PrintCalibP1.y(), P.PrintCalibP1.z()); glEnd();
+        }
+        glColor3f(1.0f, 0.85f, 0.5f);
+        renderText(10, 40, P.PrintCalib == 1 ? tr("2 points: click the first point of a known length on the picture")
+                                             : tr("2 points: click the second point"), QFont("Arial", 11, QFont::Bold));
+    }
+    glLineWidth(1.0f);
+    glPointSize(1.0f);
+    glEnable(GL_DEPTH_TEST);
+    if(lighting) glEnable(GL_LIGHTING);
+    if(tex) glEnable(GL_TEXTURE_2D);
 }

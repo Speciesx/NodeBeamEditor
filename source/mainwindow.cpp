@@ -47,6 +47,7 @@
 #include <QMap>
 #include <QBuffer>
 #include <QPainter>
+#include <QCryptographicHash>
 #include <QScrollArea>
 #include <QHeaderView>
 #include <QSignalBlocker>
@@ -705,6 +706,7 @@ MainWindow::MainWindow(QWidget *parent) :
     BuildRoRCreateTabs();
     BuildSectionTabs();
     BuildViewBar();
+    BuildBlueprintsTab();
     BuildStartPage();
     BuildPhysicsTabs();
     BuildChecksTab();
@@ -1056,6 +1058,7 @@ void MainWindow::OpenRoRFile(const QString &fileName, const QString *text)
     ShowStartPage(false);
     ShowRoRPage(0); //Components
     if(!CurrentNodeBeam->RoRExtra.Wheels.isEmpty()) FillRoRWheelPanel(0); //new wheels like the file's
+    LoadBlueprints();   //the pictures of this vehicle
     //the whole vehicle in the 3D views, once the panels have their size
     QTimer::singleShot(50, this, [this]() { for(int i=0; i<2; i++) glWidgetViews[i]->ResetView(); });
     //Widen the left panel so all RoR tabs fit without scroll buttons
@@ -4132,10 +4135,8 @@ void MainWindow::JBEAM_Update()
 /* Open blueprint adjustment widget for ortographic view */
 void MainWindow::AdjustBlueprint(int WidgetID)
 {
-    blueprints bps(this);
-    bps.glwidgetortho = glWidgetOViews[WidgetID];
-    QObject::connect(&bps,SIGNAL(updateGL()),glWidgetOViews[0],SLOT(updateGL()));
-    bps.exec();
+    Q_UNUSED(WidgetID);
+    OpenBlueprintsTab(WorkPlanes.PrintSelected);   //everything about blueprints is in the tab
 }
 
 /* Open files dragged and dropped on the window */
@@ -6622,6 +6623,16 @@ static QIcon RoRCreateIcon(const QString &name)
         {"cerror", "c 18 18 13;l 12 12 24 24;l 24 12 12 24"},
         {"cwarn", "p 18 4 33 31 3 31 18 4;l 18 13 18 22;c 18 26 1"},
         {"cinfo", "c 18 18 13;l 18 16 18 26;c 18 11 1"},
+        {"bpload", "r 3 9 24 20;p 6 25 12 18 17 23 20 20 24 25;c 20 15 2;l 30 3 30 13;l 25 8 35 8"},
+        {"bprepl", "r 3 5 18 15;r 13 16 20 16;p 26 8 30 8 30 12;l 30 8 25 13"},
+        {"bpdel", "r 3 6 22 18;l 21 20 32 31;l 32 20 21 31"},
+        {"bpfit", "r 3 10 30 18;p 8 23 28 23 25 17 15 17 8 23;l 3 4 3 8;l 33 4 33 8;l 3 6 33 6"},
+        {"bpcal", "l 6 21 30 7;c 6 21 3;c 30 7 3;t 18 30 10 2.4 m"},
+        {"bpmir", "l 18 3 18 33;p 14 10 6 18 14 26 14 10;p 22 10 30 18 22 26 22 10"},
+        {"bphand", "p 11 19 11 9 15 9 15 17;p 15 9 15 6 19 6 19 17;p 19 8 23 8 23 18;p 23 11 27 11 27 23 23 31 13 31 6 23 9 19 13 22"},
+        {"bpplane", "p 4 26 14 12 32 12 22 26 4 26;l 11 19 25 19;p 14 16 11 19 14 22;p 22 16 25 19 22 22"},
+        {"bpaxis", "p 4 26 14 12 32 12 22 26 4 26;l 18 33 18 3;p 14 7 18 3 22 7;p 14 29 18 33 22 29"},
+        {"bprot", "p 26 11 21 7 14 7 9 12 8 20 12 27 20 29 27 24 28 18;p 26 5 26 12 19 12"},
         {"chigh", "c 18 18 5;l 18 3 18 9;l 18 27 18 33;l 3 18 9 18;l 27 18 33 18;l 8 8 12 12;l 28 28 24 24;l 28 8 24 12;l 8 28 12 24"},
         {"spicker", "c 15 15 9;l 22 22 31 31;c 15 15 2"},
         {"sorg", "c 7 8 2;c 7 18 2;c 7 28 2;l 12 8 30 8;l 12 18 26 18;l 12 28 30 28"},
@@ -7870,6 +7881,7 @@ void MainWindow::SortTopTabs()
     add(DrivetrainTopPage ? DrivetrainTopPage : create("Drivetrain"));
     for(const QString &t : {"Hydraulics", "Aircraft", "Boat", "Hooks & Ropes", "Lights & Sounds", "Cameras", "Meshes"}) add(create(t));
     add(SectionTopPage);
+    add(BlueprintsTopPage);
     add(PhysicsTopPage);
     add(ChecksTopPage);
     add(RoRDisplayTab);
@@ -9817,20 +9829,13 @@ void MainWindow::BuildViewBar()
     WorkPlanes.RotateCenter = ini->value("work_planes/rotate_center", 1).toInt() == 0 ? 0 : 1;
     WorkPlanes.Symmetric = qBound(-1, ini->value("work_planes/symmetric", -1).toInt(), 2);
     WorkPlanes.Work = qBound(-1, ini->value("work_planes/work", -1).toInt(), 2);
-    for(int a=0; a<3; a++)
-    {
-        const QString k = QString("work_planes/blueprint_%1/").arg(WorkPlane::Name(a));
-        PlaneBlueprint &bp = WorkPlanes.Prints[a];
-        bp.File = ini->value(k + "file").toString();
-        bp.Show = ini->value(k + "show", true).toBool();
-        bp.Width = ini->value(k + "width", 4.0).toFloat();
-        bp.CenterH = ini->value(k + "center_h", 0.0).toFloat();
-        bp.CenterV = ini->value(k + "center_v", 0.0).toFloat();
-        bp.Opacity = ini->value(k + "opacity", 0.6).toFloat();
-        bp.Rotate = ini->value(k + "rotate", 0).toInt();
-        bp.Mirror = ini->value(k + "mirror", false).toBool();
-        if(!bp.File.isEmpty()) bp.Image = QImage(bp.File);
-    }
+    //display of the blueprints (the pictures themselves belong to the vehicle, see LoadBlueprints)
+    WorkPlanes.PrintsAll = ini->value("blueprints/show_all", true).toBool();
+    WorkPlanes.Prints3D = ini->value("blueprints/in_3d", true).toBool();
+    WorkPlanes.PrintsOrtho = ini->value("blueprints/in_ortho", true).toBool();
+    WorkPlanes.PrintsBehind = ini->value("blueprints/behind", true).toBool();
+    WorkPlanes.PrintsOwnView = ini->value("blueprints/own_view", false).toBool();
+    WorkPlanes.PrintsOpacity = qBound(0.05f, ini->value("blueprints/opacity_all", 1.0).toFloat(), 1.0f);
     for(int i=0; i<2; i++)
     {
         glWidgetViews[i]->Planes = &WorkPlanes;
@@ -9983,19 +9988,13 @@ void MainWindow::SaveWorkPlanes()
     ini->setValue("work_planes/rotate_center", WorkPlanes.RotateCenter);
     ini->setValue("work_planes/symmetric", WorkPlanes.Symmetric);
     ini->setValue("work_planes/work", WorkPlanes.Work);
-    for(int a=0; a<3; a++)
-    {
-        const QString k = QString("work_planes/blueprint_%1/").arg(WorkPlane::Name(a));
-        const PlaneBlueprint &bp = WorkPlanes.Prints[a];
-        ini->setValue(k + "file", bp.File);
-        ini->setValue(k + "show", bp.Show);
-        ini->setValue(k + "width", double(bp.Width));
-        ini->setValue(k + "center_h", double(bp.CenterH));
-        ini->setValue(k + "center_v", double(bp.CenterV));
-        ini->setValue(k + "opacity", double(bp.Opacity));
-        ini->setValue(k + "rotate", bp.Rotate);
-        ini->setValue(k + "mirror", bp.Mirror);
-    }
+    ini->setValue("blueprints/show_all", WorkPlanes.PrintsAll);
+    ini->setValue("blueprints/in_3d", WorkPlanes.Prints3D);
+    ini->setValue("blueprints/in_ortho", WorkPlanes.PrintsOrtho);
+    ini->setValue("blueprints/behind", WorkPlanes.PrintsBehind);
+    ini->setValue("blueprints/own_view", WorkPlanes.PrintsOwnView);
+    ini->setValue("blueprints/opacity_all", double(WorkPlanes.PrintsOpacity));
+    SaveBlueprints();
     for(auto &f : ViewBarRefresh) f();
 }
 
@@ -10027,14 +10026,8 @@ void MainWindow::ShowPlaneMenu(int a, const QPoint &global)
     menu.addSeparator();
     QAction *show = menu.addAction(WorkPlanes.Show[a] ? tr("Hide plane") : tr("Show plane"));
     menu.addSeparator();
-    PlaneBlueprint &bp = WorkPlanes.Prints[a];
-    QAction *bpLoad = menu.addAction(bp.Image.isNull() ? tr("Blueprint picture ...") : tr("Other blueprint picture ..."));
-    QAction *bpAdjust = menu.addAction(tr("Blueprint size and position ..."));
-    QAction *bpShow = menu.addAction(tr("Show blueprint"));
-    bpShow->setCheckable(true);
-    bpShow->setChecked(bp.Show);
-    QAction *bpRemove = menu.addAction(tr("Remove blueprint"));
-    for(QAction *x : { bpAdjust, bpShow, bpRemove }) x->setEnabled(!bp.Image.isNull());
+    QAction *bpTab = menu.addAction(tr("Blueprints ..."));
+    bpTab->setToolTip(tr("Pictures of the vehicle sides: tab \"Blueprints\""));
     menu.setToolTipsVisible(true);
     QAction *chosen = menu.exec(global);
     if(!chosen) return;
@@ -10103,110 +10096,22 @@ void MainWindow::ShowPlaneMenu(int a, const QPoint &global)
         SaveWorkPlanes();
         RefreshGLViews();
     }
-    else if(chosen == bpLoad)
-    {
-        const QString start = bp.File.isEmpty() ? AppSettings->appsett->value("last_blueprint_dir").toString() : QFileInfo(bp.File).absolutePath();
-        const QString file = QFileDialog::getOpenFileName(this, tr("Blueprint for plane %1").arg(name), start,
-                                                          tr("Pictures (*.png *.jpg *.jpeg *.bmp *.gif *.tga *.dds);;All files (*.*)"));
-        if(file.isEmpty()) return;
-        AppSettings->appsett->setValue("last_blueprint_dir", QFileInfo(file).absolutePath());
-        QImage img(file);
-        if(img.isNull()) { QMessageBox::warning(this, tr("Blueprint"), tr("Cannot read %1").arg(file)); return; }
-        const bool first = bp.Image.isNull();
-        bp.File = file;
-        bp.Image = img;
-        bp.Show = true;
-        if(first) BlueprintFit(a);
-        SaveWorkPlanes();
-        RefreshGLViews();
-        AdjustBlueprintDialog(a);
-    }
-    else if(chosen == bpAdjust) AdjustBlueprintDialog(a);
-    else if(chosen == bpShow) { bp.Show = bpShow->isChecked(); SaveWorkPlanes(); RefreshGLViews(); }
-    else if(chosen == bpRemove)
-    {
-        bp = PlaneBlueprint();
-        SaveWorkPlanes();
-        RefreshGLViews();
-    }
+    else if(chosen == bpTab) OpenBlueprintsTab(a*2);
 }
 
 /* Blueprint as large as the vehicle along the plane's horizontal axis, centred on it */
-void MainWindow::BlueprintFit(int a)
+void MainWindow::BlueprintFit(int slot)
 {
     NodeBeam *nb = CurrentNodeBeam;
-    PlaneBlueprint &bp = WorkPlanes.Prints[a];
+    PlaneBlueprint &bp = WorkPlanes.Prints[slot];
     if(nb->Nodes.isEmpty()) return;
-    const int H = WorkPlane::HAxis(a), V = WorkPlane::VAxis(a);
+    const int a = WorkPlane::SlotAxis(slot), H = WorkPlane::HAxis(a), V = WorkPlane::VAxis(a);
     QVector3D mn = WorkPlane::Pos(nb->Nodes.at(0)), mx = mn;
     for(const Node &n : nb->Nodes) { const QVector3D p = WorkPlane::Pos(n); for(int k=0; k<3; k++) { mn[k] = qMin(mn[k], p[k]); mx[k] = qMax(mx[k], p[k]); } }
     bp.Width = qMax(0.1f, mx[H] - mn[H]);
+    bp.Angle = 0.0f;
     bp.CenterH = 0.5f*(mn[H] + mx[H]);
     bp.CenterV = 0.5f*(mn[V] + mx[V]);
-}
-
-/* Size, position, look of a blueprint; the views follow every change */
-void MainWindow::AdjustBlueprintDialog(int a)
-{
-    PlaneBlueprint &bp = WorkPlanes.Prints[a];
-    if(bp.Image.isNull()) return;
-    const char *axis = "xyz";
-    QDialog dialog(this);
-    dialog.setWindowTitle(tr("Blueprint in plane %1").arg(WorkPlane::Name(a)));
-    QFormLayout *f = new QFormLayout(&dialog);
-    QLabel *file = new QLabel(QFileInfo(bp.File).fileName() + QString("  (%1 x %2 px)").arg(bp.Image.width()).arg(bp.Image.height()));
-    file->setStyleSheet("color: #555;");
-    f->addRow(tr("Picture"), file);
-    auto spin = [&dialog](double v, double mn, double mx, double step, int dec, const QString &suffix)
-    {
-        QDoubleSpinBox *s = new QDoubleSpinBox(&dialog);
-        s->setRange(mn, mx); s->setDecimals(dec); s->setSingleStep(step); s->setValue(v); s->setSuffix(suffix);
-        s->setKeyboardTracking(false);
-        return s;
-    };
-    QDoubleSpinBox *width = spin(bp.Width, 0.01, 1000, 0.05, 3, " m");
-    QDoubleSpinBox *ch = spin(bp.CenterH, -1000, 1000, 0.05, 3, " m");
-    QDoubleSpinBox *cv = spin(bp.CenterV, -1000, 1000, 0.05, 3, " m");
-    QDoubleSpinBox *opacity = spin(bp.Opacity*100.0, 5, 100, 5, 0, " %");
-    QComboBox *rotate = new QComboBox(&dialog);
-    rotate->addItems(QStringList() << QString::fromUtf8("0\xC2\xB0") << QString::fromUtf8("90\xC2\xB0") << QString::fromUtf8("180\xC2\xB0") << QString::fromUtf8("270\xC2\xB0"));
-    rotate->setCurrentIndex((bp.Rotate/90) % 4);
-    QCheckBox *mirror = new QCheckBox(tr("Mirror"), &dialog);
-    mirror->setChecked(bp.Mirror);
-    f->addRow(tr("Width (along %1)").arg(QChar(axis[WorkPlane::HAxis(a)])), width);
-    f->addRow(tr("Centre %1").arg(QChar(axis[WorkPlane::HAxis(a)])), ch);
-    f->addRow(tr("Centre %1").arg(QChar(axis[WorkPlane::VAxis(a)])), cv);
-    f->addRow(tr("Opacity"), opacity);
-    f->addRow(tr("Rotate"), rotate);
-    f->addRow(QString(), mirror);
-    QPushButton *fit = new QPushButton(tr("Fit to the vehicle"));
-    fit->setToolTip(tr("As wide as the vehicle along %1, centred on it").arg(QChar(axis[WorkPlane::HAxis(a)])));
-    f->addRow(QString(), fit);
-    const PlaneBlueprint before = bp;
-    auto apply = [this, &bp, width, ch, cv, opacity, rotate, mirror]()
-    {
-        bp.Width = float(width->value()); bp.CenterH = float(ch->value()); bp.CenterV = float(cv->value());
-        bp.Opacity = float(opacity->value()/100.0); bp.Rotate = rotate->currentIndex()*90; bp.Mirror = mirror->isChecked();
-        RefreshGLViews();
-    };
-    for(QDoubleSpinBox *s : { width, ch, cv, opacity }) QObject::connect(s, QOverload<double>::of(&QDoubleSpinBox::valueChanged), &dialog, apply);
-    QObject::connect(rotate, QOverload<int>::of(&QComboBox::currentIndexChanged), &dialog, apply);
-    QObject::connect(mirror, &QCheckBox::toggled, &dialog, apply);
-    QObject::connect(fit, &QPushButton::clicked, &dialog, [this, a, &bp, width, ch, cv]()
-    {
-        BlueprintFit(a);
-        const QSignalBlocker b1(width), b2(ch), b3(cv);
-        width->setValue(bp.Width); ch->setValue(bp.CenterH); cv->setValue(bp.CenterV);
-        RefreshGLViews();
-    });
-    QDialogButtonBox *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    QObject::connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    QObject::connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    f->addRow(box);
-    if(dialog.exec() == QDialog::Accepted) apply();
-    else bp = before;
-    SaveWorkPlanes();
-    RefreshGLViews();
 }
 
 /* ===== Vehicle type: which tabs ===== */
@@ -10464,6 +10369,7 @@ QWidget *MainWindow::LeftPanelOfTop(QWidget *top) const
     if(!top) return nullptr;
     if(top == DrivetrainTopPage) return RoREngineView;
     if(top == SectionTopPage) return SectionLeftPage;
+    if(top == BlueprintsTopPage) return BlueprintsLeftPage;
     if(top == ChecksTopPage) return RoRChecksPage;
     if(top == VehicleTopPage) return RoRVehicleView;
     if(top == ui->tab_4 && RoRMode) return RoRWheelsView;   //Wheels in RoR mode
@@ -11528,4 +11434,599 @@ void MainWindow::ShowStartPage(bool on)
             }
         });
     }
+}
+
+/* ===== Top tab "Blueprints": one picture per side of the vehicle ===== */
+
+static QString BlueprintSlotName(int s)
+{
+    static const char *names[] = { QT_TRANSLATE_NOOP("MainWindow", "Left side"), QT_TRANSLATE_NOOP("MainWindow", "Right side"),
+                                   QT_TRANSLATE_NOOP("MainWindow", "Front"), QT_TRANSLATE_NOOP("MainWindow", "Back"),
+                                   QT_TRANSLATE_NOOP("MainWindow", "Top"), QT_TRANSLATE_NOOP("MainWindow", "Bottom") };
+    return QCoreApplication::translate("MainWindow", names[qBound(0, s, 5)]);
+}
+
+/* Settings group of the open vehicle (the pictures belong to it) */
+QString MainWindow::BlueprintKey() const
+{
+    const QString file = CurrentNodeBeam ? CurrentNodeBeam->RoRExtra.Info.SourceFile : QString();
+    if(file.isEmpty()) return QStringLiteral("blueprints/new/");
+    const QByteArray h = QCryptographicHash::hash(QFileInfo(file).absoluteFilePath().toLower().toUtf8(), QCryptographicHash::Md5).toHex().left(12);
+    return QStringLiteral("blueprints/") + QString::fromLatin1(h) + "/";
+}
+
+void MainWindow::LoadBlueprints()
+{
+    QSettings *ini = AppSettings->appsett;
+    const QString key = BlueprintKey();
+    for(int s=0; s<BlueprintSlots; s++)
+    {
+        const QString k = key + QString("slot%1/").arg(s);
+        PlaneBlueprint bp;
+        bp.File = ini->value(k + "file").toString();
+        if(!bp.File.isEmpty())
+        {
+            bp.Image = QImage(bp.File);
+            bp.Show = ini->value(k + "show", true).toBool();
+            bp.Width = ini->value(k + "width", 4.0).toFloat();
+            bp.CenterH = ini->value(k + "center_h", 0.0).toFloat();
+            bp.CenterV = ini->value(k + "center_v", 0.0).toFloat();
+            bp.Depth = ini->value(k + "depth", 0.0).toFloat();
+            bp.Opacity = ini->value(k + "opacity", 0.6).toFloat();
+            bp.Rotate = ini->value(k + "rotate", 0).toInt();
+            bp.Angle = ini->value(k + "angle", 0.0).toFloat();
+            bp.Mirror = ini->value(k + "mirror", false).toBool();
+            bp.MirrorV = ini->value(k + "mirror_v", false).toBool();
+            bp.Locked = ini->value(k + "locked", false).toBool();
+        }
+        WorkPlanes.Prints[s] = bp;
+    }
+    WorkPlanes.PrintSelected = qBound(0, ini->value(key + "selected", 0).toInt(), int(BlueprintSlots) - 1);
+    WorkPlanes.PrintCalib = 0;
+    UpdateBlueprintsUI();
+    RefreshGLViews();
+}
+
+void MainWindow::SaveBlueprints()
+{
+    QSettings *ini = AppSettings->appsett;
+    const QString key = BlueprintKey();
+    if(CurrentNodeBeam) ini->setValue(key + "vehicle", CurrentNodeBeam->RoRExtra.Info.SourceFile);
+    ini->setValue(key + "selected", WorkPlanes.PrintSelected);
+    for(int s=0; s<BlueprintSlots; s++)
+    {
+        const QString k = key + QString("slot%1/").arg(s);
+        const PlaneBlueprint &bp = WorkPlanes.Prints[s];
+        if(bp.File.isEmpty()) { ini->remove(key + QString("slot%1").arg(s)); continue; }
+        ini->setValue(k + "file", bp.File);
+        ini->setValue(k + "show", bp.Show);
+        ini->setValue(k + "width", double(bp.Width));
+        ini->setValue(k + "center_h", double(bp.CenterH));
+        ini->setValue(k + "center_v", double(bp.CenterV));
+        ini->setValue(k + "depth", double(bp.Depth));
+        ini->setValue(k + "opacity", double(bp.Opacity));
+        ini->setValue(k + "rotate", bp.Rotate);
+        ini->setValue(k + "angle", double(bp.Angle));
+        ini->setValue(k + "mirror", bp.Mirror);
+        ini->setValue(k + "mirror_v", bp.MirrorV);
+        ini->setValue(k + "locked", bp.Locked);
+    }
+}
+
+void MainWindow::OpenBlueprintsTab(int slot)
+{
+    WorkPlanes.PrintSelected = qBound(0, slot, int(BlueprintSlots) - 1);
+    const int index = ui->EditorTab->indexOf(BlueprintsTopPage);
+    if(index >= 0) ui->EditorTab->setCurrentIndex(index);
+    UpdateBlueprintsUI();
+}
+
+void MainWindow::LoadBlueprintPicture(int slot)
+{
+    PlaneBlueprint &bp = WorkPlanes.Prints[slot];
+    const QString start = bp.File.isEmpty() ? AppSettings->appsett->value("last_blueprint_dir").toString() : QFileInfo(bp.File).absolutePath();
+    const QString file = QFileDialog::getOpenFileName(this, tr("Blueprint: %1").arg(BlueprintSlotName(slot)), start,
+                                                      tr("Pictures (*.png *.jpg *.jpeg *.bmp *.gif *.tga *.dds);;All files (*.*)"));
+    if(file.isEmpty()) return;
+    AppSettings->appsett->setValue("last_blueprint_dir", QFileInfo(file).absolutePath());
+    QImage img(file);
+    if(img.isNull()) { QMessageBox::warning(this, tr("Blueprint"), tr("Cannot read %1").arg(file)); return; }
+    const bool first = bp.Image.isNull();
+    bp.File = file;
+    bp.Image = img;
+    bp.Show = true;
+    if(first) BlueprintFit(slot);
+    WorkPlanes.PrintSelected = slot;
+    SaveBlueprints();
+    UpdateBlueprintsUI();
+    RefreshGLViews();
+}
+
+/* The list on the left and the fields of the selected picture */
+void MainWindow::UpdateBlueprintsUI()
+{
+    if(!BlueprintList) return;
+    const QSignalBlocker block(BlueprintList);
+    const int sel = qBound(0, WorkPlanes.PrintSelected, int(BlueprintSlots) - 1);
+    static const char *axes = "XYZ";
+    for(int s=0; s<BlueprintSlots; s++)
+    {
+        QListWidgetItem *it = BlueprintList->item(s);
+        if(!it) continue;
+        const PlaneBlueprint &bp = WorkPlanes.Prints[s];
+        const QString plane = tr("plane %1").arg(QChar(axes[WorkPlane::SlotAxis(s)]));
+        QPixmap pm(64, 34);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        if(bp.Image.isNull())
+        {
+            p.setPen(QPen(QColor(180, 180, 180), 1, Qt::DashLine));
+            p.drawRoundedRect(QRectF(0.5, 0.5, 63, 33), 3, 3);
+            QFont f = p.font(); f.setPixelSize(18); f.setBold(true); p.setFont(f);
+            p.setPen(QColor(47, 127, 193));
+            p.drawText(pm.rect(), Qt::AlignCenter, "+");
+            it->setText(QString("%1  ·  %2\n%3").arg(BlueprintSlotName(s), plane, tr("load a picture ...")));
+            it->setForeground(QColor(120, 120, 120));
+            it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+            it->setData(Qt::CheckStateRole, QVariant());
+        }
+        else
+        {
+            p.fillRect(pm.rect(), Qt::white);
+            const QImage img = bp.Image.scaled(62, 32, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            p.drawImage(QPoint((64 - img.width())/2, (34 - img.height())/2), img);
+            p.setPen(QColor(190, 190, 190));
+            p.drawRect(QRectF(0.5, 0.5, 63, 33));
+            it->setText(QString("%1  ·  %2\n%3  ·  %4 m  ·  %5 %6 m").arg(BlueprintSlotName(s), plane, QFileInfo(bp.File).fileName())
+                        .arg(bp.Width, 0, 'f', 2).arg(tr("at")).arg(bp.Depth, 0, 'f', 2));
+            it->setForeground(QColor(20, 20, 20));
+            it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+            it->setCheckState(bp.Show ? Qt::Checked : Qt::Unchecked);
+        }
+        p.end();
+        it->setIcon(QIcon(pm));
+    }
+    BlueprintList->setCurrentRow(sel);
+    if(BlueprintFieldsRefresh) BlueprintFieldsRefresh();
+}
+
+void MainWindow::BuildBlueprintsTab()
+{
+    /* ---- tab on top ---- */
+    BlueprintsTopPage = new QWidget;
+    QHBoxLayout *row = new QHBoxLayout(BlueprintsTopPage);
+    row->setContentsMargins(4, 2, 4, 0);
+    row->setSpacing(6);
+    auto tool = [this](const QString &key, const QString &text, const QString &icon, const QString &tip, bool checkable) -> QToolButton*
+    {
+        QToolButton *b = new QToolButton;
+        b->setText(text);
+        b->setIcon(RoRCreateIcon(icon));
+        b->setIconSize(QSize(30, 30));
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        b->setCheckable(checkable);
+        b->setMinimumWidth(qMax(62, b->fontMetrics().horizontalAdvance(text) + 14));
+        b->setToolTip(tip);
+        BlueprintButtons.insert(key, b);
+        return b;
+    };
+    auto group = [row](const QString &title, const QList<QWidget*> &widgets, QLayout *extra = nullptr)
+    {
+        QVBoxLayout *g = new QVBoxLayout;
+        g->setSpacing(1);
+        QHBoxLayout *h = new QHBoxLayout;
+        h->setSpacing(3);
+        for(QWidget *w : widgets) h->addWidget(w);
+        if(extra) h->addLayout(extra);
+        g->addLayout(h);
+        QLabel *l = new QLabel(title);
+        l->setAlignment(Qt::AlignCenter);
+        l->setStyleSheet("color: #666; border-top: 1px solid #d6d6d6;");
+        g->addWidget(l);
+        row->addLayout(g);
+        QFrame *sep = new QFrame;
+        sep->setFrameShape(QFrame::VLine);
+        sep->setFrameShadow(QFrame::Sunken);
+        row->addWidget(sep);
+    };
+    group(tr("Picture"), {
+        tool("load", tr("Load"), "bpload", tr("Load a picture for a side of the vehicle"), false),
+        tool("replace", tr("Replace"), "bprepl", tr("Other picture for the selected side"), false),
+        tool("remove", tr("Remove"), "bpdel", tr("Remove the selected picture"), false) });
+    group(tr("Scale"), {
+        tool("fit", tr("Vehicle"), "bpfit", tr("As large as the vehicle, centred on it"), false),
+        tool("calib", tr("2 points"), "bpcal", tr("Click two points of a known length on the picture, then enter the length"), true),
+        tool("mirror", tr("Mirror"), "bpmir", tr("Mirror the picture left/right"), false) });
+    group(tr("Move"), {
+        tool("hand", tr("Hand"), "bphand", tr("Drag the picture; corners: size, orange arrow: along the axis"), true),
+        tool("plane", tr("In plane"), "bpplane", tr("Dragging moves the picture in its plane"), true),
+        tool("axis", tr("Along axis"), "bpaxis", tr("Dragging moves the picture along its axis"), true),
+        tool("rotate", tr("Rotate"), "bprot", tr("Dragging turns the picture about its centre"), true) });
+    QButtonGroup *modes = new QButtonGroup(BlueprintsTopPage);
+    modes->setExclusive(true);
+    const char *modeKeys[] = { "hand", "plane", "axis", "rotate" };
+    for(int m=0; m<4; m++) modes->addButton(BlueprintButtons.value(modeKeys[m]), m);
+    BlueprintButtons.value(modeKeys[qBound(0, WorkPlanes.PrintMode, 3)])->setChecked(true);
+    QObject::connect(modes, QOverload<int>::of(&QButtonGroup::buttonClicked), this, [this](int m)
+    {
+        WorkPlanes.PrintMode = m;
+        RefreshGLViews();
+    });
+    //display
+    QGridLayout *disp = new QGridLayout;
+    disp->setHorizontalSpacing(10);
+    disp->setVerticalSpacing(0);
+    auto check = [this, disp](const QString &text, bool *value, int r, int c, const QString &tip)
+    {
+        QCheckBox *b = new QCheckBox(text);
+        b->setChecked(*value);
+        b->setToolTip(tip);
+        disp->addWidget(b, r, c);
+        QObject::connect(b, &QCheckBox::toggled, this, [this, value](bool on) { *value = on; SaveWorkPlanes(); RefreshGLViews(); });
+    };
+    check(tr("All blueprints"), &WorkPlanes.PrintsAll, 0, 0, tr("Show the blueprints at all"));
+    check(tr("In 3D view"), &WorkPlanes.Prints3D, 1, 0, tr("Show them in the 3D views"));
+    check(tr("In ortho views"), &WorkPlanes.PrintsOrtho, 2, 0, tr("Show them in the orthographic views"));
+    check(tr("Behind the model"), &WorkPlanes.PrintsBehind, 0, 1, tr("Behind the vehicle; off: over it"));
+    check(tr("Only in its own view"), &WorkPlanes.PrintsOwnView, 1, 1, tr("A picture only shows when looking at its side"));
+    QHBoxLayout *opa = new QHBoxLayout;
+    opa->addWidget(new QLabel(tr("Opacity all")));
+    QSpinBox *opacityAll = new QSpinBox;
+    opacityAll->setRange(5, 100);
+    opacityAll->setSuffix(" %");
+    opacityAll->setValue(qRound(WorkPlanes.PrintsOpacity*100.0f));
+    opa->addWidget(opacityAll);
+    opa->addStretch();
+    disp->addLayout(opa, 2, 1);
+    QObject::connect(opacityAll, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int v)
+    {
+        WorkPlanes.PrintsOpacity = v/100.0f;
+        SaveWorkPlanes();
+        RefreshGLViews();
+    });
+    group(tr("Display"), {}, disp);
+    row->addStretch();
+    ui->EditorTab->addTab(BlueprintsTopPage, tr("Blueprints"));
+
+    /* ---- panel on the left: list and the fields of the selected picture ---- */
+    QScrollArea *scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    QWidget *page = new QWidget;
+    QVBoxLayout *v = new QVBoxLayout(page);
+    v->setContentsMargins(6, 6, 6, 6);
+    QGroupBox *listBox = new QGroupBox(tr("Blueprints of the vehicle"));
+    QVBoxLayout *lv = new QVBoxLayout(listBox);
+    BlueprintList = new QListWidget;
+    BlueprintList->setIconSize(QSize(64, 34));
+    BlueprintList->setSpacing(2);
+    BlueprintList->setStyleSheet("QListWidget::item { border: 1px solid #d0d0d0; border-radius: 3px; padding: 2px; }"
+                                 "QListWidget::item:selected { border: 2px solid #2f7fc1; background: #e8f1fa; color: black; }");
+    for(int s=0; s<BlueprintSlots; s++) BlueprintList->addItem(new QListWidgetItem);
+    BlueprintList->setFixedHeight(6*46 + 8);
+    lv->addWidget(BlueprintList);
+    QLabel *hint = new QLabel(tr("Click: select, check box: show/hide, double click: load a picture or look at that side"));
+    hint->setWordWrap(true);
+    hint->setStyleSheet("color: #666;");
+    lv->addWidget(hint);
+    v->addWidget(listBox);
+
+    QGroupBox *props = new QGroupBox;
+    QFormLayout *f = new QFormLayout(props);
+    auto spin = [](double mn, double mx, double step, int dec, const QString &suffix)
+    {
+        QDoubleSpinBox *s = new QDoubleSpinBox;
+        s->setRange(mn, mx); s->setDecimals(dec); s->setSingleStep(step); s->setSuffix(suffix);
+        s->setKeyboardTracking(false);
+        return s;
+    };
+    QLabel *file = new QLabel;
+    file->setStyleSheet("color: #444;");
+    QPushButton *browse = new QPushButton("...");
+    browse->setFixedWidth(30);
+    QHBoxLayout *fileRow = new QHBoxLayout;
+    fileRow->addWidget(file, 1);
+    fileRow->addWidget(browse);
+    f->addRow(tr("File"), fileRow);
+    QDoubleSpinBox *width = spin(0.01, 1000, 0.05, 3, " m"), *height = spin(0.01, 1000, 0.05, 3, " m");
+    QHBoxLayout *sizeRow = new QHBoxLayout;
+    sizeRow->addWidget(width); sizeRow->addWidget(new QLabel("x")); sizeRow->addWidget(height);
+    f->addRow(tr("Width / height"), sizeRow);
+    QDoubleSpinBox *ch = spin(-1000, 1000, 0.05, 3, " m"), *cv = spin(-1000, 1000, 0.05, 3, " m");
+    QLabel *chLabel = new QLabel, *cvLabel = new QLabel;
+    QHBoxLayout *centreRow = new QHBoxLayout;
+    centreRow->addWidget(chLabel); centreRow->addWidget(ch); centreRow->addWidget(cvLabel); centreRow->addWidget(cv);
+    f->addRow(tr("In the plane"), centreRow);
+    //along the axis: by value, by step, to the vehicle's edges or a node
+    QFrame *axisBox = new QFrame;
+    axisBox->setObjectName("axisBox");
+    axisBox->setStyleSheet("QFrame#axisBox { border: 1px solid #e07b00; background: #fff7ec; border-radius: 4px; }");
+    QVBoxLayout *av = new QVBoxLayout(axisBox);
+    av->setContentsMargins(6, 4, 6, 4);
+    av->setSpacing(3);
+    QHBoxLayout *ah = new QHBoxLayout;
+    QLabel *axisLabel = new QLabel;
+    axisLabel->setStyleSheet("color: #8a4a00; font-weight: 600; border: none; background: transparent;");
+    QPushButton *minus = new QPushButton(QString(QChar(0x2212))), *plus = new QPushButton("+");
+    minus->setFixedWidth(26); plus->setFixedWidth(26);
+    QDoubleSpinBox *depth = spin(-1000, 1000, 0.05, 3, " m"), *step = spin(0.001, 10, 0.01, 3, " m");
+    step->setValue(0.05);
+    QLabel *stepLabel = new QLabel(tr("step"));
+    stepLabel->setStyleSheet("border: none; background: transparent;");
+    ah->addWidget(axisLabel); ah->addWidget(minus); ah->addWidget(depth, 1); ah->addWidget(plus); ah->addWidget(stepLabel); ah->addWidget(step);
+    av->addLayout(ah);
+    QHBoxLayout *quick = new QHBoxLayout;
+    quick->setSpacing(3);
+    QPushButton *toZero = new QPushButton(tr("Centre (0)")), *toLow = new QPushButton, *toHigh = new QPushButton;
+    QPushButton *toNode = new QPushButton(tr("At node"));
+    toNode->setToolTip(tr("To the first selected node"));
+    for(QPushButton *b : { toZero, toLow, toHigh, toNode }) quick->addWidget(b);
+    av->addLayout(quick);
+    QLabel *dragHint = new QLabel(tr("By hand: drag the orange arrow in the 3D view (Ctrl: grid, Shift: fine)"));
+    dragHint->setWordWrap(true);
+    dragHint->setStyleSheet("color: #666; border: none; background: transparent;");
+    av->addWidget(dragHint);
+    f->addRow(axisBox);
+    //rotation, mirror, opacity, lock
+    QHBoxLayout *rotRow = new QHBoxLayout;
+    rotRow->setSpacing(3);
+    QButtonGroup *rot = new QButtonGroup(props);
+    for(int k=0; k<4; k++)
+    {
+        QPushButton *b = new QPushButton(QString("%1").arg(k*90) + QChar(0xB0));
+        b->setCheckable(true);
+        b->setMinimumWidth(b->fontMetrics().horizontalAdvance(b->text()) + 18);
+        rot->addButton(b, k);
+        rotRow->addWidget(b);
+    }
+    QDoubleSpinBox *angle = spin(-180, 180, 0.5, 1, QString(QChar(0xB0)));
+    rotRow->addWidget(angle);
+    f->addRow(tr("Rotation"), rotRow);
+    QHBoxLayout *mirRow = new QHBoxLayout;
+    QPushButton *mirH = new QPushButton(tr("horizontal")), *mirV = new QPushButton(tr("vertical"));
+    mirH->setCheckable(true); mirV->setCheckable(true);
+    mirRow->addWidget(mirH); mirRow->addWidget(mirV); mirRow->addStretch();
+    f->addRow(tr("Mirror"), mirRow);
+    QHBoxLayout *opRow = new QHBoxLayout;
+    QSlider *opacity = new QSlider(Qt::Horizontal);
+    opacity->setRange(5, 100);
+    QSpinBox *opacityValue = new QSpinBox;
+    opacityValue->setRange(5, 100);
+    opacityValue->setSuffix(" %");
+    opRow->addWidget(opacity, 1); opRow->addWidget(opacityValue);
+    f->addRow(tr("Opacity"), opRow);
+    QCheckBox *locked = new QCheckBox(tr("Locked (not moved by dragging)"));
+    f->addRow(QString(), locked);
+    v->addWidget(props);
+    v->addStretch();
+    scroll->setWidget(page);
+    BlueprintsLeftPage = scroll;
+    LeftStackWidget->addWidget(BlueprintsLeftPage);
+
+    auto current = [this]() -> PlaneBlueprint& { return WorkPlanes.Prints[qBound(0, WorkPlanes.PrintSelected, int(BlueprintSlots) - 1)]; };
+    auto changed = [this]()
+    {
+        SaveBlueprints();
+        RefreshGLViews();
+        UpdateBlueprintsUI();
+    };
+    //vehicle extent along an axis (for the edge buttons)
+    auto extent = [this](int a, float &lo, float &hi)
+    {
+        NodeBeam *nb = CurrentNodeBeam;
+        if(nb->Nodes.isEmpty()) return false;
+        lo = 1e30f; hi = -1e30f;
+        for(const Node &n : nb->Nodes) { const float p = WorkPlane::Pos(n)[a]; lo = qMin(lo, p); hi = qMax(hi, p); }
+        return true;
+    };
+
+    BlueprintFieldsRefresh = [=]()
+    {
+        const int s = qBound(0, WorkPlanes.PrintSelected, int(BlueprintSlots) - 1);
+        const PlaneBlueprint &bp = WorkPlanes.Prints[s];
+        const bool has = !bp.Image.isNull();
+        static const char *axes = "XYZ";
+        const int a = WorkPlane::SlotAxis(s);
+        props->setTitle(tr("%1 - settings").arg(BlueprintSlotName(s)));
+        props->setEnabled(has);
+        file->setText(has ? QString("%1  (%2 x %3 px)").arg(QFileInfo(bp.File).fileName()).arg(bp.Image.width()).arg(bp.Image.height()) : tr("no picture"));
+        file->setToolTip(bp.File);
+        chLabel->setText(QString(QChar(axes[WorkPlane::HAxis(a)])));
+        cvLabel->setText(QString(QChar(axes[WorkPlane::VAxis(a)])));
+        axisLabel->setText(tr("Along %1").arg(QChar(axes[a])));
+        //edge names for RoR axes: left +X, front -Y, top +Z
+        static const char *low[] = { QT_TRANSLATE_NOOP("MainWindow", "Right edge"), QT_TRANSLATE_NOOP("MainWindow", "Front edge"), QT_TRANSLATE_NOOP("MainWindow", "Bottom") };
+        static const char *high[] = { QT_TRANSLATE_NOOP("MainWindow", "Left edge"), QT_TRANSLATE_NOOP("MainWindow", "Back edge"), QT_TRANSLATE_NOOP("MainWindow", "Top") };
+        toLow->setText(tr(low[a]));
+        toHigh->setText(tr(high[a]));
+        const QSignalBlocker b1(width), b2(height), b3(ch), b4(cv), b5(depth), b6(angle), b7(opacity), b8(opacityValue), b9(locked), b10(mirH), b11(mirV), b12(rot);
+        width->setValue(bp.Width);
+        height->setValue(qMax(0.01f, WorkPlane::BlueprintHeight(bp)));
+        ch->setValue(bp.CenterH);
+        cv->setValue(bp.CenterV);
+        depth->setValue(bp.Depth);
+        angle->setValue(bp.Angle);
+        opacity->setValue(qRound(bp.Opacity*100.0f));
+        opacityValue->setValue(qRound(bp.Opacity*100.0f));
+        locked->setChecked(bp.Locked);
+        mirH->setChecked(bp.Mirror);
+        mirV->setChecked(bp.MirrorV);
+        if(QAbstractButton *r = rot->button((bp.Rotate/90) % 4)) r->setChecked(true);
+        for(const char *k : { "replace", "remove", "fit", "calib", "mirror" }) BlueprintButtons.value(k)->setEnabled(has);
+        {
+            const QSignalBlocker bc(BlueprintButtons.value("calib"));
+            BlueprintButtons.value("calib")->setChecked(WorkPlanes.PrintCalib > 0);
+        }
+    };
+
+    /* fields -> picture */
+    auto field = [=](QDoubleSpinBox *box, std::function<void(PlaneBlueprint&, double)> set)
+    {
+        QObject::connect(box, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [=](double val)
+        {
+            if(current().Image.isNull()) return;
+            set(current(), val);
+            changed();
+        });
+    };
+    field(width, [](PlaneBlueprint &bp, double val) { bp.Width = float(val); });
+    field(height, [](PlaneBlueprint &bp, double val)
+    {
+        const float h = WorkPlane::BlueprintHeight(bp);
+        if(h > 1e-6f) bp.Width = float(val)*bp.Width/h;
+    });
+    field(ch, [](PlaneBlueprint &bp, double val) { bp.CenterH = float(val); });
+    field(cv, [](PlaneBlueprint &bp, double val) { bp.CenterV = float(val); });
+    field(depth, [](PlaneBlueprint &bp, double val) { bp.Depth = float(val); });
+    field(angle, [](PlaneBlueprint &bp, double val) { bp.Angle = float(val); });
+    QObject::connect(step, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [depth](double val) { depth->setSingleStep(val); });
+    QObject::connect(minus, &QPushButton::clicked, this, [=]() { depth->setValue(depth->value() - step->value()); });
+    QObject::connect(plus, &QPushButton::clicked, this, [=]() { depth->setValue(depth->value() + step->value()); });
+    QObject::connect(toZero, &QPushButton::clicked, this, [=]() { depth->setValue(0.0); });
+    QObject::connect(toLow, &QPushButton::clicked, this, [=]()
+    {
+        float lo, hi;
+        if(extent(WorkPlane::SlotAxis(WorkPlanes.PrintSelected), lo, hi)) depth->setValue(lo);
+    });
+    QObject::connect(toHigh, &QPushButton::clicked, this, [=]()
+    {
+        float lo, hi;
+        if(extent(WorkPlane::SlotAxis(WorkPlanes.PrintSelected), lo, hi)) depth->setValue(hi);
+    });
+    QObject::connect(toNode, &QPushButton::clicked, this, [=]()
+    {
+        NodeBeam *nb = CurrentNodeBeam;
+        if(nb->SelectedNodes.isEmpty() || nb->SelectedNodes.first() < 0 || nb->SelectedNodes.first() >= nb->Nodes.size())
+        {
+            statusBar()->showMessage(tr("Select a node first: the picture goes to its position"), 6000);
+            return;
+        }
+        depth->setValue(WorkPlane::Pos(nb->Nodes.at(nb->SelectedNodes.first()))[WorkPlane::SlotAxis(WorkPlanes.PrintSelected)]);
+    });
+    QObject::connect(rot, QOverload<int>::of(&QButtonGroup::buttonClicked), this, [=](int k)
+    {
+        if(current().Image.isNull()) return;
+        current().Rotate = k*90;
+        changed();
+    });
+    QObject::connect(mirH, &QPushButton::toggled, this, [=](bool on) { if(current().Image.isNull()) return; current().Mirror = on; changed(); });
+    QObject::connect(mirV, &QPushButton::toggled, this, [=](bool on) { if(current().Image.isNull()) return; current().MirrorV = on; changed(); });
+    QObject::connect(locked, &QCheckBox::toggled, this, [=](bool on) { if(current().Image.isNull()) return; current().Locked = on; changed(); });
+    QObject::connect(opacity, &QSlider::valueChanged, this, [=](int val)
+    {
+        if(current().Image.isNull()) return;
+        { const QSignalBlocker b(opacityValue); opacityValue->setValue(val); }
+        current().Opacity = val/100.0f;
+        SaveBlueprints();
+        RefreshGLViews();
+    });
+    QObject::connect(opacityValue, QOverload<int>::of(&QSpinBox::valueChanged), opacity, &QSlider::setValue);
+    QObject::connect(browse, &QPushButton::clicked, this, [this]() { LoadBlueprintPicture(WorkPlanes.PrintSelected); });
+
+    /* list */
+    QObject::connect(BlueprintList, &QListWidget::currentRowChanged, this, [this](int r)
+    {
+        if(r < 0) return;
+        WorkPlanes.PrintSelected = r;
+        WorkPlanes.PrintCalib = 0;
+        if(BlueprintFieldsRefresh) BlueprintFieldsRefresh();
+        RefreshGLViews();
+    });
+    QObject::connect(BlueprintList, &QListWidget::itemChanged, this, [this](QListWidgetItem *it)
+    {
+        const int s = BlueprintList->row(it);
+        if(s < 0 || WorkPlanes.Prints[s].Image.isNull()) return;
+        WorkPlanes.Prints[s].Show = it->checkState() == Qt::Checked;
+        SaveBlueprints();
+        RefreshGLViews();
+    });
+    QObject::connect(BlueprintList, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem *it)
+    {
+        const int s = BlueprintList->row(it);
+        if(s < 0) return;
+        if(WorkPlanes.Prints[s].Image.isNull()) { LoadBlueprintPicture(s); return; }
+        //look at that side (tilt, heading as in the views menu of the 3D view)
+        static const int dir[6][2] = { {270*16, 270*16}, {270*16, 90*16}, {270*16, 0}, {270*16, 180*16}, {0, 180*16}, {180*16, 0} };
+        for(int i=0; i<2; i++) glWidgetViews[i]->SetViewDirection(dir[s][0], dir[s][1]);
+    });
+
+    /* tools on top */
+    QObject::connect(BlueprintButtons.value("load"), &QToolButton::clicked, this, [this]()
+    {
+        //empty selected side: load there; else choose the side
+        if(WorkPlanes.Prints[WorkPlanes.PrintSelected].Image.isNull()) { LoadBlueprintPicture(WorkPlanes.PrintSelected); return; }
+        QMenu menu(this);
+        for(int s=0; s<BlueprintSlots; s++)
+        {
+            QAction *act = menu.addAction(BlueprintSlotName(s) + (WorkPlanes.Prints[s].Image.isNull() ? QString() : tr("  (replace)")));
+            act->setData(s);
+        }
+        QToolButton *b = static_cast<QToolButton*>(BlueprintButtons.value("load"));
+        QAction *chosen = menu.exec(b->mapToGlobal(QPoint(0, b->height())));
+        if(chosen) LoadBlueprintPicture(chosen->data().toInt());
+    });
+    QObject::connect(BlueprintButtons.value("replace"), &QToolButton::clicked, this, [this]() { LoadBlueprintPicture(WorkPlanes.PrintSelected); });
+    QObject::connect(BlueprintButtons.value("remove"), &QToolButton::clicked, this, [this]()
+    {
+        WorkPlanes.Prints[WorkPlanes.PrintSelected] = PlaneBlueprint();
+        WorkPlanes.PrintCalib = 0;
+        SaveBlueprints();
+        UpdateBlueprintsUI();
+        RefreshGLViews();
+    });
+    QObject::connect(BlueprintButtons.value("fit"), &QToolButton::clicked, this, [=]()
+    {
+        BlueprintFit(WorkPlanes.PrintSelected);
+        changed();
+    });
+    QObject::connect(BlueprintButtons.value("mirror"), &QToolButton::clicked, this, [=]()
+    {
+        current().Mirror = !current().Mirror;
+        changed();
+    });
+    QObject::connect(BlueprintButtons.value("calib"), &QToolButton::toggled, this, [this](bool on)
+    {
+        WorkPlanes.PrintCalib = on ? 1 : 0;
+        if(on) statusBar()->showMessage(tr("2 points: click two points of a known length on the picture in the 3D view"), 10000);
+        RefreshGLViews();
+    });
+
+    /* the 3D views: dragging, picking, the two points */
+    for(int i=0; i<2; i++)
+    {
+        QObject::connect(glWidgetViews[i], &GLWidget::BlueprintChanged, this, [this](bool done)
+        {
+            if(BlueprintFieldsRefresh) BlueprintFieldsRefresh();
+            for(int k=0; k<2; k++) glWidgetViews[k]->update();
+            if(done) { SaveBlueprints(); UpdateBlueprintsUI(); RefreshGLViews(); }
+        });
+        QObject::connect(glWidgetViews[i], &GLWidget::BlueprintPicked, this, [this](int) { UpdateBlueprintsUI(); RefreshGLViews(); });
+        QObject::connect(glWidgetViews[i], &GLWidget::BlueprintCalibrated, this, [=](QVector3D p1, QVector3D p2)
+        {
+            PlaneBlueprint &bp = current();
+            const double d = (p2 - p1).length();
+            if(d < 1e-6) return;
+            bool ok = false;
+            const double real = QInputDialog::getDouble(this, tr("2 points"), tr("Real length between the two points (m):"), d, 0.001, 10000, 3, &ok);
+            if(!ok || real <= 0.0) { UpdateBlueprintsUI(); RefreshGLViews(); return; }
+            const float factor = float(real/d);
+            const int a = WorkPlane::SlotAxis(WorkPlanes.PrintSelected), H = WorkPlane::HAxis(a), V = WorkPlane::VAxis(a);
+            bp.Width *= factor;
+            bp.CenterH = p1[H] + (bp.CenterH - p1[H])*factor;   //the first point stays where it is
+            bp.CenterV = p1[V] + (bp.CenterV - p1[V])*factor;
+            statusBar()->showMessage(tr("Scaled by %1").arg(factor, 0, 'f', 4), 6000);
+            changed();
+        });
+    }
+    //tab open: handles in the 3D view
+    QObject::connect(ui->EditorTab, &QTabWidget::currentChanged, this, [this](int)
+    {
+        const bool on = ui->EditorTab->currentWidget() == BlueprintsTopPage;
+        if(on == WorkPlanes.PrintTool) return;
+        WorkPlanes.PrintTool = on;
+        if(!on) WorkPlanes.PrintCalib = 0;
+        if(on) UpdateBlueprintsUI();
+        RefreshGLViews();
+    });
+    UpdateBlueprintsUI();
 }

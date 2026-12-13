@@ -3,6 +3,8 @@
 #include <QMainWindow>
 #include <QWidget>
 #include <QListWidgetItem>
+#include <QListWidget>
+#include <QAbstractButton>
 #include <QTreeWidget>
 #include <QTime>
 #include <QLabel>
@@ -453,8 +455,19 @@ private:
     void BuildViewBar();
     void ShowPlaneMenu(int axis, const QPoint &global);
     void SaveWorkPlanes();
-    void BlueprintFit(int axis);               //blueprint as large as the vehicle
-    void AdjustBlueprintDialog(int axis);      //size, position, opacity, rotation
+    void BlueprintFit(int slot);               //blueprint as large as the vehicle
+    /* Top tab "Blueprints": all pictures, their size, position and look */
+    QWidget *BlueprintsTopPage = nullptr, *BlueprintsLeftPage = nullptr;
+    QListWidget *BlueprintList = nullptr;
+    QHash<QString, QAbstractButton*> BlueprintButtons;
+    std::function<void()> BlueprintFieldsRefresh;
+    void BuildBlueprintsTab();
+    void UpdateBlueprintsUI();
+    void OpenBlueprintsTab(int slot);
+    void LoadBlueprintPicture(int slot);
+    QString BlueprintKey() const;              //settings group of the open vehicle
+    void LoadBlueprints();
+    void SaveBlueprints();
     void UpdateSectionUI();
     bool SectionPicked(int node);
     /* Projects and files */

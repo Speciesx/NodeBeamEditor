@@ -9,10 +9,12 @@
 #include <QHash>
 #include <QStringList>
 #include <QImage>
+#include <QtMath>
 #include <QGLWidget>
 #include "NodeBeam.h"
 
-/* Picture lying in a construction plane (side, front, top view drawing) */
+/* Picture of one side of the vehicle (side, front, top view drawing). It lies
+   in a plane across the axis of its side, Depth along that axis. */
 struct PlaneBlueprint
 {
     QString File;
@@ -20,10 +22,18 @@ struct PlaneBlueprint
     bool Show = true;
     float Width = 4.0f;              //m, along the plane's horizontal axis
     float CenterH = 0.0f, CenterV = 0.0f;
+    float Depth = 0.0f;              //m, position along the axis (0: middle of the vehicle)
     float Opacity = 0.6f;
     int Rotate = 0;                  //0, 90, 180, 270 degrees
-    bool Mirror = false;
+    float Angle = 0.0f;              //fine rotation, degrees
+    bool Mirror = false, MirrorV = false;
+    bool Locked = false;             //not moved by dragging in the view
 };
+
+/* Blueprint slots: one per side of the vehicle. Slot s lies across axis s/2;
+   the odd slot of an axis is seen from the other side (picture flipped so
+   that it reads correctly from there). */
+enum { BlueprintSlots = 6 };
 
 struct WorkPlaneState
 {
@@ -32,7 +42,17 @@ struct WorkPlaneState
     int Symmetric = -1;      //plane for "create symmetric" (-1: off)
     int Work = -1;           //work plane: nodes added in a view looking at it lie in it (-1: off)
     int RotateCenter = 1;    //0: origin, 1: point under the mouse
-    PlaneBlueprint Prints[3];
+    PlaneBlueprint Prints[BlueprintSlots];
+    //tab "Blueprints"
+    bool PrintsAll = true, Prints3D = true, PrintsOrtho = true;
+    bool PrintsBehind = true;        //behind the vehicle (else drawn over it)
+    bool PrintsOwnView = false;      //only when looking at the side of the picture
+    float PrintsOpacity = 1.0f;      //for all, times the opacity of each picture
+    bool PrintTool = false;          //tab open: handles in the 3D view
+    int PrintSelected = 0;
+    int PrintMode = 0;               //0 hand, 1 in the plane, 2 along the axis, 3 rotate
+    int PrintCalib = 0;              //2 points scale: 1 waits for the first, 2 for the second point
+    QVector3D PrintCalibP1;
 };
 
 namespace WorkPlane
@@ -44,59 +64,114 @@ inline const char *Name(int a) { return a == 0 ? "X" : a == 1 ? "Y" : "Z"; }
 inline int HAxis(int a) { return a == 0 ? 1 : 0; }
 inline int VAxis(int a) { return a == 2 ? 1 : 2; }
 
-/* Corners of a blueprint (bottom left, bottom right, top right, top left) */
-inline bool BlueprintCorners(const WorkPlaneState &P, int a, QVector3D c[4], QPointF t[4])
+inline int SlotAxis(int s) { return s/2; }
+inline bool SlotFlipped(int s) { return s % 2 == 1; }
+/* Direction from the picture towards the one who looks at it (RoR axes:
+   left side +X, right -X, front -Y, back +Y, top +Z, bottom -Z) */
+inline QVector3D SlotNormal(int s)
 {
-    const PlaneBlueprint &bp = P.Prints[a];
-    if(bp.Image.isNull() || bp.Image.width() <= 0) return false;
+    QVector3D n;
+    const bool neg = (s == 1 || s == 2 || s == 5);
+    n[SlotAxis(s)] = neg ? -1.0f : 1.0f;
+    return n;
+}
+
+/* Height of a blueprint in m (width times the aspect of the turned picture) */
+inline float BlueprintHeight(const PlaneBlueprint &bp)
+{
+    if(bp.Image.isNull() || bp.Image.width() <= 0 || bp.Image.height() <= 0) return 0.0f;
     const bool swap = (bp.Rotate/90) % 2 == 1;
-    const float aspect = swap ? float(bp.Image.width())/bp.Image.height() : float(bp.Image.height())/bp.Image.width();
-    const float w = bp.Width*0.5f, h = bp.Width*aspect*0.5f;
-    const int H = HAxis(a), V = VAxis(a);
+    return bp.Width*(swap ? float(bp.Image.width())/bp.Image.height() : float(bp.Image.height())/bp.Image.width());
+}
+
+/* Point of the plane of slot s at picture coordinates (h, v) relative to the centre */
+inline QVector3D BlueprintPoint(const PlaneBlueprint &bp, int s, float h, float v)
+{
+    const int a = SlotAxis(s), H = HAxis(a), V = VAxis(a);
+    const float r = bp.Angle*float(M_PI)/180.0f, cs = qCos(r), sn = qSin(r);
+    QVector3D p;
+    p[a] = bp.Depth;
+    p[H] = bp.CenterH + h*cs - v*sn;
+    p[V] = bp.CenterV + h*sn + v*cs;
+    return p;
+}
+
+/* Picture coordinates (relative to the centre, unturned) of a point of the plane */
+inline QPointF BlueprintLocal(const PlaneBlueprint &bp, int s, const QVector3D &p)
+{
+    const int a = SlotAxis(s), H = HAxis(a), V = VAxis(a);
+    const float r = -bp.Angle*float(M_PI)/180.0f, cs = qCos(r), sn = qSin(r);
+    const float h = p[H] - bp.CenterH, v = p[V] - bp.CenterV;
+    return QPointF(h*cs - v*sn, h*sn + v*cs);
+}
+
+/* Corners of a blueprint (bottom left, bottom right, top right, top left) */
+inline bool BlueprintCorners(const WorkPlaneState &P, int s, QVector3D c[4], QPointF t[4])
+{
+    const PlaneBlueprint &bp = P.Prints[s];
+    if(bp.Image.isNull() || bp.Image.width() <= 0) return false;
+    const float w = bp.Width*0.5f, h = BlueprintHeight(bp)*0.5f;
     const float dh[4] = { -w, w, w, -w }, dv[4] = { -h, -h, h, h };
     QPointF base[4] = { QPointF(0, 0), QPointF(1, 0), QPointF(1, 1), QPointF(0, 1) };
-    if(bp.Mirror) for(QPointF &b : base) b.setX(1.0 - b.x());
+    if(bp.Mirror != SlotFlipped(s)) for(QPointF &b : base) b.setX(1.0 - b.x());
+    if(bp.MirrorV) for(QPointF &b : base) b.setY(1.0 - b.y());
     const int k = (bp.Rotate/90) % 4;
     for(int i=0; i<4; i++)
     {
-        QVector3D p;
-        p[a] = P.Offset[a];
-        p[H] = bp.CenterH + dh[i];
-        p[V] = bp.CenterV + dv[i];
-        c[i] = p;
+        c[i] = BlueprintPoint(bp, s, dh[i], dv[i]);
         t[i] = base[(i + k) % 4];
     }
     return true;
 }
 
-/* Draw the blueprints of the planes (before the vehicle, behind it) */
-inline void DrawBlueprints(QGLWidget *w, const WorkPlaneState *P)
+/* Is the blueprint of slot s drawn in a view looking along forward? */
+inline bool BlueprintVisible(const WorkPlaneState &P, int s, const QVector3D &forward)
 {
-    if(!P) return;
-    for(int a=0; a<3; a++)
+    const PlaneBlueprint &bp = P.Prints[s];
+    if(!bp.Show || bp.Image.isNull()) return false;
+    const float facing = QVector3D::dotProduct(SlotNormal(s), -forward);
+    if(P.PrintsOwnView) return facing > 0.9f;
+    //both sides of an axis loaded: the one facing the viewer
+    const PlaneBlueprint &other = P.Prints[s ^ 1];
+    if(other.Show && !other.Image.isNull() && facing < 0.0f) return false;
+    return true;
+}
+
+/* Draw the blueprints: behind the vehicle (front = false, before it) or
+   over it (front = true, after it), as set in the tab */
+inline void DrawBlueprints(QGLWidget *w, const WorkPlaneState *P, bool view3D, bool front)
+{
+    if(!P || !P->PrintsAll || (view3D ? !P->Prints3D : !P->PrintsOrtho) || front == P->PrintsBehind) return;
+    GLfloat m[16];
+    glGetFloatv(GL_MODELVIEW_MATRIX, m);
+    const QVector3D forward = -QVector3D(m[2], m[6], m[10]).normalized();   //view direction in world axes
+    for(int a=0; a<BlueprintSlots; a++)
     {
         const PlaneBlueprint &bp = P->Prints[a];
-        if(!bp.Show || bp.Image.isNull()) continue;
+        if(!BlueprintVisible(*P, a, forward)) continue;
         QVector3D c[4]; QPointF t[4];
         if(!BlueprintCorners(*P, a, c, t)) continue;
         const GLboolean lighting = glIsEnabled(GL_LIGHTING), cull = glIsEnabled(GL_CULL_FACE), tex = glIsEnabled(GL_TEXTURE_2D);
+        const GLboolean depth = glIsEnabled(GL_DEPTH_TEST);
         glDisable(GL_LIGHTING);
         glDisable(GL_CULL_FACE);
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
+        if(front) glDisable(GL_DEPTH_TEST);
         const GLuint id = w->bindTexture(bp.Image, GL_TEXTURE_2D, GL_RGBA,
                                          QGLContext::LinearFilteringBindOption | QGLContext::InvertedYBindOption | QGLContext::MipmapBindOption);
         glEnable(GL_TEXTURE_2D);
         glBindTexture(GL_TEXTURE_2D, id);
         glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
-        glColor4f(1.0f, 1.0f, 1.0f, bp.Opacity);
+        glColor4f(1.0f, 1.0f, 1.0f, bp.Opacity*P->PrintsOpacity);
         glBegin(GL_QUADS);
         for(int i=0; i<4; i++) { glTexCoord2f(float(t[i].x()), float(t[i].y())); glVertex3f(c[i].x(), c[i].y(), c[i].z()); }
         glEnd();
         glBindTexture(GL_TEXTURE_2D, 0);
         if(!tex) glDisable(GL_TEXTURE_2D);
         glDepthMask(GL_TRUE);
+        if(depth) glEnable(GL_DEPTH_TEST);
         if(lighting) glEnable(GL_LIGHTING);
         if(cull) glEnable(GL_CULL_FACE);
     }

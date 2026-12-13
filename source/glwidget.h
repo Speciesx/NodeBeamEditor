@@ -169,6 +169,15 @@ public:
     float HandleLength();              //length of the section handle
     QVector3D ViewDirection();         //direction the camera looks (scene axes)
     int SectionDragging = 0;
+    //tab "Blueprints": dragging the selected picture
+    int PrintDrag = 0;                 //1 in the plane, 2 along the axis, 3 size, 4 rotate
+    QPoint PrintDragStart;
+    PlaneBlueprint PrintDragFrom;
+    QVector3D PrintDragHit;
+    bool PrintRay(const QPoint &pos, const PlaneBlueprint &bp, int slot, QVector3D &hit);
+    bool PrintPress(QMouseEvent *event);
+    void PrintMove(QMouseEvent *event);
+    void DrawPrintHandles();
     bool SectionClipOn = false;
     float SectionDragOffset = 0.0f;
     QPoint SectionDragStart;
@@ -213,6 +222,9 @@ signals:
     void PrintNodePicked(int node_id);
     void Picked3D(int node, int beam, int kind, int index, int mode); //mode 0 = replace, 1 = add, 2 = toggle
     void SectionChanged();             //a section was moved with the handle
+    void BlueprintChanged(bool done);  //a blueprint was dragged (done: mouse released)
+    void BlueprintPicked(int slot);    //click on another blueprint in the tab "Blueprints"
+    void BlueprintCalibrated(QVector3D a, QVector3D b);   //two points for "2 points" scale
     void ElementActivated(int kind, int index); //double click on a RoR element
     void ElementMoved(int kind, int index);     //a RoR element was moved with the move arrows
     void PlaneContextMenu(int axis, QPoint global); //right click on a construction plane
