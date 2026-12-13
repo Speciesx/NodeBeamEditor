@@ -3,6 +3,65 @@ NodeBeam Editor
 
 NodeBeam Editor is a simple utility for building and editing BeamNG and Rigs of Rods nodebeam structures. The editor is still at very early stage of development.
 
+## Building
+
+The editor is a Qt 5 project (`source/BNEditor.pro`, Qt 5.15 recommended).
+Whatever the platform, the result goes to the `Build` folder next to `source`:
+`Build/release` or `Build/debug` holds the program, `Build/obj` the
+intermediate files. `Build` is not part of the repository.
+
+### Windows (Visual Studio 2022)
+
+Needed: Visual Studio 2022 with "Desktop development with C++" and Qt 5.15
+for MSVC 2019 64 bit (for example `C:\Qt\5.15.2\msvc2019_64`), optionally the
+Qt VS Tools extension.
+
+1. Open "Developer PowerShell for VS 2022" (or load the environment in a
+   normal PowerShell:
+   `& "C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64`).
+2. Create the Visual Studio project from the Qt project:
+   ```powershell
+   cd <repo>\source
+   C:\Qt\5.15.2\msvc2019_64\bin\qmake.exe -tp vc BNEditor.pro
+   ```
+3. Open `source\BNEditor.sln`. Qt 5.15.2 writes the toolset of VS 2019
+   (v142): right click the solution > "Retarget solution" > v143.
+   (Needed again whenever qmake creates the project anew.)
+4. Build "Release". The program is `Build\release\BNEditor.exe`.
+5. Copy the Qt libraries next to it once:
+   ```powershell
+   C:\Qt\5.15.2\msvc2019_64\bin\windeployqt.exe --release <repo>\Build\release\BNEditor.exe
+   ```
+
+Without Visual Studio's project: in the developer shell
+`qmake ..\source\BNEditor.pro` and `nmake release` (or `jom`) in an empty
+folder work as well.
+
+### Linux
+
+Needed: a C++ compiler, make, Qt 5 (core, gui, widgets, opengl) and GLU.
+
+* Debian / Ubuntu: `sudo apt install build-essential qtbase5-dev qt5-qmake libqt5opengl5-dev libglu1-mesa-dev`
+* Arch / CachyOS: `sudo pacman -S base-devel qt5-base glu`
+* Fedora: `sudo dnf install gcc-c++ make qt5-qtbase-devel mesa-libGLU-devel`
+
+Then:
+```sh
+cd <repo>
+mkdir -p tmp-build && cd tmp-build
+qmake ../source/BNEditor.pro      # on some systems: qmake-qt5
+make -j$(nproc)
+../Build/release/BNEditor
+```
+
+### Data next to the program
+
+The editor keeps its settings in `editor.ini` next to the program (made on
+the first start). The folders `jbeam` and `html` are read from the program's
+folder as well, `lua` (in the repository) and `arguments` from the folder the
+program is started in: copy them into `Build/release` and start it there when
+you need them.
+
 ##Current features
 Currently it is possible to add nodes and beams, organize them in groups and define beam arguments. User can set blueprints to orthographic views. 
 
