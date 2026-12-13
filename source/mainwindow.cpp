@@ -218,7 +218,7 @@ static const QVector<RoRCreateSpec> &RoRCreateSpecs()
 #define VERSION "0.38-dev"
 
 /* Editor colors from editor.ini (Settings > UI), see EditorColorDefs() */
-static void LoadEditorColors(QSettings *ini)
+static void LoadEditorColors(EditorSettings *ini)
 {
     QHash<QString, QColor> &t = EditorColorTable();
     t.clear();
@@ -1041,7 +1041,7 @@ void MainWindow::on_actionNew_triggered()
 /* File menu / Import RoR NB triggered */
 void MainWindow::on_actionImport_Rigs_of_Rods_triggered()
 {
-    //Start in the folder of the last RoR import (stored in editor.ini)
+    //Start in the folder of the last RoR import (stored in user.ini)
     QString lastDir = AppSettings->appsett->value("last_ror_import_dir").toString();
     QString fileName = QFileDialog::getOpenFileName(this, tr("Open Rigs of Rods file"), lastDir,
         RoRFileFilters(true).join(";;"));
@@ -4546,7 +4546,7 @@ static QVariant RoRIniValue(float v) { return qRound(double(v)*10000.0)/10000.0;
 void MainWindow::LoadRoRViewOptions()
 {
     RoRViewOptions &o = CurrentNodeBeam->RoRView;
-    QSettings *s = AppSettings->appsett;
+    EditorSettings *s = AppSettings->appsett;
 #define ROR_LOAD(F) o.F = s->value("ror_view/" #F, o.F).value<decltype(o.F)>();
     ROR_VIEW_FIELDS(ROR_LOAD)
 #undef ROR_LOAD
@@ -4555,7 +4555,7 @@ void MainWindow::LoadRoRViewOptions()
 void MainWindow::SaveRoRViewOptions()
 {
     const RoRViewOptions &o = CurrentNodeBeam->RoRView;
-    QSettings *s = AppSettings->appsett;
+    EditorSettings *s = AppSettings->appsett;
 #define ROR_SAVE(F) s->setValue("ror_view/" #F, RoRIniValue(o.F));
     ROR_VIEW_FIELDS(ROR_SAVE)
 #undef ROR_SAVE
@@ -5925,7 +5925,7 @@ QWidget *MainWindow::BuildRoRDisplayPage()
 
 /* ===== Meshes of props and flexbodies ===== */
 
-/* Search and load the meshes; folders are stored in editor.ini (ror_mesh_folders) */
+/* Search and load the meshes; folders are stored in user.ini (ror_mesh_folders) */
 void MainWindow::LoadRoRMeshesUI()
 {
     QStringList folders = AppSettings->appsett->value("ror_mesh_folders").toStringList();
@@ -9966,7 +9966,7 @@ struct RoundedOverlayFrame : public QFrame
 void MainWindow::BuildViewBar()
 {
     //settings
-    QSettings *ini = AppSettings->appsett;
+    EditorSettings *ini = AppSettings->appsett;
     /* Only how things are shown is a setting; the construction aids (planes,
        blueprints, sections) belong to the project (see SaveRoRProject).
        Remove what older versions kept in the settings. */
@@ -10133,7 +10133,7 @@ void MainWindow::BuildViewBar()
 void MainWindow::SaveWorkPlanes()
 {
     //settings: only the display; the planes themselves go into the project
-    QSettings *ini = AppSettings->appsett;
+    EditorSettings *ini = AppSettings->appsett;
     ini->setValue("work_planes/rotate_center", WorkPlanes.RotateCenter);
     ini->setValue("blueprints/show_all", WorkPlanes.PrintsAll);
     ini->setValue("blueprints/in_3d", WorkPlanes.Prints3D);

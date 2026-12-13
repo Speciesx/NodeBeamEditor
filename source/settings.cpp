@@ -21,8 +21,7 @@ settings::settings(QWidget *parent) :
 {
     ui->setupUi(this);
 
-    QString path = qApp->applicationDirPath() + "/editor.ini";
-    appsett = new QSettings (path, QSettings::IniFormat);
+    appsett = new EditorSettings(qApp->applicationDirPath() + "/editor.ini", qApp->applicationDirPath() + "/user.ini");
     ui->lineEdit->setText(appsett->value("author").toString());
     ui->lineEdit_2->setText(appsett->value("beamnglocation").toString());
     ui->lineEdit_3->setText(appsett->value("currentvehicle").toString());
@@ -268,4 +267,52 @@ void settings::UpdateColorButtons()
                                   .arg(c.red()).arg(c.green()).arg(c.blue()).arg(c.alpha()));
         it.value()->setToolTip(c.name(QColor::HexArgb));
     }
+}
+
+/* ===== editor.ini and user.ini ===== */
+
+EditorSettings::EditorSettings(const QString &editorPath, const QString &userPath)
+{
+    Editor = new QSettings(editorPath, QSettings::IniFormat);
+    User = new QSettings(userPath, QSettings::IniFormat);
+    //older versions kept everything in editor.ini: the user's part moves to user.ini
+    bool moved = false;
+    for(const QString &k : Editor->allKeys())
+    {
+        if(!IsUserKey(k)) continue;
+        if(!User->contains(k)) User->setValue(k, Editor->value(k));
+        Editor->remove(k);
+        moved = true;
+    }
+    if(moved) { User->sync(); Editor->sync(); }
+}
+
+EditorSettings::~EditorSettings()
+{
+    sync();
+    delete Editor;
+    delete User;
+}
+
+/* What belongs to the user, not to the editor */
+bool EditorSettings::IsUserKey(const QString &key)
+{
+    static const QStringList user = { "author", "beamnglocation", "currentvehicle", "currentlevel", "rorlocation",
+                                      "rorveh", "rormap", "ror_mesh_folders", "new_vehicle_type" };
+    const QString name = key.section('/', -1);
+    return user.contains(key) || name.startsWith("last_") || key.contains("recent");
+}
+
+QVariant EditorSettings::value(const QString &key, const QVariant &defaultValue) const { return For(key)->value(key, defaultValue); }
+void EditorSettings::setValue(const QString &key, const QVariant &value) { For(key)->setValue(key, value); }
+void EditorSettings::remove(const QString &key) { Editor->remove(key); User->remove(key); }
+bool EditorSettings::contains(const QString &key) const { return For(key)->contains(key); }
+void EditorSettings::sync() { Editor->sync(); User->sync(); }
+void EditorSettings::beginGroup(const QString &prefix) { Groups << prefix; Editor->beginGroup(prefix); User->beginGroup(prefix); }
+void EditorSettings::endGroup() { if(!Groups.isEmpty()) Groups.removeLast(); Editor->endGroup(); User->endGroup(); }
+QStringList EditorSettings::childGroups() const
+{
+    QStringList g = Editor->childGroups();
+    for(const QString &x : User->childGroups()) if(!g.contains(x)) g << x;
+    return g;
 }

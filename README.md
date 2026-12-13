@@ -30,7 +30,7 @@ Qt VS Tools extension.
 4. Build "Release". The program is `Build\release\BNEditor.exe`.
 5. Copy the Qt libraries next to it once:
    ```powershell
-   C:\Qt\5.15.2\msvc2019_64\bin\windeployqt.exe --release --no-angle --no-svg --no-translations <repo>\Build\release\BNEditor.exe
+   C:\Qt\5.15.2\msvc2019_64\bin\windeployqt.exe --release --no-angle --no-opengl-sw --no-svg --no-translations <repo>\Build\release\BNEditor.exe
    ```
    Needed are `Qt5Core`, `Qt5Gui`, `Qt5Widgets`, `Qt5OpenGL` and the folders
    `platforms` (`qwindows.dll`, the program does not start without it),
@@ -39,10 +39,9 @@ Qt VS Tools extension.
      `D3Dcompiler_47.dll`: the editor draws with desktop OpenGL, which ANGLE
      (OpenGL ES on DirectX) cannot do.
    - `--no-svg` leaves out `Qt5Svg.dll`: the editor uses no SVG.
-   - `opengl32sw.dll` (about 20 MB) is software OpenGL for PCs without a
-     working OpenGL driver (virtual machines, remote desktop): slow, but it
-     runs. Keep it when giving the editor to others, otherwise add
-     `--no-opengl-sw`.
+   - `--no-opengl-sw` leaves out `opengl32sw.dll` (about 20 MB, software
+     OpenGL for PCs without a graphics driver): the editor needs a working
+     OpenGL driver anyway.
 
 Without Visual Studio's project: in the developer shell
 `qmake ..\source\BNEditor.pro` and `nmake release` (or `jom`) in an empty
@@ -67,8 +66,12 @@ make -j$(nproc)
 
 ### Data next to the program
 
-The editor keeps its settings in `editor.ini` next to the program (made on
-the first start). The folders `jbeam` and `html` are read from the program's
+The editor keeps its settings in two files next to the program (made on the
+first start):
+- `editor.ini`: how the editor works and looks (RoR/BeamNG mode, colors,
+  display options). It can be passed on with the editor.
+- `user.ini`: what is yours: author name, game and mesh folders, recently
+  opened files, last used folders. Leave it out when you pass the editor on. The folders `jbeam` and `html` are read from the program's
 folder as well, `lua` (in the repository) and `arguments` from the folder the
 program is started in: copy them into `Build/release` and start it there when
 you need them.

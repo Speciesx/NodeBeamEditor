@@ -11,6 +11,33 @@ namespace Ui {
 class settings;
 }
 
+/* The settings in two files next to the program:
+   editor.ini - how the editor works and looks (modes, colors, display);
+                can be passed on with the editor
+   user.ini   - what belongs to the user: author, game folders, mesh
+                folders, recently opened files, last folders
+   The keys go to their file by name (IsUserKey). */
+class EditorSettings
+{
+public:
+    EditorSettings(const QString &editorPath, const QString &userPath);
+    ~EditorSettings();
+    static bool IsUserKey(const QString &key);
+    QVariant value(const QString &key, const QVariant &defaultValue = QVariant()) const;
+    void setValue(const QString &key, const QVariant &value);
+    void remove(const QString &key);
+    bool contains(const QString &key) const;
+    void sync();
+    void beginGroup(const QString &prefix);
+    void endGroup();
+    QStringList childGroups() const;
+private:
+    QSettings *Editor, *User;
+    QStringList Groups;
+    QString Full(const QString &key) const { return Groups.isEmpty() ? key : Groups.join('/') + "/" + key; }
+    QSettings *For(const QString &key) const { return IsUserKey(Full(key)) ? User : Editor; }
+};
+
 class settings : public QDialog
 {
     Q_OBJECT
@@ -23,7 +50,7 @@ public:
     void SaveSettings();
     QString readsetting(QString key1);
 
-    QSettings *appsett;
+    EditorSettings *appsett;
 
 signals:
     void SettingsUpdated();
