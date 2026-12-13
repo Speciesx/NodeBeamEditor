@@ -1205,9 +1205,10 @@ void GLWidget::DrawRoRVisuals()
     /* Outer skin (cab triangles) */
     if(o.Cab && !NBPointer->RoRCab.isEmpty())
     {
-        glDepthMask(GL_FALSE); //transparent: don't hide nodes and beams
         const QVector3D LightDir = QVector3D(0.3f, 0.5f, 0.8f).normalized();
         const float alpha = o.CabOpacity;
+        //transparent: don't hide nodes and beams; opaque: a normal surface (depth decides what is in front)
+        glDepthMask(alpha < 0.999f ? GL_FALSE : GL_TRUE);
         //texture: material of globals, u, v from the texcoords of the submesh
         auto tex = NBPointer->RoRTextures.constFind(e.Info.Material.trimmed().toLower());
         const bool textured = o.Textures && tex != NBPointer->RoRTextures.constEnd() && !e.CabTexcoords.isEmpty();
@@ -1216,18 +1217,20 @@ void GLWidget::DrawRoRVisuals()
            clockwise in the file), "backmesh" submeshes both sides. Without
            texture both sides (see-through view of the shape). */
         const GLboolean cullWas = glIsEnabled(GL_CULL_FACE);
+        /* backmesh (both sides) first, the outer sides last: without depth writes
+           the last drawn is in front, so the inside never covers the outside */
         for(int pass=0; pass<2; pass++)
         {
-            const bool culled = textured && pass == 0;
+            const bool culled = textured && pass == 1;
             if(culled) { glEnable(GL_CULL_FACE); glFrontFace(GL_CCW); glCullFace(GL_BACK); }
             else glDisable(GL_CULL_FACE);
         glBegin(GL_TRIANGLES);
         for(int i=0; i<NBPointer->RoRCab.size(); i++)
         {
             const RoRCabTriangle &tri = NBPointer->RoRCab.at(i);
-            //untextured: one pass with everything; textured: front sides, then backmesh both sides
+            //untextured: one pass with everything; textured: backmesh both sides, then front sides
             if(!textured && pass == 1) break;
-            if(textured && (pass == 1) != tri.BackMesh) continue;
+            if(textured && (pass == 0) != tri.BackMesh) continue;
             QVector3D v[3];
             if(!pos(tri.Node[0], v[0]) || !pos(tri.Node[1], v[1]) || !pos(tri.Node[2], v[2])) continue;
 
