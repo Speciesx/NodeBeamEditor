@@ -9901,7 +9901,7 @@ void MainWindow::BuildViewBar()
         QToolButton *home = new QToolButton;
         home->setIcon(ViewBarIcon("home"));
         home->setIconSize(QSize(20, 20));
-        home->setToolTip(tr("Standard view: orientation, position and zoom as after loading"));
+        home->setToolTip(tr("Isometric view (like Creo): from the front right and above, centred, as after loading"));
         h->addWidget(home);
         QObject::connect(home, &QToolButton::clicked, this, [this]() { for(int i=0; i<2; i++) glWidgetViews[i]->ResetView(); });
         //fixed views: front, back, left, right, top, bottom
@@ -9923,7 +9923,7 @@ void MainWindow::BuildViewBar()
             menu->addAction(tr(d.name), this, [this, tilt, heading]() { for(int i=0; i<2; i++) glWidgetViews[i]->SetViewDirection(tilt, heading); });
         }
         menu->addSeparator();
-        menu->addAction(ViewBarIcon("home"), tr("Standard view"), this, [this]() { for(int i=0; i<2; i++) glWidgetViews[i]->ResetView(); });
+        menu->addAction(ViewBarIcon("home"), tr("Isometric"), this, [this]() { for(int i=0; i<2; i++) glWidgetViews[i]->ResetView(); });
         views->setMenu(menu);
         h->addWidget(views);
     }

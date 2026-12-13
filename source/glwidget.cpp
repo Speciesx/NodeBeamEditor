@@ -58,8 +58,11 @@ GLWidget::GLWidget(QGLContext *context, QWidget *parent,
      const QGLWidget * shareWidget, Qt::WindowFlags f)
     : QGLWidget(QGLFormat(QGL::DoubleBuffer), parent)
 {
-    dRot = 4510;
-    zRot = 3600;
+    /* Isometric standard view like Creo: 35.26 degrees over the horizon,
+       45 degrees from the front; the front of a RoR vehicle (-Y) points to the
+       lower left, the side to the lower right */
+    dRot = IsoTilt;
+    zRot = IsoHeading;
     yRot = dRot*(zRot/5760);
     xRot = dRot*(1-(zRot/5760));
     NodePicking = 0;
@@ -5495,8 +5498,11 @@ void GLWidget::SetViewDirection(int tilt, int heading)
 
 void GLWidget::ResetView()
 {
-    dRot = 4510;
-    zRot = 3600;
+    /* Isometric standard view like Creo: 35.26 degrees over the horizon,
+       45 degrees from the front; the front of a RoR vehicle (-Y) points to the
+       lower left, the side to the lower right */
+    dRot = IsoTilt;
+    zRot = IsoHeading;
     yRot = dRot*(zRot/5760);
     xRot = dRot*(1-(zRot/5760));
     ViewOffsetX = ViewOffsetY = ViewOffsetZ = 0;
