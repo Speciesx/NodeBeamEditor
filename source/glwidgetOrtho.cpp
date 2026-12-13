@@ -978,6 +978,9 @@ void GLWidgetOrtho::mouseReleaseEvent(QMouseEvent *event)
         Ry0=0;
         Rx1=0;
         Ry1=0;
+        //draw now: the rectangle went away and the selection showed only with the next redraw (zoom)
+        updateGL();
+        emit RectSelectionDone();
     }
     else if(MeasuringDistance)
     {

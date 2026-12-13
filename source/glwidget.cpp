@@ -2923,6 +2923,7 @@ void GLWidget::mouseReleaseEvent(QMouseEvent *event)
             NBPointer->Editing3D_CalculateSelectionCenter();
             RectSelect = 1;
             updateGL();
+            emit RectSelectionDone();   //the 2D views and the other 3D view draw it too
         }
 
         //qDebug() << "Left released";

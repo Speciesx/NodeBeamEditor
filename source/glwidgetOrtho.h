@@ -116,6 +116,7 @@ signals:
     void NodeBeamUpdated();
     void SelectionUpdated();
     void CinecamRectSelected(int index); //rect select caught a cinecam
+    void RectSelectionDone();            //rect select finished: all views show the new selection
     void JBEAM_AddNodeO();
     void JBEAM_UpdateO();
     void AdjustBlueprint(int WidgetID);

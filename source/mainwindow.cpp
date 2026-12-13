@@ -420,6 +420,11 @@ MainWindow::MainWindow(QWidget *parent) :
         QObject::connect(glWidgetViews[i], SIGNAL(JBEAM_AddArrayItem(int)), this, SLOT(JBEAM_AddArrayItem(int)));
         QObject::connect(glWidgetViews[i], SIGNAL(PrintNodePicked(int)), this, SLOT(PrintNodePicked(int)));
         QObject::connect(glWidgetViews[i], SIGNAL(Picked3D(int,int,int,int,int)), this, SLOT(Picked3D(int,int,int,int,int)));
+        QObject::connect(glWidgetViews[i], &GLWidget::RectSelectionDone, this, [this]()
+        {
+            CurrentNodeBeam->SelectedNodes2 = CurrentNodeBeam->SelectedNodes;
+            RefreshGLViews();
+        });
         QObject::connect(glWidgetViews[i], SIGNAL(ElementActivated(int,int)), this, SLOT(RoRElementActivated(int,int)));
         QObject::connect(glWidgetViews[i], SIGNAL(ElementMoved(int,int)), this, SLOT(RoRElementMoved(int,int)));
     }
@@ -440,6 +445,11 @@ MainWindow::MainWindow(QWidget *parent) :
     {
         QObject::connect(glWidgetOViews[i], SIGNAL(NodeBeamUpdated()), this, SLOT(MainNodeBeamUpdated()));
         QObject::connect(glWidgetOViews[i], SIGNAL(SelectionUpdated()), this, SLOT(UpdateSelection()));
+        QObject::connect(glWidgetOViews[i], &GLWidgetOrtho::RectSelectionDone, this, [this]()
+        {
+            CurrentNodeBeam->SelectedNodes2 = CurrentNodeBeam->SelectedNodes;
+            RefreshGLViews();
+        });
         QObject::connect(glWidgetOViews[i], SIGNAL(JBEAM_AddNodeO()), this, SLOT(JBEAM_AddNode()));
         QObject::connect(glWidgetOViews[i], SIGNAL(JBEAM_UpdateO()), this, SLOT(JBEAM_Update()));
         QObject::connect(glWidgetOViews[i], SIGNAL(AdjustBlueprint(int)), this, SLOT(AdjustBlueprint(int)));
@@ -6985,16 +6995,17 @@ void MainWindow::BuildStructureTab()
     QWidget *tab = ui->tab;
     const int bw = 64, bh = 78, gap = 3;
     int x = 0;
-    auto place = [&](QToolButton *b, const QString &text, const QString &tip = QString())
+    auto place = [&](QToolButton *b, const QString &text, const QString &tip = QString(), int w = 0)
     {
+        if(w <= 0) w = bw;
         b->setParent(tab);
-        b->setGeometry(x, 0, bw, bh);
+        b->setGeometry(x, 0, w, bh);
         b->setIconSize(QSize(40, 40));
         b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
         if(!text.isEmpty()) b->setText(text);
         if(!tip.isEmpty()) b->setToolTip(tip);
         b->show();
-        x += bw + gap;
+        x += w + gap;
     };
     auto stack3 = [&](const QList<QWidget*> &ws, int w)
     {
@@ -7026,7 +7037,7 @@ void MainWindow::BuildStructureTab()
     };
     //Select
     place(PointerSelectButton, tr("Select"));
-    place(ui->toolButton_6, tr("Rect. Sel."), tr("Rectangle select"));
+    place(ui->toolButton_6, tr("Rect. Sel."), tr("Rectangle select"), 74);   //wider: the text was cut while checked
     place(ui->toolButton_31, tr("Picker"), tr("Node picker: pick nodes by name or number"));
     ui->toolButton_31->setIcon(RoRCreateIcon("spicker"));
     endGroup(tr("Select"));

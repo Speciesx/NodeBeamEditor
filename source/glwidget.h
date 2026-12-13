@@ -203,6 +203,7 @@ signals:
     void NodeBeamUpdated();
     void JBEAM_AddBeamO();
     void CinecamRectSelected(int index); //rect select caught a cinecam
+    void RectSelectionDone();            //rect select finished: all views show the new selection
     void PhysicsGrabbed();                 //hand grabbed a node (simulation should run)
     void PhysicsNodePicked(int index);     //node of the simulation clicked (crane)
     void PhysicsContextMenu(int index, QPoint global); //right click: grey out / hide (index -1: nothing hit)
