@@ -997,10 +997,20 @@ void MainWindow::on_actionNew_triggered()
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->clear();
     CurrentNodeBeam->ClearRoRVisuals();
+    CurrentNodeBeam->JBEAM_temp.clear();
+    CurrentNodeBeam->RoRGlowLine = -1;
+    CurrentNodeBeam->RoRGlowNodes.clear();
     Section.Planes.clear();
     Section.Active = -1;
     Section.MeasureText.clear();
     UpdateSectionUI();
+    //blueprints belong to the vehicle: unload them (they stay saved for it)
+    for(int s=0; s<BlueprintSlots; s++) WorkPlanes.Prints[s] = PlaneBlueprint();
+    WorkPlanes.PrintSelected = 0;
+    WorkPlanes.PrintCalib = 0;
+    UpdateBlueprintsUI();
+    for(int i=0; i<4; i++)
+        for(QString &f : glWidgetOViews[i]->blueprint_file) f.clear();   //pictures of the old orthographic blueprint dialog
     UpdateRoRAll();
     for(int i=0; i<2; i++)
     {
