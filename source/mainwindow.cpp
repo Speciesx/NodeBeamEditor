@@ -239,7 +239,12 @@ MainWindow::MainWindow(QWidget *parent) :
     AboutBox.append(__DATE__);
     AboutBox.append(", ");
     AboutBox.append(__TIME__);
-    AboutBox.append("<br><br><a href='https://github.com/RORMasa/NodeBeamEditor'>https://github.com/RORMasa/NodeBeamEditor</a>");
+    //newer first: this fork from 0.38, the original up to 0.37
+    AboutBox.append("<br><br><b>From version 0.38</b><br>Further development by Speciesx (Rigs of Rods)"
+                    "<br><a href='https://github.com/Speciesx/NodeBeamEditor'>https://github.com/Speciesx/NodeBeamEditor</a>");
+    AboutBox.append("<br><br><b>Up to version 0.37</b><br>Original by RORMasa"
+                    "<br><a href='https://github.com/RORMasa/NodeBeamEditor'>https://github.com/RORMasa/NodeBeamEditor</a>");
+    AboutBox.append("<br><br><span style='color:#666'>License: MIT (see LICENSE)</span>");
 
     ui->setupUi(this);
 
@@ -3838,6 +3843,9 @@ void MainWindow::on_actionAbout_triggered()
     about->setStyleSheet("QMessageBox {background-color: qlineargradient(spread:pad, x1:0, y1:1, x2:0, y2:0, stop:0 rgba(201, 201, 201, 255), stop:1 rgba(227, 227, 227, 255));}");
     about->setIconPixmap(QPixmap(":/images/images/logo.png"));
     about->setWindowIcon(QPixmap(":/icons/icons/windowicon.png"));
+    about->setTextFormat(Qt::RichText);
+    about->setTextInteractionFlags(Qt::TextBrowserInteraction);   //the links open in the browser
+    about->setAttribute(Qt::WA_DeleteOnClose);
     about->show();
 }
 
