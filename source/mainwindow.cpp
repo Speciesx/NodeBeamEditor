@@ -301,7 +301,7 @@ MainWindow::MainWindow(QWidget *parent) :
     HubWheelProperties = new BeamDefaultsDialog;
 
     /* Create perspective views */
-    QGLContext * context = new QGLContext(QGLFormat(QGL::DoubleBuffer));
+    QGLContext * context = new QGLContext(GLWidget::ViewFormat());   //antialiasing: Settings > View
     GLWidget * widget1 = new GLWidget(context, this);
     glWidgetViews[0] = widget1;
     GLWidget * widget2 = new GLWidget(context, widget1);

@@ -5845,6 +5845,8 @@ void GLWidget::DrawPrintHandles()
 void GLWidget::DrawSupportBeams()
 {
     if(!NBPointer || NBPointer->RoRExtra.Info.BeamAttrs.isEmpty()) return;
+    //Physics shows its own beams (moved): the editor positions would hang in the air
+    if(Physics && Physics->Shown && Physics->Valid) return;
     const QVector<const RoRBeamAttr*> attrs = NBPointer->RoRAttrList();
     const GLboolean lighting = glIsEnabled(GL_LIGHTING), tex = glIsEnabled(GL_TEXTURE_2D);
     glDisable(GL_LIGHTING);
