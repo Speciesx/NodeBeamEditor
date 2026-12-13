@@ -1,7 +1,14 @@
 NodeBeam Editor
-==============
+===============
 
-NodeBeam Editor is a simple utility for building and editing BeamNG and Rigs of Rods nodebeam structures. The editor is still at very early stage of development.
+A 3D editor for the node/beam structures of **Rigs of Rods** vehicles
+(.truck .car .airplane .boat .load .trailer .train .fixed) and, optionally,
+BeamNG JBEAM files.
+
+- Up to version 0.37: original editor by RORMasa – https://github.com/RORMasa/NodeBeamEditor
+- From version 0.38: continued by Speciesx – https://github.com/Speciesx/NodeBeamEditor
+
+Status: 0.38 in development (branch `dev-0.38`).
 
 ## Building
 
@@ -76,69 +83,96 @@ folder as well, `lua` (in the repository) and `arguments` from the folder the
 program is started in: copy them into `Build/release` and start it there when
 you need them.
 
-##Current features
-Currently it is possible to add nodes and beams, organize them in groups and define beam arguments. User can set blueprints to orthographic views. 
+## Features
 
-For easy testing, it is possible to specify preselected map and vehicle in editor settings and launch the game from the Test button.
+### Rigs of Rods files
+- Opens a vehicle with everything in it and saves it back: only what you
+  changed is written, everything else of the file (comments, sections the
+  editor does not know) stays as it was.
+- Shows nodes, beams, the skin (cab, submesh) with textures, wheels of all
+  types, meshes (props, flexbodies, OGRE .mesh, also from .zip), wings,
+  propellers, turbojets, screwprops, flares, cameras, cinecams and the
+  centre of gravity.
+- Start page with recently opened files; drag and drop of files.
 
-###Importing nodes and beams is suppored from:
-* BeamNG
-* Rigs of Rods
-* Wavefront OBJ
+### Tabs
+| Tab | What it is for |
+|---|---|
+| Vehicle | Name, globals, author, node defaults, options |
+| Structure | Nodes and beams: select, add, delete, move, scale, rotate; RoR beam options (i, r, s with break limit) and `set_beam_defaults` blocks |
+| Wheels | wheels, wheels2, meshwheels(2), flexbodywheels, axles with differential modes |
+| Drivetrain | Engine, engoption, torque curve, brakes, TC/ABS, cruise control |
+| Hydraulics | Shocks, hydros, commands |
+| Aircraft / Boat | Wings, propellers, turbojets, fusedrag / screwprops, buoyant skin |
+| Hooks & Ropes, Lights & Sounds, Cameras, Meshes | The other RoR sections as tables with picking in 3D |
+| Section | Cut the vehicle like in Creo View, measure the cut |
+| Blueprints | One picture per side, size and position by value or by hand |
+| Physics | Drop test with the RoR rules: rest position, shock travel, beam stress, wheel loads |
+| Checks | Warnings and errors of the vehicle; a click lights up the node or beam |
+| Display | What the 3D view shows |
 
-###Export is supported to
-* BeamNG
-* Rigs of Rods
+### Working
+- 3D view with "rotate about" the vehicle or a picked point, views
+  (front, back, left, right, top, bottom, isometric), construction planes
+  X/Y/Z with symmetry and work plane.
+- Orthographic and quad views.
+- Undo / redo.
+- Projects (`.rorproj`): the vehicle together with blueprints, sections,
+  planes and reference model. Construction aids never go into the vehicle file.
+- Test in Rigs of Rods (Ctrl+T): saves and starts the game with the vehicle.
+- Import of Wavefront OBJ (nodes/beams or as reference model).
 
-##Future plans
-* Improve the basic tools to make the editor more user friendly
-* Improve Rigs of Rods import / export
-* Add support to LUA scripting
-* Add support for hydros and wheels
-* Add tool to measure angle and distance
-* Engine calculator, visually show torque and power curve.
-* Beam organizer
-* Generator/Calculator for RoR tracks node beam structure
+### BeamNG mode
+Chosen in Settings > General (vehicle type). Then the JBEAM tools of the
+original editor are shown: JBEAM text editor, beam groups and arguments,
+hubwheels, Lua scripts, export to BeamNG.
 
-##Bugs
-* Hubwheels don't work properly yet and cannot be exported or deleted inside editor once added
-* Rigs of rods import has trouble with set_node_defaults
-* Rigs of rods importer does not import nodes2
-* When selecting a lot of nodes, the treeview can be extremely slow obviously because of a Qt bug
+## Settings
 
-##What it can be used for
-* Making of a node beam structure
-* Adding nodes and beams in a 3D editor
-* Moving, scaling, rotating, extruding and duplicating nodes in a 3D editor
-* Viewing of existing node beam structure
-* Input values manually in JBEAM format and visualize the node beam structure
-* Porting nodes and beams between Rigs of Rods and BeamNG
-* Converting nodes and beams from 3D program into BeamNG, trough the OBJ format which nearly every 3D program supports
+Settings (Edit > Settings) has the pages General, Rigs of Rods, BeamNG,
+Editing, Saving, View and Colors. They are stored in `editor.ini` and
+`user.ini` next to the program (see above).
 
-##What it cannot be used for
-* Placing meshes/3D models on the nodebeam structure
-* Importing DAE
-* Adding wheels
-* Adding hydros
+## Mouse and keys
 
-##Shortcut keys
-3D view movement
-* Numpad 4 Move left
-* Numpad 6 Move right
-* Numpad 8 Move forward
-* Numpad 2 Move backwards
-* Numpad 7 Move up
-* Numpad 1 Move down
+3D view
+
+| | |
+|---|---|
+| Middle button | Rotate |
+| Shift + middle | Pan |
+| Ctrl + middle, wheel | Zoom |
+| Right button | Rotate (can be turned off in Settings > View) |
+| Arrow keys, A / D | Move left / right |
+| W / S, + / - | Move forward / back |
+| E / Q | Move up / down |
 
 Tools
-* N  Add nodes
-* B  Add beams continuously
-* V  Add beams single
-* M  Move
-* R  Rotate
-* S  Scale
-* D  Duplicate
-* E  Extrude
-* W  Rectangle selection
-* Shift Add to rectangle selection
-* X, Y, Z lock axis when moving, rotating or scaling by mouse
+
+| Key | |
+|---|---|
+| N | Add nodes |
+| V | Add beams (single) |
+| B | Add beams (chain) |
+| M / S / R | Move / scale / rotate |
+| D | Duplicate |
+| E | Extrude |
+| W | Rectangle selection (Shift: add to the selection) |
+| X / Y / Z | Lock the axis while moving, scaling, rotating |
+| Ctrl | Steps while moving (Settings > Editing) |
+| G | Snap to grid |
+| Ctrl+Z / Ctrl+Y | Undo / redo |
+| Ctrl+A | Select all |
+| Ctrl+S | Save project |
+| Ctrl+T | Test in Rigs of Rods |
+
+## Limits
+
+- The physics test follows the RoR rules for nodes, beams, shocks and
+  wheels; engine, brakes, aerodynamics and collisions between parts are not
+  simulated.
+- Qt 5.15 (the move to Qt 6 is planned).
+
+## License
+
+MIT, see `LICENSE` (© 2014 BeamNG, © 2026 Speciesx).
