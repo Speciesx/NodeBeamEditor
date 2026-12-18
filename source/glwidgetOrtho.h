@@ -40,12 +40,12 @@
 
 #pragma once
 
-#include <QGLWidget>
+#include "GLView.h"
 #include <QVector3D>
 #include "NodeBeam.h"
 #include "glwidget.h"
 
-class GLWidgetOrtho : public QGLWidget
+class GLWidgetOrtho : public GLView
 {
     Q_OBJECT
 
@@ -55,53 +55,55 @@ public:
     bool PointerSelect = false;   //Select tool: click picks a node or beam
     /* World axes of the screen directions (horizontal, vertical) of this view */
     void ViewAxes(QVector3D &horizontal, QVector3D &vertical);
-    GLWidgetOrtho(QWidget *parent = 0);
+    GLWidgetOrtho(QWidget *parent = nullptr);
+    void ApplyProjection();   //viewport and projection (device pixels)
+    void BaseState();         //OpenGL state at the start of a frame
     ~GLWidgetOrtho();
     QSize minimumSizeHint() const;
     QSize sizeHint() const;
-    int WidgetID; //unique id for each widget
+    int WidgetID = 0; //unique id for each widget
 
-    bool AddingNodes;
-    double ViewHeight; //in meters
-    int MovingNodes;
-    int ScalingNodes;
-    int RotatingNodes;
-    bool SnapToGrid;
-    bool RectSelect;
-    float GridSize;
-    float Zcoordinate;
-    bool ShowArrows;
+    bool AddingNodes = false;
+    double ViewHeight = 0; //in meters
+    int MovingNodes = 0;
+    int ScalingNodes = 0;
+    int RotatingNodes = 0;
+    bool SnapToGrid = false;
+    bool RectSelect = false;
+    float GridSize = 0;
+    float Zcoordinate = 0;
+    bool ShowArrows = false;
 
     enum viewmodes {VIEW_TOP, VIEW_RIGHT, VIEW_LEFT, VIEW_BACK, VIEW_FRONT, VIEW_BOTTOM};
-    int CurrentViewMode;
+    int CurrentViewMode = 0;
 
-    int CurrentNodeGroup;
+    int CurrentNodeGroup = 0;
 
     void LoadBlueprint(QString fileName);
 
     //Blueprints
-    int textureid;  //id indicating the current view/image in use
-    float blueprint_scale[6]; //scale factors
+    int textureid = 0;  //id indicating the current view/image in use
+    float blueprint_scale[6] = {}; //scale factors
     QVector <QString> blueprint_file; //filenames
-    float blueprint_offX[6];
-    float blueprint_offY[6];
-    float blueprint_opa[6]; //Opacity of blueprint 0 - 1.0
+    float blueprint_offX[6] = {};
+    float blueprint_offY[6] = {};
+    float blueprint_opa[6] = {}; //Opacity of blueprint 0 - 1.0
 
-    double pii;
+    double pii = 0;
 
     QVector <float >backgroundcolor;
     QVector <float> gridcolor;
 
     //Measuring distance
-    bool MeasuringDistance;
-    bool SetScaleByDistance;
+    bool MeasuringDistance = false;
+    bool SetScaleByDistance = false;
     QVector3D distance_1;
     QVector3D distance_2;
 
     void resizeGL(int width, int height);
 
     //Very simple ui, menu open / close
-    bool DrawUI_MenuOpen;
+    bool DrawUI_MenuOpen = false;
 
 public slots:
     void setNBPointer(NodeBeam *NBPointer1);
@@ -136,44 +138,44 @@ protected:
 private:
 
     /* View rotation and sizes*/
-    int xRot;
-    int yRot;
-    int zRot;
-    int xWidth;
-    int yHeight; //in pixels
+    int xRot = 0;
+    int yRot = 0;
+    int zRot = 0;
+    int xWidth = 0;
+    int yHeight = 0; //in pixels
 
     /* View offset in for panning the view */
-    float ViewOffsetX;
-    float ViewOffsetY;
-    float ViewOffsetZ;
+    float ViewOffsetX = 0;
+    float ViewOffsetY = 0;
+    float ViewOffsetZ = 0;
 
-    double mouseRollPos;
+    double mouseRollPos = 0;
     QPoint lastPos; //Last mouse position before current position
     QColor qtGreen;
     QColor qtPurple;
     QColor qtGrey;
 
-    NodeBeam *NBPointer;
+    NodeBeam *NBPointer = nullptr;
     //GLWidget *glView1;
 
     /* Rectangle selection tool */
-    bool GotFirstOne;
-    float Rx0;
-    float Ry0;
-    float Rz0;
-    float Rx1;
-    float Ry1;
-    float Rz1;
+    bool GotFirstOne = false;
+    float Rx0 = 0;
+    float Ry0 = 0;
+    float Rz0 = 0;
+    float Rx1 = 0;
+    float Ry1 = 0;
+    float Rz1 = 0;
     void DrawRect();
 
     /* Moving nodes */
     void MovingNodes_CalculateMove(QMouseEvent *event);
-    float movement_x;
-    float movement_y;
+    float movement_x = 0;
+    float movement_y = 0;
     //Snap to grid
-    bool gridstep;
-    float movement_x_calc;
-    float movement_y_calc;
+    bool gridstep = false;
+    float movement_x_calc = 0;
+    float movement_y_calc = 0;
 
     /* Scaling tool */
     QVector <float> StartDistanceFromOrigin;
@@ -182,18 +184,18 @@ private:
     QVector <float> OriginalLocationsZ;
 
     /* Screen axises */
-    float * XPointer1;
-    float * YPointer1;
-    float * ZPointer1;
+    float * XPointer1 = nullptr;
+    float * YPointer1 = nullptr;
+    float * ZPointer1 = nullptr;
 
     //Actual axises are these
-    float ** XPointer2;
-    float ** YPointer2;
-    float ** ZPointer2;
+    float ** XPointer2 = nullptr;
+    float ** YPointer2 = nullptr;
+    float ** ZPointer2 = nullptr;
 
     //For different view directions, need to inverse the screencoordinates for tools sometimes
-    bool inverse_X;
-    bool inverse_Y;
+    bool inverse_X = false;
+    bool inverse_Y = false;
 
     /* Overlay text */
     QString TextOverlay;
@@ -207,14 +209,14 @@ private:
     /* Very simple UI - draw buttons */
     void DrawUI();
     void DrawUI_Button(QString text, int ButtonLocX, int ButtonLocY, float ScaleFactor, float width, bool drawbg);
-    int ButtonWidth;
-    int ButtonHeight;
+    int ButtonWidth = 0;
+    int ButtonHeight = 0;
 
     /* Blueprint functions */
-    GLuint texture[6]; //Storage for blueprint images
+    GLuint texture[6] = {}; //Storage for blueprint images
     void DrawBlueprint(); //drawing function
-    float blueprint_h[6]; //height in pixels
-    float blueprint_w[6]; //width in pixels
+    float blueprint_h[6] = {}; //height in pixels
+    float blueprint_w[6] = {}; //width in pixels
     QVector <QVector3D> blueprint_viewrot;
 
 

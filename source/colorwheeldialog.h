@@ -247,8 +247,7 @@ private:
         Current = c;
         if(!fromWheel)
         {
-            qreal h = 0, s = 0, v = 0, a = 0;
-            c.getHsvF(&h, &s, &v, &a);
+            const float h = float(c.hsvHueF()), s = float(c.hsvSaturationF()), v = float(c.valueF());
             if(h >= 0) Wheel->Hue = float(h); //achromatic colors keep the hue
             Wheel->Saturation = float(s);
             Wheel->Value = float(v);

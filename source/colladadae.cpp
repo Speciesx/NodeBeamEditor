@@ -36,7 +36,7 @@ bool ColladaDae::ParseDae(QString file)
     while((!dae.atEnd()) && (!dae.hasError()))
     {
         QXmlStreamReader::TokenType token = dae.readNext();
-        if((dae.name() == "library_geometries") && (dae.isStartElement()))
+        if((dae.name() == QLatin1String("library_geometries")) && (dae.isStartElement()))
         {
             libgeom=1;
             qDebug() << "lib geom start parse " << dae.characterOffset();
@@ -44,12 +44,12 @@ bool ColladaDae::ParseDae(QString file)
         }
         if(libgeom)
         {
-            if((dae.name() == "library_geometries") && (dae.isEndElement()))
+            if((dae.name() == QLatin1String("library_geometries")) && (dae.isEndElement()))
             {
                 libgeom = 0;
                 qDebug() << "lib geom end" << dae.characterOffset();
             }
-            if((dae.name() == "geometry") && (dae.isStartElement()))
+            if((dae.name() == QLatin1String("geometry")) && (dae.isStartElement()))
             {
                 ParseGeom(dae);
             }
@@ -85,7 +85,7 @@ bool ColladaDae::ParseDae(QString file)
 //Parse Geometry
 bool ColladaDae::ParseGeom(QXmlStreamReader &dae)
 {
-    if((dae.name() == "geometry") && (dae.isStartElement()))
+    if((dae.name() == QLatin1String("geometry")) && (dae.isStartElement()))
     {
         qDebug() << "geom start parse" << dae.characterOffset();
         TempGeometry.clear();
@@ -93,13 +93,13 @@ bool ColladaDae::ParseGeom(QXmlStreamReader &dae)
     while((!dae.atEnd()) && (!dae.hasError()))
     {
         dae.readNext();
-        if((dae.name() == "geometry") && (dae.isEndElement()))
+        if((dae.name() == QLatin1String("geometry")) && (dae.isEndElement()))
         {
             qDebug() << "geom end parse" << dae.characterOffset();
             Geometries.append(TempGeometry);
             break;
         }
-        if((dae.name() == "mesh") && (dae.isStartElement()))
+        if((dae.name() == QLatin1String("mesh")) && (dae.isStartElement()))
         {
             ParseMesh(dae);
         }
@@ -110,23 +110,23 @@ bool ColladaDae::ParseGeom(QXmlStreamReader &dae)
 //Parse Mesh
 bool ColladaDae::ParseMesh(QXmlStreamReader &dae)
 {
-    if((dae.name() == "mesh") && (dae.isStartElement()))
+    if((dae.name() == QLatin1String("mesh")) && (dae.isStartElement()))
     {
         qDebug() << "mesh start parse" << dae.characterOffset();
     }
     while((!dae.atEnd()) && (!dae.hasError()))
     {
         dae.readNext();
-        if((dae.name() == "mesh") && (dae.isEndElement()))
+        if((dae.name() == QLatin1String("mesh")) && (dae.isEndElement()))
         {
             qDebug() << "mesh end parse" << dae.characterOffset();
             break;
         }
-        if((dae.name() == "vertices") && (dae.isStartElement()))
+        if((dae.name() == QLatin1String("vertices")) && (dae.isStartElement()))
         {
             ParseVert(dae);
         }
-        else if((dae.name() == "source") && (dae.isStartElement()))
+        else if((dae.name() == QLatin1String("source")) && (dae.isStartElement()))
         {
             ParseSource(dae);
         }
@@ -137,24 +137,24 @@ bool ColladaDae::ParseMesh(QXmlStreamReader &dae)
 //Parse vertices
 bool ColladaDae::ParseVert(QXmlStreamReader &dae)
 {
-    if((dae.name() == "vertices") && (dae.isStartElement()))
+    if((dae.name() == QLatin1String("vertices")) && (dae.isStartElement()))
     {
         qDebug() << "vertices start parse" << dae.characterOffset();
     }
     while((!dae.atEnd()) && (!dae.hasError()))
     {
-        if((dae.name() == "vertices") && (dae.isEndElement()))
+        if((dae.name() == QLatin1String("vertices")) && (dae.isEndElement()))
         {
             qDebug() << "vertices end parse" << dae.characterOffset();
             break;
         }
-        if((dae.name() == "input"))
+        if((dae.name() == QLatin1String("input")))
         {
             //Get name of vertices source
             QXmlStreamAttributes input = dae.attributes();
             for(int i=0; i<input.size();i++)
             {
-                if(input.at(i).name() == "source")
+                if(input.at(i).name() == QLatin1String("source"))
                 {
                     TempGeometry.vertices_found = 1;
                     TempGeometry.vertices = input.at(i).value().toString();
@@ -170,7 +170,7 @@ bool ColladaDae::ParseVert(QXmlStreamReader &dae)
 bool ColladaDae::ParseSource(QXmlStreamReader &dae)
 {
     QString source_id;
-    if((dae.name() == "source") && (dae.isStartElement()))
+    if((dae.name() == QLatin1String("source")) && (dae.isStartElement()))
     {
         qDebug() << "source start parse" << dae.characterOffset();
         qDebug() << dae.attributes().at(0).value();
@@ -178,7 +178,7 @@ bool ColladaDae::ParseSource(QXmlStreamReader &dae)
         QXmlStreamAttributes input = dae.attributes();
         for(int i=0; i<input.size();i++)
         {
-            if(input.at(i).name() == "id")
+            if(input.at(i).name() == QLatin1String("id"))
             {
                 source_id = input.at(i).value().toString();
             }
@@ -187,12 +187,12 @@ bool ColladaDae::ParseSource(QXmlStreamReader &dae)
     while((!dae.atEnd()) && (!dae.hasError()))
     {
         dae.readNext();
-        if((dae.name() == "source") && (dae.isEndElement()))
+        if((dae.name() == QLatin1String("source")) && (dae.isEndElement()))
         {
             qDebug() << "source end parse" << dae.characterOffset();
             break;
         }
-        if((dae.name() == "float_array") && (dae.isStartElement()))
+        if((dae.name() == QLatin1String("float_array")) && (dae.isStartElement()))
         {
             ParseFloatArray(dae, source_id);
         }
@@ -203,13 +203,13 @@ bool ColladaDae::ParseSource(QXmlStreamReader &dae)
 //Parse float array in source
 bool ColladaDae::ParseFloatArray(QXmlStreamReader &dae, QString source_id)
 {
-    if((dae.name() == "float_array") && (dae.isStartElement()))
+    if((dae.name() == QLatin1String("float_array")) && (dae.isStartElement()))
     {
         qDebug() << "float_array start parse" << dae.characterOffset();
         //Find count, if found, add all contents in TempGeometry
         for(int i=0; i<dae.attributes().size();i++)
         {
-            if(dae.attributes().at(i).name() == "count")
+            if(dae.attributes().at(i).name() == QLatin1String("count"))
             {
                 int count = dae.attributes().at(i).value().toInt();
                 if(count > 0)
@@ -224,7 +224,7 @@ bool ColladaDae::ParseFloatArray(QXmlStreamReader &dae, QString source_id)
     }
     while((!dae.atEnd()) && (!dae.hasError()))
     {
-        if((dae.name() == "float_array") && (dae.isEndElement()))
+        if((dae.name() == QLatin1String("float_array")) && (dae.isEndElement()))
         {
             qDebug() << "float_array end parse" << dae.characterOffset();
             break;

@@ -6,7 +6,7 @@
 #include <QColor>
 #include <QColorDialog>
 #include "colorwheeldialog.h"
-#include <QRegExp>
+#include <QRegularExpression>
 
 BeamDefaultsDialog::BeamDefaultsDialog(QWidget *parent) :
     QDialog(parent),
@@ -245,8 +245,7 @@ void BeamDefaultsDialog::LoadPropertiesFromFile(const QString &fileName)
 
     /* RGB color should be on 2nd line */
     QString color1 = in.readLine();
-    QRegExp regexp("(\\,)");
-    QStringList colorrgba = color1.split(regexp);
+    QStringList colorrgba = color1.split(',');
     (*NBPointer)[(*NBPointer).size()-1].RGB_Color.resize(3);
     (*NBPointer)[(*NBPointer).size()-1].RGB_Color[0]= colorrgba[0].toInt();
     (*NBPointer)[(*NBPointer).size()-1].RGB_Color[1]= colorrgba[1].toInt();

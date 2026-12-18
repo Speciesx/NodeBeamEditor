@@ -26,7 +26,7 @@ JBEAM_TextBox::JBEAM_TextBox(QWidget *parent, NodeBeam *nb) : QPlainTextEdit(par
     CurrentNodeBeam = nb;
 
     this->setLineWrapMode(QPlainTextEdit::NoWrap); //No automatic line change
-    this->setTabStopWidth(15); //Set smaller TAB width
+    this->setTabStopDistance(15); //Set smaller TAB width
 
     EmptyJbeamTextTemplate = "{\n"
                    "    \"Vehicle\":{\n"
@@ -437,8 +437,8 @@ bool JBEAM_TextBox::FindNodeContainer(QString *JBEAM_box, QString nodename, int 
 /* Find the nodes section */
 bool JBEAM_TextBox::FindNodesSection(QString *JBEAM_box, int offset, int &nodesBegin, int &nodesEnd)
 {
-    QRegExp re_nodes("\\\"nodes\\\"\\s*:\\s*\\[");
-    int i = re_nodes.indexIn(*JBEAM_box, offset);
+    QRegularExpression re_nodes("\\\"nodes\\\"\\s*:\\s*\\[");
+    int i = JBEAM_box->indexOf(re_nodes, offset);
     if(i <0) return false;
 
     nodesBegin = i;
@@ -461,11 +461,11 @@ bool JBEAM_TextBox::FindNodesSection(QString *JBEAM_box, int offset, int &nodesB
 bool JBEAM_TextBox::FindNodeContainer2(QString *JBEAM_box, QString nodename, int &nodesBegin, int &pos1, int &pos2)
 {
     QString re = "\\[\\s*\\\"" + nodename + "\\\"\\s*,?\\s*-?\\d*.\\d*\\s*,?\\s*-?\\d*.\\d*\\s*,?\\s*-?\\d*.\\d*";
-    QRegExp lost(re);
-    pos1 = lost.indexIn(*JBEAM_box,nodesBegin) + 1;
-    if(pos1>=1)
+    QRegularExpressionMatch lost = QRegularExpression(re).match(*JBEAM_box, nodesBegin);
+    pos1 = lost.capturedStart() + 1;
+    if(lost.hasMatch())
     {
-        pos2 = lost.matchedLength()-1;
+        pos2 = lost.capturedLength()-1;
         return true;
     }
     return false;
@@ -589,7 +589,7 @@ bool JBEAM_TextBox::FindBeamContainer(QString *JBEAM_box, QString beam, int &Beg
 bool JBEAM_TextBox::JBEAM_FindOtherContainer(QString JBEAM_box, QString listtype, int &Begin, int &End)
 {
     QString pattern = "\"" + listtype + "\"\\s*:\\s*\\[";
-    QRegExp re_container(pattern);
+    QRegularExpression re_container(pattern);
 
     Begin = JBEAM_box.indexOf(re_container);
     int i=Begin;
@@ -912,7 +912,7 @@ Highlighter::Highlighter(QTextDocument * document) :
     strformat.setForeground(QColor(40,40,255));
 
     HighlightingRule temprule;
-    temprule.pattern = QRegExp("\"[^\\\"]*\"");
+    temprule.pattern = QRegularExpression("\"[^\\\"]*\"");
     temprule.format = strformat;
     rules.append(temprule);
 
@@ -920,10 +920,10 @@ Highlighter::Highlighter(QTextDocument * document) :
     strformat.setForeground(QColor(220,40,40));
     strformat.setFontWeight(QFont::Bold);
 
-    temprule.pattern = QRegExp("\\[");
+    temprule.pattern = QRegularExpression("\\[");
     temprule.format = strformat;
     rules.append(temprule);
-    temprule.pattern = QRegExp("\\]");
+    temprule.pattern = QRegularExpression("\\]");
     rules.append(temprule);
 
     QStringList keywords;
@@ -942,8 +942,7 @@ Highlighter::Highlighter(QTextDocument * document) :
 
     foreach(const QString keyword, keywords)
     {
-        temprule.pattern = QRegExp(keyword);
-        temprule.pattern.setMinimal(true);
+        temprule.pattern = QRegularExpression(keyword, QRegularExpression::InvertedGreedinessOption);   //shortest match
         temprule.format = strformat;
         rules.append(temprule);
     }
@@ -953,7 +952,7 @@ Highlighter::Highlighter(QTextDocument * document) :
     commentformat.setFontItalic(1);
 
     //Comment highlight
-    temprule.pattern = QRegExp("\/\/.*");
+    temprule.pattern = QRegularExpression("\/\/.*");
     temprule.format = commentformat;
     rules.append(temprule);
 
@@ -965,7 +964,7 @@ Highlighter::Highlighter(QTextDocument * document) :
 
     foreach(const QString keyword, BNEkeywords)
     {
-        temprule.pattern = QRegExp(keyword);
+        temprule.pattern = QRegularExpression(keyword);
         temprule.format = strformat;
         rules.append(temprule);
     }
@@ -984,12 +983,11 @@ void Highlighter::highlightBlock(const QString &text)
 {
     foreach(const HighlightingRule &rule, rules)
     {
-        QRegExp regex = rule.pattern;
-        int index = regex.indexIn(text);
-        while(index >= 0)
+        QRegularExpressionMatchIterator it = rule.pattern.globalMatch(text);
+        while(it.hasNext())
         {
-            setFormat(index,regex.matchedLength(),rule.format);
-            index = regex.indexIn(text,index+regex.matchedLength());
+            const QRegularExpressionMatch m = it.next();
+            setFormat(m.capturedStart(), m.capturedLength(), rule.format);
         }
     }
 }

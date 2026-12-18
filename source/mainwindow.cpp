@@ -301,10 +301,9 @@ MainWindow::MainWindow(QWidget *parent) :
     HubWheelProperties = new BeamDefaultsDialog;
 
     /* Create perspective views */
-    QGLContext * context = new QGLContext(GLWidget::ViewFormat());   //antialiasing: Settings > View
-    GLWidget * widget1 = new GLWidget(context, this);
+    GLWidget * widget1 = new GLWidget(this);   //antialiasing: Settings > View (default format, main.cpp)
     glWidgetViews[0] = widget1;
-    GLWidget * widget2 = new GLWidget(context, widget1);
+    GLWidget * widget2 = new GLWidget(widget1);
     glWidgetViews[1] = widget2;
 
     /* Create orthographic views */
@@ -322,7 +321,7 @@ MainWindow::MainWindow(QWidget *parent) :
     vertikaali->addWidget(ui->spinBox);
     ui->spinBox->setMaximumWidth(100);
     ui->spinBox->setMinimumHeight(28);
-    vertikaali->setMargin(1);
+    vertikaali->setContentsMargins(1, 1, 1, 1);
     OpenGLView->setLayout(vertikaali);
 
     /* Orthographic view */
@@ -332,7 +331,7 @@ MainWindow::MainWindow(QWidget *parent) :
     vertikaali2->addWidget(ui->frame_5);
     ui->comboBox_3_views->setMaximumWidth(100);
     ui->comboBox_3_views->setMinimumHeight(28);
-    vertikaali2->setMargin(1);
+    vertikaali2->setContentsMargins(1, 1, 1, 1);
     OpenGLViewO->setLayout(vertikaali2);
     ui->doubleSpinBox->setValue(2.0);
 
@@ -563,7 +562,7 @@ MainWindow::MainWindow(QWidget *parent) :
     UndoAction = new QAction(tr("Undo"), this);
     UndoAction->setShortcut(QKeySequence::Undo);
     RedoAction = new QAction(tr("Redo"), this);
-    RedoAction->setShortcuts(QList<QKeySequence>() << QKeySequence(Qt::CTRL + Qt::Key_Y) << QKeySequence(Qt::CTRL + Qt::SHIFT + Qt::Key_Z));
+    RedoAction->setShortcuts(QList<QKeySequence>() << QKeySequence(Qt::CTRL | Qt::Key_Y) << QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z));
     QObject::connect(UndoAction, &QAction::triggered, this, [this]() { Undo(); });
     QObject::connect(RedoAction, &QAction::triggered, this, [this]() { Redo(); });
     if(ui->menuEdit->actions().isEmpty())
@@ -1140,7 +1139,7 @@ void MainWindow::BuildRoRRecentMenu()
 /* File menu / Save as BeamNG JBEAM triggered */
 void MainWindow::on_actionExport_to_BeamNG_triggered()
 {
-    QTime Timer;
+    QElapsedTimer Timer;
 
     QString fileName = QFileDialog::getSaveFileName(this, "Export to JBeam",QDir::currentPath(),"BeamNG file (*.jbeam);;All files (*.*)",0,QFileDialog::DontUseNativeDialog);
     if (!fileName.isEmpty())
@@ -1918,7 +1917,7 @@ void MainWindow::OpenJbeams(QStringList fileNames)
 {
     if(!fileNames.isEmpty()) ShowStartPage(false);
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
-    QTime timer;
+    QElapsedTimer timer;
     int time1, time2, time3;
 
     processBar * infobar = new processBar(this);
@@ -2137,7 +2136,7 @@ void MainWindow::on_pushButton_DeleteNode_clicked()
 {
     //Text from text browser to QByteArray
     QByteArray JBeamInputText;
-    JBeamInputText.append(JBEAMtextbox->toPlainText());
+    JBeamInputText.append(JBEAMtextbox->toPlainText().toUtf8());
 
 
 }
@@ -3412,7 +3411,7 @@ void MainWindow::UpdateSelection()
         ui->treeWidget->clearSelection();
         RefreshLock=1;
 
-        QTime myTimer;
+        QElapsedTimer myTimer;
         myTimer.start();
 
         if(selectionsize>0)
@@ -3714,7 +3713,7 @@ void MainWindow::on_toolButton_18_clicked()
 #ifdef Q_OS_WIN
     myProcess->setNativeArguments(arguments);
 #endif
-    myProcess->start(program);
+    myProcess->start(program, QStringList());   //the path as it is (blanks), arguments native
 
 }
 
@@ -3915,7 +3914,6 @@ void MainWindow::on_doubleSpinBox_valueChanged(double arg1)
     for(int i=0; i<4; i++)
     {
         glWidgetOViews[i]->ViewHeight = arg1;
-        glWidgetOViews[i]->resizeGL(qRound(glWidgetOViews[i]->width()*glWidgetOViews[i]->devicePixelRatioF()), qRound(glWidgetOViews[i]->height()*glWidgetOViews[i]->devicePixelRatioF()));
         glWidgetOViews[i]->updateGL();
     }
 
@@ -3983,7 +3981,7 @@ void MainWindow::on_toolButton_27_clicked()
     process->setWorkingDirectory(QFileInfo(program).absolutePath());
 #ifdef Q_OS_WIN
     process->setNativeArguments(arguments);
-    process->start(program);
+    process->start(program, QStringList());   //the path as it is (blanks), arguments native
 #else
     process->start(program, QProcess::splitCommand(arguments));
 #endif
@@ -9857,7 +9855,7 @@ void MainWindow::BuildPhysicsTabs()
                 sh->addWidget(b);
             }
             partsGrid->addWidget(seg, row, 4);
-            QObject::connect(bg, QOverload<int>::of(&QButtonGroup::buttonClicked), this, [set, label, refresh](int k)
+            QObject::connect(bg, &QButtonGroup::idClicked, this, [set, label, refresh](int k)
             {
                 set(k);
                 label->setStyleSheet(k ? "color: #999;" : "");
@@ -11486,7 +11484,7 @@ bool MainWindow::AskVehicleType()
     v->addLayout(nameRow);
     auto preview = [&]() { file->setText(QString::fromUtf8("\xE2\x86\x92 ") + name->text().trimmed() + "." + types.at(qMax(0, group->checkedId())).ext); };
     QObject::connect(name, &QLineEdit::textChanged, &dialog, preview);
-    QObject::connect(group, QOverload<int>::of(&QButtonGroup::buttonClicked), &dialog, preview);
+    QObject::connect(group, &QButtonGroup::idClicked, &dialog, preview);
     preview();
     QDialogButtonBox *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     box->button(QDialogButtonBox::Ok)->setText(tr("Create"));
@@ -11957,7 +11955,7 @@ void MainWindow::BuildBlueprintsTab()
     const char *modeKeys[] = { "hand", "plane", "axis", "rotate" };
     for(int m=0; m<4; m++) modes->addButton(BlueprintButtons.value(modeKeys[m]), m);
     BlueprintButtons.value(modeKeys[qBound(0, WorkPlanes.PrintMode, 3)])->setChecked(true);
-    QObject::connect(modes, QOverload<int>::of(&QButtonGroup::buttonClicked), this, [this](int m)
+    QObject::connect(modes, &QButtonGroup::idClicked, this, [this](int m)
     {
         WorkPlanes.PrintMode = m;
         RefreshGLViews();
@@ -12211,7 +12209,7 @@ void MainWindow::BuildBlueprintsTab()
         }
         depth->setValue(WorkPlane::Pos(nb->Nodes.at(nb->SelectedNodes.first()))[WorkPlane::SlotAxis(WorkPlanes.PrintSelected)]);
     });
-    QObject::connect(rot, QOverload<int>::of(&QButtonGroup::buttonClicked), this, [=](int k)
+    QObject::connect(rot, &QButtonGroup::idClicked, this, [=](int k)
     {
         if(current().Image.isNull()) return;
         current().Rotate = k*90;

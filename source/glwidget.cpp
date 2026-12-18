@@ -55,10 +55,10 @@ static const char *fragmentShaderSource =
     "   gl_FragColor = vec4(col, opacity);\n"
     "}\n";
 
-GLWidget::GLWidget(QGLContext *context, QWidget *parent,
-     const QGLWidget * shareWidget, Qt::WindowFlags f)
-    : QGLWidget(GLWidget::ViewFormat(), parent)
+GLWidget::GLWidget(QWidget *parent)
+    : GLView(parent)
 {
+    SetSamples(Prefs().Antialiasing);   //Settings > View (after a restart)
     /* Isometric standard view like Creo: 35.26 degrees over the horizon,
        45 degrees from the front; the front of a RoR vehicle (-Y) points to the
        lower left, the side to the lower right */
@@ -139,7 +139,14 @@ GLWidget::GLWidget(QGLContext *context, QWidget *parent,
 
 GLWidget::~GLWidget()
 {
-    if(!RoRTexIds.isEmpty() && isValid()) { makeCurrent(); FreeRoRTextures(); }
+    if(isValid())
+    {
+        makeCurrent();
+        if(!RoRTexIds.isEmpty()) FreeRoRTextures();
+        delete PickBuffer;
+        delete DepthBuffer;
+        PickBuffer = DepthBuffer = nullptr;
+    }
     VAO.release();
     VAO.destroy();
 }
@@ -893,6 +900,14 @@ void GLWidget::initializeGL()
 
     verts_size = 0;
 
+    BaseState();
+}
+
+/* The OpenGL state the drawing starts from (every frame: the texts are drawn
+   with QPainter, which changes it) */
+void GLWidget::BaseState()
+{
+    BeginFrame();
     glClearColor(backgroundcolor[0], backgroundcolor[1], backgroundcolor[2], backgroundcolor[3]);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
@@ -901,24 +916,35 @@ void GLWidget::initializeGL()
     glEnable(GL_LIGHT0);
     glEnable(GL_MULTISAMPLE);
     glEnable(GL_COLOR_MATERIAL);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
     static GLfloat lightPosition[4] = { 0.5, 5.0, 7.0, 1.0 };
     glLightfv(GL_LIGHT0, GL_POSITION, lightPosition);
-    setAutoBufferSwap(false); //Must be false for color picking, to not render colors on screen
 }
 
 void GLWidget::paintGL()
 {
-    if(ProjectionDirty)
-    {
-        ProjectionDirty = false;
-        resizeGL(qRound(width()*devicePixelRatioF()), qRound(height()*devicePixelRatioF()));
-    }
+    BaseState();
+    ProjectionDirty = false;
+    ApplyProjection();
     /* Set background color */
     glClearColor(backgroundcolor.at(0), backgroundcolor.at(1), backgroundcolor.at(2), backgroundcolor.at(3));
 
     /* Render picking colors in buffer and check what should be picked */
     if(NodePicking || TrianglePicking || (MovingNodes > 0) || (ScalingNodes > 0) || (RotatingNodes > 0))
     {
+        //antialiasing: the view's buffer blends the colours and cannot be read; pick in a plain one
+        const bool ownBuffer = BufferSamples() > 0;
+        if(ownBuffer)
+        {
+            const QSize size(qMax(1, qRound(width()*devicePixelRatioF())), qMax(1, qRound(height()*devicePixelRatioF())));
+            if(!PickBuffer || PickBuffer->size() != size)
+            {
+                delete PickBuffer;
+                PickBuffer = new QOpenGLFramebufferObject(size, QOpenGLFramebufferObject::CombinedDepthStencil);
+            }
+            PickBuffer->bind();
+        }
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glLoadIdentity();
         glTranslatef(0.0, 0.0, -10.0f*ZoomFactor);
@@ -933,7 +959,7 @@ void GLWidget::paintGL()
         else if(ScalingNodes >0) Draw3DCursor_Picking(1); //Draw scale 3D cursor in buffer and check
         else if(RotatingNodes > 0) Draw3DCursor_Picking(2); //Draw rotate 3D cursor in buffer and check
         SectionClip(false);
-        //QGLWidget::swapBuffers(); // Swap buffes to render on screen, only for testing
+        if(ownBuffer) glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
     }
 
     /* Render the actual scene itself */
@@ -1008,9 +1034,7 @@ void GLWidget::paintGL()
     if(RectSelect > 1) DrawRectSelect();
     DrawSection2D();
     if(Physics && Physics->Shown && Physics->Valid) DrawPhysicsOverlay();
-
-    QGLWidget::swapBuffers();
-
+    FlushText();   //renderText of this frame
 }
 
 /* Draw text at a 3D position.
@@ -1889,11 +1913,20 @@ void GLWidget::DrawRoRVisuals()
 
 void GLWidget::resizeGL(int width, int height)
 {
-    // QGLWidget passes the size in device pixels (High-DPI); mouse
-    // coordinates and renderText() work in logical pixels
+    // QOpenGLWidget passes the logical size (mouse, renderText); OpenGL
+    // works in device pixels (High-DPI)
+    xWidth = width;
+    yHeight = height;
+    ApplyProjection();
+}
+
+/* Viewport and perspective of the current zoom (every frame) */
+void GLWidget::ApplyProjection()
+{
     const qreal dpr = devicePixelRatioF();
-    xWidth = qRound(width / dpr);
-    yHeight = qRound(height / dpr);
+    xWidth = this->width();
+    yHeight = this->height();
+    const int width = qMax(1, qRound(xWidth*dpr)), height = qMax(1, qRound(yHeight*dpr));
     glViewport(0, 0, width, height);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
@@ -2204,8 +2237,8 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
                 Scaling3D_ModeZ = 1;
             }
             /* Set scaling start point */
-            ScaleStartScreen.setX(event->x());
-            ScaleStartScreen.setY(event->y());
+            ScaleStartScreen.setX(event->pos().x());
+            ScaleStartScreen.setY(event->pos().y());
 
             /* Calculate scaling center point on screen */
             /* Get modelview matrix */
@@ -2276,8 +2309,8 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
                 Rotating3D_ModeZ = 1;
             }
             /* Set rotation start point */
-            RotationStartScreen.setX(event->x());
-            RotationStartScreen.setY(event->y());
+            RotationStartScreen.setX(event->pos().x());
+            RotationStartScreen.setY(event->pos().y());
 
             /* Calculate rotation center point on screen */
             /* Get modelview matrix */
@@ -2337,8 +2370,8 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
         else if(RectSelect > 0)
         {
             RectSelect = 2;
-            RectSelect_start.setX(event->x());
-            RectSelect_start.setY(event->y());
+            RectSelect_start.setX(event->pos().x());
+            RectSelect_start.setY(event->pos().y());
             RectSelect_end = RectSelect_start;
         }
 
@@ -2374,7 +2407,7 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
 void GLWidget::setZoom()
 {
     makeCurrent();
-    resizeGL(qRound(this->width()*devicePixelRatioF()), qRound(this->height()*devicePixelRatioF()));
+    ProjectionDirty = true;   //applied when drawn
     updateGL();
 }
 
@@ -2419,7 +2452,7 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
         updateGL();
         return;
     }
-    //qDebug() << "hiiri " << event->x() << ", " << event->y();
+    //qDebug() << "hiiri " << event->pos().x() << ", " << event->pos().y();
     HighlightNode = 99999;
     if(AddingBeamsSingle==2)
     {
@@ -2435,8 +2468,8 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
     {
         TextOverlay = "Choose 1st wheel node";
     }
-    int dx = event->x() - lastPos.x();
-    int dy = event->y() - lastPos.y();
+    int dx = event->pos().x() - lastPos.x();
+    int dy = event->pos().y() - lastPos.y();
 
     MouseNow = event->pos();
     /* Hover: highlight the node/beam or the move arrow under the mouse */
@@ -2571,8 +2604,8 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
             ScalingVectorBegin.setX(ScaleStartScreen.x()-ScalingCenterScreen.x());
             ScalingVectorBegin.setY(ScaleStartScreen.y()-ScalingCenterScreen.y());
             QVector2D ScalingVector;
-            ScalingVector.setX(event->x()-ScalingCenterScreen.x());
-            ScalingVector.setY(event->y()-ScalingCenterScreen.y());
+            ScalingVector.setX(event->pos().x()-ScalingCenterScreen.x());
+            ScalingVector.setY(event->pos().y()-ScalingCenterScreen.y());
 
             float ScalingFactor = ScalingVector.length()/ScalingVectorBegin.length();
             ScalingFactor = (ScalingFactor-1)*0.5f + 1;
@@ -2613,8 +2646,8 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
         else if(RotatingNodes>0)
         {
             QVector2D RotationVec;
-            RotationVec.setX(event->x()-RotationCenterScreen.x());
-            RotationVec.setY(event->y()-RotationCenterScreen.y());
+            RotationVec.setX(event->pos().x()-RotationCenterScreen.x());
+            RotationVec.setY(event->pos().y()-RotationCenterScreen.y());
             float angle = qAcos(RotationVec.x()/RotationVec.length());
             float angle2 = qAsin(RotationVec.y()/RotationVec.length());
 
@@ -2737,8 +2770,8 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
         else if(RectSelect > 0)
         {
             /* 3D Rectangle selection ends */
-            RectSelect_end.setX(event->x());
-            RectSelect_end.setY(event->y());
+            RectSelect_end.setX(event->pos().x());
+            RectSelect_end.setY(event->pos().y());
             updateGL();
             QPoint x1;
             QPoint y1;
@@ -2792,7 +2825,7 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
         {
             float NewZoom = ZoomFactor * (1.0f + dy * 0.005f);
             if(NewZoom > 0.05f) ZoomFactor = NewZoom;
-            resizeGL(qRound(this->width()*devicePixelRatioF()), qRound(this->height()*devicePixelRatioF()));
+            ProjectionDirty = true;   //applied when drawn
             updateGL();
         }
         else RotateViewBy(8 * dx, 8 * dy);
@@ -2902,8 +2935,8 @@ void GLWidget::mouseReleaseEvent(QMouseEvent *event)
         else if(RectSelect > 1)
         {
             /* 3D Rectangle selection ends */
-            RectSelect_end.setX(event->x());
-            RectSelect_end.setY(event->y());
+            RectSelect_end.setX(event->pos().x());
+            RectSelect_end.setY(event->pos().y());
             QPoint x1;
             QPoint y1;
 
@@ -2965,7 +2998,7 @@ void GLWidget::wheelEvent(QWheelEvent * event)
         QPointF b, t;
         if(SectionHandle(b, t))
         {
-            const QPointF m = event->posF();
+            const QPointF m = event->position();
             const QPointF d = t - b;
             const double len2 = d.x()*d.x() + d.y()*d.y();
             double u = len2 > 1.0 ? ((m.x() - b.x())*d.x() + (m.y() - b.y())*d.y())/len2 : 0.0;
@@ -2982,10 +3015,10 @@ void GLWidget::wheelEvent(QWheelEvent * event)
         }
     }
     this->updateGL();
-    const float delta = event->delta()*0.001f*Prefs().ZoomSpeed*(Prefs().ZoomInvert ? -1.0f : 1.0f);
+    const float delta = event->angleDelta().y()*0.001f*Prefs().ZoomSpeed*(Prefs().ZoomInvert ? -1.0f : 1.0f);
     float NewZoom = ZoomFactor * (1.0f - qBound(-0.9f, delta, 0.9f));
     if(NewZoom > 0.05f) ZoomFactor = NewZoom;
-    resizeGL(qRound(this->width()*devicePixelRatioF()), qRound(this->height()*devicePixelRatioF()));
+    ProjectionDirty = true;   //applied when drawn
     updateGL();
 }
 
@@ -2993,8 +3026,8 @@ void GLWidget::MovingNodes_CalculateMove(QMouseEvent *event)
 {
     movement_x = lastPos.x();
     movement_y = lastPos.y();
-    movement_x  -= event->x();
-    movement_y  -= event->y();
+    movement_x  -= event->pos().x();
+    movement_y  -= event->pos().y();
 }
 
 void GLWidget::setNBPointer(NodeBeam* NBPointer1)
@@ -4329,8 +4362,7 @@ bool GLWidget::LoadObj(QString filename, QVector<float> &vertices)
             for(int i=0; i<rows.size(); i++)
             {
                 rows[i] = rows.at(i).simplified();
-                QRegExp separator(" +");
-                QStringList row = rows.at(i).split(separator);
+                QStringList row = rows.at(i).split(QRegularExpression(" +"));
                 if((row.at(0) == "v") && (row.length()>=4))
                 {
                     QVector <float> vertex;
@@ -4352,8 +4384,7 @@ bool GLWidget::LoadObj(QString filename, QVector<float> &vertices)
 
             for(int i=0; i<rows.size(); i++)
             {
-                QRegExp separator(" +");
-                QStringList row = rows.at(i).split(separator);
+                QStringList row = rows.at(i).split(QRegularExpression(" +"));
                 if((row.at(0) == "f") && (row.length()>=4))
                 {
                     QStringList tempface;
@@ -5422,7 +5453,23 @@ void GLWidget::PickRotatePivot(const QPoint &pos)
     {
         QVector<GLfloat> depth(w*h, 1.0f);
         glPixelStorei(GL_PACK_ALIGNMENT, 1);
+        //antialiasing: the view's buffer cannot be read; copy its depth into a plain one
+        const bool copy = BufferSamples() > 0 && context()->extraFunctions();
+        if(copy)
+        {
+            const QSize size(qMax(1, wpx), qMax(1, hpx));
+            if(!DepthBuffer || DepthBuffer->size() != size)
+            {
+                delete DepthBuffer;
+                DepthBuffer = new QOpenGLFramebufferObject(size, QOpenGLFramebufferObject::CombinedDepthStencil);
+            }
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, defaultFramebufferObject());
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, DepthBuffer->handle());
+            context()->extraFunctions()->glBlitFramebuffer(0, 0, size.width(), size.height(), 0, 0, size.width(), size.height(), GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+            glBindFramebuffer(GL_FRAMEBUFFER, DepthBuffer->handle());
+        }
         glReadPixels(x0, y0, w, h, GL_DEPTH_COMPONENT, GL_FLOAT, depth.data());
+        if(copy) glBindFramebuffer(GL_FRAMEBUFFER, defaultFramebufferObject());
         int best = -1, bestD = 1 << 30;
         for(int j=0; j<h; j++)
             for(int i=0; i<w; i++)
@@ -5891,17 +5938,6 @@ void GLWidget::DrawSupportBeams()
     if(tex) glEnable(GL_TEXTURE_2D);
 }
 
-/* Pixel format of the 3D views: antialiasing from Settings > View (read at the start) */
-QGLFormat GLWidget::ViewFormat()
-{
-    QGLFormat f(QGL::DoubleBuffer);
-    if(Prefs().Antialiasing > 0)
-    {
-        f.setSampleBuffers(true);
-        f.setSamples(Prefs().Antialiasing);
-    }
-    return f;
-}
 
 /* Physics: the shock or beam clicked in the result list glows (always on top) */
 void GLWidget::DrawPhysicsHighlight()

@@ -318,7 +318,7 @@ struct RoRPhysicsSim
             const bool mw2 = kind == "meshwheels2";
             const int rays = wh.Rays, ring = 2*rays;
             const float mass = Num(t, w1 ? 9 : 10);
-            float tyreK, tyreD, rimK, rimD;
+            float tyreK = 0, tyreD = 0, rimK = 0, rimD = 0;
             if(w1) { tyreK = rimK = Num(t, 10); tyreD = rimD = Num(t, 11); }
             else if(w2) { rimK = Num(t, 11); rimD = Num(t, 12); tyreK = Num(t, 13); tyreD = Num(t, 14); }
             else if(fb) { tyreK = Num(t, 11); tyreD = Num(t, 12); rimK = Num(t, 13); rimD = Num(t, 14); }

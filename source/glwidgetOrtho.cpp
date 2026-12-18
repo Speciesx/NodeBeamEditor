@@ -63,8 +63,10 @@ static inline void EdGlColor(const char *key, float alpha = -1.0f)
 #endif
 
 GLWidgetOrtho::GLWidgetOrtho(QWidget *parent)
-    : QGLWidget(QGLFormat(QGL::SampleBuffers), parent)
+    : GLView(parent)
 {
+    //the side views were always antialiased (they never read pixels back)
+    SetSamples(qMax(4, Prefs().Antialiasing));
     xRot = 0;
     yRot = 0;
     zRot = 1440;
@@ -487,6 +489,14 @@ void GLWidgetOrtho::draw()
 
 void GLWidgetOrtho::initializeGL()
 {
+    BaseState();
+}
+
+/* The OpenGL state the drawing starts from (every frame: the texts are drawn
+   with QPainter, which changes it) */
+void GLWidgetOrtho::BaseState()
+{
+    BeginFrame();
     glClearColor(backgroundcolor[0], backgroundcolor[1], backgroundcolor[2], backgroundcolor[3]);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
@@ -496,11 +506,6 @@ void GLWidgetOrtho::initializeGL()
     glEnable(GL_LIGHT1);
     glEnable(GL_MULTISAMPLE);
     glEnable(GL_COLOR_MATERIAL);
-    //static GLfloat lightPosition[4] = { 0.5, 5.0, 7.0, 1.0 };
-    //static GLfloat lightPosition2[4] = { 0.5, 5.0, -7.0, -1.0 };
-//    glLightfv(GL_LIGHT0, GL_POSITION, lightPosition);
-
-    setAutoBufferSwap(true);
 }
 
 /* Draw rectangle for rect selection tool */
@@ -600,6 +605,8 @@ float GLWidgetOrtho::ScreenXtoSceneX(float ScreenX)
 
 void GLWidgetOrtho::paintGL()
 {
+    BaseState();
+    ApplyProjection();
     glClearColor(backgroundcolor[0], backgroundcolor[1], backgroundcolor[2], backgroundcolor[3]);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     glLoadIdentity();
@@ -625,19 +632,26 @@ void GLWidgetOrtho::paintGL()
     glColor3f(0.6, 0.6, 0.6);
     if(TextOverlay.length()>0) renderText(10, yHeight-20, TextOverlay, QFont(  "Arial", 14, QFont::Bold, 0 ) );
 
-    //QGLWidget::swapBuffers();
-    //renderText(10, yHeight-20, "TextOverlay", QFont( "courier", 10, QFont::Normal, 0 ) );
+    FlushText();   //renderText of this frame
 
 
 }
 
 void GLWidgetOrtho::resizeGL(int width, int height)
 {
-    // QGLWidget passes the size in device pixels (High-DPI); mouse
-    // coordinates and renderText() work in logical pixels
+    // QOpenGLWidget passes the logical size (mouse, renderText)
+    xWidth = width;
+    yHeight = height;
+    ApplyProjection();
+}
+
+/* Viewport (device pixels) and projection of the current zoom (every frame) */
+void GLWidgetOrtho::ApplyProjection()
+{
     const qreal dpr = devicePixelRatioF();
-    xWidth = qRound(width / dpr);
-    yHeight = qRound(height / dpr);
+    xWidth = this->width();
+    yHeight = this->height();
+    const int width = qMax(1, qRound(xWidth*dpr)), height = qMax(1, qRound(yHeight*dpr));
     glViewport(0, 0, width, height);
 
     glMatrixMode(GL_PROJECTION);
@@ -651,43 +665,43 @@ void GLWidgetOrtho::resizeGL(int width, int height)
 
 void GLWidgetOrtho::mousePressEvent(QMouseEvent *event)
 {
-    qDebug() << event->x() << ", " << event->y();
+    qDebug() << event->pos().x() << ", " << event->pos().y();
     qDebug() << ButtonWidth << ", " << ButtonHeight;
     /* Top left corner menu */
-    if((event->x()<ButtonWidth) && (event->y()<ButtonHeight))
+    if((event->pos().x()<ButtonWidth) && (event->pos().y()<ButtonHeight))
     {
         //Open menu.
         DrawUI_MenuOpen = 1;
         updateGL();
     }
-    else if(DrawUI_MenuOpen && (event->x()<ButtonWidth))
+    else if(DrawUI_MenuOpen && (event->pos().x()<ButtonWidth))
     {
         //If menu is open, test if a button is clicked
-        if((event->y()>ButtonHeight) && (event->y()<ButtonHeight*2))
+        if((event->pos().y()>ButtonHeight) && (event->pos().y()<ButtonHeight*2))
         {
             setViewFront();
         }
-        else if((event->y()>ButtonHeight*2) && (event->y()<ButtonHeight*3))
+        else if((event->pos().y()>ButtonHeight*2) && (event->pos().y()<ButtonHeight*3))
         {
             setViewBack();
         }
-        else if((event->y()>ButtonHeight*3) && (event->y()<ButtonHeight*4))
+        else if((event->pos().y()>ButtonHeight*3) && (event->pos().y()<ButtonHeight*4))
         {
             setViewTop();
         }
-        else if((event->y()>ButtonHeight*4) && (event->y()<ButtonHeight*5))
+        else if((event->pos().y()>ButtonHeight*4) && (event->pos().y()<ButtonHeight*5))
         {
             setViewBottom();
         }
-        else if((event->y()>ButtonHeight*5) && (event->y()<ButtonHeight*6))
+        else if((event->pos().y()>ButtonHeight*5) && (event->pos().y()<ButtonHeight*6))
         {
             setViewRight();
         }
-        else if((event->y()>ButtonHeight*6) && (event->y()<ButtonHeight*7))
+        else if((event->pos().y()>ButtonHeight*6) && (event->pos().y()<ButtonHeight*7))
         {
             setViewLeft();
         }
-        else if((event->y()>ButtonHeight*7) && (event->y()<ButtonHeight*8))
+        else if((event->pos().y()>ButtonHeight*7) && (event->pos().y()<ButtonHeight*8))
         {
             //Blueprints button
             emit AdjustBlueprint(WidgetID);
@@ -703,11 +717,11 @@ void GLWidgetOrtho::mousePressEvent(QMouseEvent *event)
     }
     emit Activated(WidgetID);
     /* Select tool: the nearest node (8 px), else the nearest beam (6 px) */
-    if(PointerSelect && (event->buttons() & Qt::LeftButton) && !((event->x()<ButtonWidth) && (event->y()<ButtonHeight)) && NBPointer)
+    if(PointerSelect && (event->buttons() & Qt::LeftButton) && !((event->pos().x()<ButtonWidth) && (event->pos().y()<ButtonHeight)) && NBPointer)
     {
         const double viewscalefactor = ViewHeight/yHeight;
-        float sx = 2*viewscalefactor*(event->x()-(xWidth*0.5))-ViewOffsetX;
-        float sy = 2*viewscalefactor*(event->y()-(yHeight*0.5))+ViewOffsetY;
+        float sx = 2*viewscalefactor*(event->pos().x()-(xWidth*0.5))-ViewOffsetX;
+        float sy = 2*viewscalefactor*(event->pos().y()-(yHeight*0.5))+ViewOffsetY;
         if(inverse_X) sx = -sx;
         if(inverse_Y) sy = -sy;
         QVector3D h, v;
@@ -751,8 +765,8 @@ void GLWidgetOrtho::mousePressEvent(QMouseEvent *event)
             if(SnapToGrid)
             {
                 double viewscalefactor = ViewHeight/yHeight;
-                float locx = 2*viewscalefactor*(event->x()-(xWidth*0.5))-ViewOffsetX;
-                float locy = 2*viewscalefactor*(event->y()-(yHeight*0.5))+ViewOffsetY;
+                float locx = 2*viewscalefactor*(event->pos().x()-(xWidth*0.5))-ViewOffsetX;
+                float locy = 2*viewscalefactor*(event->pos().y()-(yHeight*0.5))+ViewOffsetY;
                 float tempx;
                 float tempy;
                 int lineamount = 10/GridSize;
@@ -793,8 +807,8 @@ void GLWidgetOrtho::mousePressEvent(QMouseEvent *event)
 
                 double viewscalefactor = ViewHeight/yHeight;
 
-                float locx = 2*viewscalefactor*(event->x()-(xWidth*0.5))-ViewOffsetX;
-                float locy = 2*viewscalefactor*(event->y()-(yHeight*0.5))+ViewOffsetY;
+                float locx = 2*viewscalefactor*(event->pos().x()-(xWidth*0.5))-ViewOffsetX;
+                float locy = 2*viewscalefactor*(event->pos().y()-(yHeight*0.5))+ViewOffsetY;
 
                 if(inverse_X) locx = -locx;
                 if(inverse_Y) locy = -locy;
@@ -816,8 +830,8 @@ void GLWidgetOrtho::mousePressEvent(QMouseEvent *event)
         {
             if (event->buttons() & Qt::LeftButton) {
                 double viewscalefactor = ViewHeight/yHeight;
-                Rx0 = 2*viewscalefactor*(event->x()-(xWidth*0.5))-ViewOffsetX;
-                Ry0 = 2*viewscalefactor*(event->y()-(yHeight*0.5))+ViewOffsetY;
+                Rx0 = 2*viewscalefactor*(event->pos().x()-(xWidth*0.5))-ViewOffsetX;
+                Ry0 = 2*viewscalefactor*(event->pos().y()-(yHeight*0.5))+ViewOffsetY;
                 qDebug() << Rx0 << " x0, y0 " << Ry0;
                 if(inverse_X) Rx0 = -Rx0;
                 if(inverse_Y) Ry0 = -Ry0;
@@ -833,8 +847,8 @@ void GLWidgetOrtho::mousePressEvent(QMouseEvent *event)
         {
             if (event->buttons() & Qt::LeftButton) {
                 double viewscalefactor = ViewHeight/yHeight;
-                Rx0 = 2*viewscalefactor*(event->x()-(xWidth*0.5));
-                Ry0 = 2*viewscalefactor*(event->y()-(yHeight*0.5));
+                Rx0 = 2*viewscalefactor*(event->pos().x()-(xWidth*0.5));
+                Ry0 = 2*viewscalefactor*(event->pos().y()-(yHeight*0.5));
                 qDebug() << Rx0 << " x0, y0 " << Ry0;
                 if(inverse_X) Rx0 = -Rx0;
                 if(inverse_Y) Ry0 = -Ry0;
@@ -865,8 +879,8 @@ void GLWidgetOrtho::mousePressEvent(QMouseEvent *event)
                 OriginalLocationsY[i5] = NBPointer->Nodes[NBPointer->SelectedNodes[i5]].locY;
                 OriginalLocationsZ[i5] = NBPointer->Nodes[NBPointer->SelectedNodes[i5]].locZ;
             }
-            float distance_x = event->x()-(xWidth*0.5f);
-            float distance_y = event->y()-(yHeight*0.5f);
+            float distance_x = event->pos().x()-(xWidth*0.5f);
+            float distance_y = event->pos().y()-(yHeight*0.5f);
             StartDistanceFromOrigin[0] = sqrt((distance_x*distance_x+distance_y*distance_y));
 
         }
@@ -887,8 +901,8 @@ void GLWidgetOrtho::mousePressEvent(QMouseEvent *event)
                 OriginalLocationsZ[i5] = NBPointer->Nodes[NBPointer->SelectedNodes[i5]].locZ;
             }
 
-            float distance_x = event->x()-(xWidth*0.5f);
-            float distance_y = event->y()-(yHeight*0.5f);
+            float distance_x = event->pos().x()-(xWidth*0.5f);
+            float distance_y = event->pos().y()-(yHeight*0.5f);
             float distance_t = sqrt((distance_x*distance_x+distance_y*distance_y));
 
             float cos_alfa = qAcos(distance_x/distance_t);
@@ -916,8 +930,8 @@ void GLWidgetOrtho::mouseReleaseEvent(QMouseEvent *event)
     {
         double viewscalefactor = ViewHeight/yHeight;
 
-        Rx1 = 2*viewscalefactor*(event->x()-(xWidth*0.5))-ViewOffsetX;
-        Ry1 = 2*viewscalefactor*(event->y()-(yHeight*0.5))+ViewOffsetY;
+        Rx1 = 2*viewscalefactor*(event->pos().x()-(xWidth*0.5))-ViewOffsetX;
+        Ry1 = 2*viewscalefactor*(event->pos().y()-(yHeight*0.5))+ViewOffsetY;
 
         if(inverse_X) Rx1 = -Rx1;
         if(inverse_Y) Ry1 = -Ry1;
@@ -988,8 +1002,8 @@ void GLWidgetOrtho::mouseReleaseEvent(QMouseEvent *event)
     {
         double viewscalefactor = ViewHeight/yHeight;
 
-        Rx1 = 2*viewscalefactor*(event->x()-(xWidth*0.5));
-        Ry1 = 2*viewscalefactor*(event->y()-(yHeight*0.5));
+        Rx1 = 2*viewscalefactor*(event->pos().x()-(xWidth*0.5));
+        Ry1 = 2*viewscalefactor*(event->pos().y()-(yHeight*0.5));
 
         if(inverse_X) Rx1 = -Rx1;
         if(inverse_Y) Ry1 = -Ry1;
@@ -1048,10 +1062,9 @@ void GLWidgetOrtho::mouseReleaseEvent(QMouseEvent *event)
 void GLWidgetOrtho::wheelEvent(QWheelEvent *event)
 {
     this->updateGL();
-    float NewZoom = ViewHeight - (event->delta()*0.001f*Prefs().ZoomSpeed*(Prefs().ZoomInvert ? -1.0f : 1.0f));   //Settings > View
+    float NewZoom = ViewHeight - (event->angleDelta().y()*0.001f*Prefs().ZoomSpeed*(Prefs().ZoomInvert ? -1.0f : 1.0f));   //Settings > View
     if(NewZoom > 0) ViewHeight = NewZoom;
-    resizeGL(qRound(this->width()*devicePixelRatioF()), qRound(this->height()*devicePixelRatioF()));
-    this->updateGL();
+    this->updateGL();   //projection applied when drawn
 }
 
 void GLWidgetOrtho::MovingNodes_CalculateMove(QMouseEvent *event)
@@ -1064,8 +1077,8 @@ void GLWidgetOrtho::MovingNodes_CalculateMove(QMouseEvent *event)
 
         movement_x = lastPos.x();
         movement_y = lastPos.y();
-        movement_x  -= event->x();
-        movement_y  -= event->y();
+        movement_x  -= event->pos().x();
+        movement_y  -= event->pos().y();
 
         movement_x_calc += movement_x;
         movement_y_calc += movement_y;
@@ -1106,8 +1119,8 @@ void GLWidgetOrtho::MovingNodes_CalculateMove(QMouseEvent *event)
     {
         movement_x = lastPos.x();
         movement_y = lastPos.y();
-        movement_x  -= event->x();
-        movement_y  -= event->y();
+        movement_x  -= event->pos().x();
+        movement_y  -= event->pos().y();
     }
 }
 
@@ -1118,8 +1131,8 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
         {
             double viewscalefactor = ViewHeight/yHeight;
 
-            Rx1 = 2*viewscalefactor*(event->x()-(xWidth*0.5))-ViewOffsetX;
-            Ry1 = 2*viewscalefactor*(event->y()-(yHeight*0.5))+ViewOffsetY;
+            Rx1 = 2*viewscalefactor*(event->pos().x()-(xWidth*0.5))-ViewOffsetX;
+            Ry1 = 2*viewscalefactor*(event->pos().y()-(yHeight*0.5))+ViewOffsetY;
             if(inverse_X) Rx1 = -Rx1;
             if(inverse_Y) Ry1 = -Ry1;
 
@@ -1220,8 +1233,8 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
         else if(ScalingNodes==1)
         {
             float scalefactor;
-            float scalefactor_x  = (event->x()-(xWidth*0.5f));
-            float scalefactor_y  = (event->y()-(yHeight*0.5f));
+            float scalefactor_x  = (event->pos().x()-(xWidth*0.5f));
+            float scalefactor_y  = (event->pos().y()-(yHeight*0.5f));
 
             scalefactor = sqrt((scalefactor_x*scalefactor_x + scalefactor_y*scalefactor_y));
             scalefactor = scalefactor/StartDistanceFromOrigin[0];
@@ -1240,8 +1253,8 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
         else if(ScalingNodes==2)
         {
             float scalefactor;
-            float scalefactor_x  = (event->x()-(xWidth*0.5f));
-            float scalefactor_y  = (event->y()-(yHeight*0.5f));
+            float scalefactor_x  = (event->pos().x()-(xWidth*0.5f));
+            float scalefactor_y  = (event->pos().y()-(yHeight*0.5f));
 
             scalefactor = sqrt((scalefactor_x*scalefactor_x + scalefactor_y*scalefactor_y));
             scalefactor = scalefactor/StartDistanceFromOrigin[0];
@@ -1258,8 +1271,8 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
         else if(ScalingNodes==3)
         {
             float scalefactor;
-            float scalefactor_x  = (event->x()-(xWidth*0.5f));
-            float scalefactor_y  = (event->y()-(yHeight*0.5f));
+            float scalefactor_x  = (event->pos().x()-(xWidth*0.5f));
+            float scalefactor_y  = (event->pos().y()-(yHeight*0.5f));
 
             scalefactor = sqrt((scalefactor_x*scalefactor_x + scalefactor_y*scalefactor_y));
             scalefactor = scalefactor/StartDistanceFromOrigin[0];
@@ -1276,8 +1289,8 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
         else if(ScalingNodes==4)
         {
             float scalefactor;
-            float scalefactor_x  = (event->x()-(xWidth*0.5f));
-            float scalefactor_y  = (event->y()-(yHeight*0.5f));
+            float scalefactor_x  = (event->pos().x()-(xWidth*0.5f));
+            float scalefactor_y  = (event->pos().y()-(yHeight*0.5f));
 
             scalefactor = sqrt((scalefactor_x*scalefactor_x + scalefactor_y*scalefactor_y));
             scalefactor = scalefactor/StartDistanceFromOrigin[0];
@@ -1293,8 +1306,8 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
         }
         else if(RotatingNodes==1)
         {
-            float distance_x = event->x()-(xWidth*0.5f);
-            float distance_y = event->y()-(yHeight*0.5f);
+            float distance_x = event->pos().x()-(xWidth*0.5f);
+            float distance_y = event->pos().y()-(yHeight*0.5f);
             float distance_t = sqrt((distance_x*distance_x+distance_y*distance_y));
 
             float cos_alfa = qAcos(distance_x/distance_t);
@@ -1344,8 +1357,8 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
         }
         else if(RotatingNodes==2)
         {
-            float distance_x = event->x()-(xWidth*0.5f);
-            float distance_y = event->y()-(yHeight*0.5f);
+            float distance_x = event->pos().x()-(xWidth*0.5f);
+            float distance_y = event->pos().y()-(yHeight*0.5f);
             float distance_t = sqrt((distance_x*distance_x+distance_y*distance_y));
 
             float cos_alfa = qAcos(distance_x/distance_t);
@@ -1395,8 +1408,8 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
         }
         else if(RotatingNodes==3)
         {
-            float distance_x = event->x()-(xWidth*0.5f);
-            float distance_y = event->y()-(yHeight*0.5f);
+            float distance_x = event->pos().x()-(xWidth*0.5f);
+            float distance_y = event->pos().y()-(yHeight*0.5f);
             float distance_t = sqrt((distance_x*distance_x+distance_y*distance_y));
 
             float cos_alfa = qAcos(distance_x/distance_t);
@@ -1452,8 +1465,8 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
     {
 
         //Panning the view
-        ViewOffsetX = ViewOffsetX + 2*(ViewHeight/yHeight)*(event->x() - lastPos.x());
-        ViewOffsetY = ViewOffsetY + -2*(ViewHeight/yHeight)*(event->y() - lastPos.y());
+        ViewOffsetX = ViewOffsetX + 2*(ViewHeight/yHeight)*(event->pos().x() - lastPos.x());
+        ViewOffsetY = ViewOffsetY + -2*(ViewHeight/yHeight)*(event->pos().y() - lastPos.y());
 
         //qDebug() << "näkymä siirtyy: " << ViewOffsetX << ", " << ViewOffsetY;
         updateGL();
@@ -1735,7 +1748,7 @@ void GLWidgetOrtho::LoadBlueprint(QString fileName)
     }
     else
     {
-        t = QGLWidget::convertToGLFormat( b );
+        t = b.convertToFormat(QImage::Format_RGBA8888).mirrored();   //OpenGL rows bottom-up
         blueprint_w[textureid] = t.width();
         blueprint_h[textureid] = t.height();
         glGenTextures( 1, &texture[textureid] );

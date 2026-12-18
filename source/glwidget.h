@@ -40,12 +40,14 @@
 
 #pragma once
 
-#include <QGLWidget>
+#include "GLView.h"
+#include <QOpenGLFramebufferObject>
+#include <QOpenGLExtraFunctions>
+#include <QOpenGLContext>
 #include "NodeBeam.h"
 #include "WorkPlanes.h"
 #include <QString>
 #include <QVector4D>
-#include <QGLBuffer>
 
 #include <QOpenGLShaderProgram>
 #include <QOpenGLFunctions>
@@ -54,90 +56,89 @@
 
 class GLWidgetOrtho;
 
-class GLWidget : public QGLWidget, protected QOpenGLFunctions
+class GLWidget : public GLView, protected QOpenGLFunctions
 {
     Q_OBJECT
 
 public:
-    GLWidget(QGLContext *context, QWidget *parent = 0,
-       const QGLWidget *shareWidget = 0, Qt::WindowFlags f = 0);
+    explicit GLWidget(QWidget *parent = nullptr);
     ~GLWidget();
     QSize minimumSizeHint() const;
     QSize sizeHint() const;
 
-    bool RotationMode;
-    bool AddingNodes;
-    int AddingBeamsSingle;
-    int AddingBeamsCont;
-    int AddingWheels;
+    bool RotationMode = false;
+    bool AddingNodes = false;
+    int AddingBeamsSingle = 0;
+    int AddingBeamsCont = 0;
+    int AddingWheels = 0;
 
-    bool NodePicking;
-    bool TrianglePicking;
-    bool ShowArrows;
-    bool BeamSuggestion;
+    bool NodePicking = false;
+    bool TrianglePicking = false;
+    bool ShowArrows = false;
+    bool BeamSuggestion = false;
 
-    float ZoomFactor;
-    int PickedNode1;
+    float ZoomFactor = 0;
+    int PickedNode1 = 0;
 
-    int BeamNode1;
-    int BeamNode2;
+    int BeamNode1 = 0;
+    int BeamNode2 = 0;
     QString TextOverlay;
-    int CurrentBeamGroup;
+    int CurrentBeamGroup = 0;
 
-    bool ShowNodeNumbers;
-    bool ShowNodeNumbers1; //Shows actual ID's, for RoR
+    bool ShowNodeNumbers = false;
+    bool ShowNodeNumbers1 = false; //Shows actual ID's, for RoR
 
-    bool DrawTris;
+    bool DrawTris = false;
 
-    int MovingNodes;
-    int ScalingNodes;
-    int RotatingNodes;
+    int MovingNodes = 0;
+    int ScalingNodes = 0;
+    int RotatingNodes = 0;
 
-    bool PrintPickedNodeName;
+    bool PrintPickedNodeName = false;
 
-    double pii;
+    double pii = 0;
 
     QVector <float >backgroundcolor;
     QVector <float> gridcolor;
 
-    float ViewOffsetX;
-    float ViewOffsetY;
-    float ViewOffsetZ;
+    float ViewOffsetX = 0;
+    float ViewOffsetY = 0;
+    float ViewOffsetZ = 0;
 
     /* 3D edit system */
-    int Moving3D_Mode; //0:none, 1:x, 2:y, 3:z
-    bool Moving3D_ModeX;
-    bool Moving3D_ModeY;
-    bool Moving3D_ModeZ;
-    float DegreeToRadiansRatio;
+    int Moving3D_Mode = 0; //0:none, 1:x, 2:y, 3:z
+    bool Moving3D_ModeX = false;
+    bool Moving3D_ModeY = false;
+    bool Moving3D_ModeZ = false;
+    float DegreeToRadiansRatio = 0;
 
-    int Rotating3D_Mode; //0:none, 1:x, 2:y, 3:z
-    bool Rotating3D_ModeX;
-    bool Rotating3D_ModeY;
-    bool Rotating3D_ModeZ;
+    int Rotating3D_Mode = 0; //0:none, 1:x, 2:y, 3:z
+    bool Rotating3D_ModeX = false;
+    bool Rotating3D_ModeY = false;
+    bool Rotating3D_ModeZ = false;
 
-    int Scaling3D_Mode;
-    bool Scaling3D_ModeX;
-    bool Scaling3D_ModeY;
-    bool Scaling3D_ModeZ;
+    int Scaling3D_Mode = 0;
+    bool Scaling3D_ModeX = false;
+    bool Scaling3D_ModeY = false;
+    bool Scaling3D_ModeZ = false;
 
     //Calculate raytrace vector for 3D rectangle selection
     QVector4D RayTraceVector(int MouseX, int MouseY);
     QVector4D campos;
     QVector4D unitvec;
-    int RectSelect; //0 = RectSelect off, 1 = Waiting for user to draw a rect, 2 = Draw a rect
+    int RectSelect = 0; //0 = RectSelect off, 1 = Waiting for user to draw a rect, 2 = Draw a rect
     QPoint RectSelect_start;
     QPoint RectSelect_end;
     QVector4D RectSel_1;
     QVector4D RectSel_2;
     QVector4D RectSel_3;
     QVector4D RectSel_4;
-    bool Select_AddToSelection;
-    bool ManipulateByStep;
+    bool Select_AddToSelection = false;
+    bool ManipulateByStep = false;
 
     //New system to add any JBEAM content type that depends of nodes
-    int AddingJbeam;
-    int AddingJbeam_id;
+    int AddingJbeam = 0;
+    int AddingJbeam_id = 0;
     QVector <int> AddingJbeam_pickednoes;
 
     bool AddingJbeam_Enable(QString keyword);
@@ -145,11 +146,11 @@ public:
     void DisableNodePicker();
     void EnableNodePicker();
 
-    int HighlightNode;
-    int HighlightBeam;
+    int HighlightNode = 0;
+    int HighlightBeam = 0;
 
     /* Pointer selection: click a node or a beam (Shift = add, Ctrl = toggle) */
-    bool PointerSelect;
+    bool PointerSelect = false;
     bool PickAt(const QPoint &pos, int &node, int &beam, int &kind, int &index);
     //RoR element under the mouse (kind see RoRElementKind)
     bool PreferRoRElements = false; //picking RoR elements first (e.g. wheels for axles)
@@ -180,14 +181,13 @@ public:
     void DrawPrintHandles();
     void DrawSupportBeams();           //RoR support beams ("s"): dashed, limit of the selected ones
     void DrawPhysicsHighlight();       //physics: the beam/shock clicked in the result list
-    static QGLFormat ViewFormat();     //antialiasing from Settings > View
     bool SectionClipOn = false;
     float SectionDragOffset = 0.0f;
     QPoint SectionDragStart;
     int HighlightKind = 0;
     int HighlightIndex = -1;
 
-    float MeshOpacity;
+    float MeshOpacity = 0;
     bool LoadRefMesh(QString filename);
 
     /* Construction planes X/Y/Z and the rotation centre (shared, MainWindow) */
@@ -240,6 +240,10 @@ protected:
     void initializeGL();
     void paintGL();
     void resizeGL(int width, int height);
+    void ApplyProjection();                  //viewport and perspective (device pixels)
+    void BaseState();                        //OpenGL state at the start of a frame
+    QOpenGLFramebufferObject *PickBuffer = nullptr;   //colour picking with antialiasing
+    QOpenGLFramebufferObject *DepthBuffer = nullptr;  //depth under the mouse with antialiasing
     void mousePressEvent(QMouseEvent *event);
     void mouseMoveEvent(QMouseEvent *event);
     void mouseReleaseEvent(QMouseEvent *event);
@@ -252,23 +256,23 @@ protected:
 
 private:
 
-    int xRot;
-    int yRot;
-    int zRot;
-    int dRot;
-    int xWidth;
-    int yHeight;
+    int xRot = 0;
+    int yRot = 0;
+    int zRot = 0;
+    int dRot = 0;
+    int xWidth = 0;
+    int yHeight = 0;
     QPoint lastPos;
     QColor qtGreen;
     QColor qtPurple;
     QColor qtGrey;
 
-    NodeBeam *NBPointer;
+    NodeBeam *NBPointer = nullptr;
     //GLWidgetOrtho *glView1;
 
     void MovingNodes_CalculateMove(QMouseEvent *event);
-    float movement_x;
-    float movement_y;
+    float movement_x = 0;
+    float movement_y = 0;
     QPoint RotationStartScreen;
     QPoint RotationCenterScreen;
     QPoint ScaleStartScreen;
@@ -306,13 +310,13 @@ private:
     bool ProjectToScreen(const QVector3D &p, QPointF &screen, float &depth);
 
     /* Dragging the move arrows along one axis (Creo style) */
-    int MoveAxis;                     //0 = none, 1 = X, 2 = Y, 3 = Z
+    int MoveAxis = 0;                     //0 = none, 1 = X, 2 = Y, 3 = Z
     QVector3D MoveStartCenter;
-    float MoveStartParam;
-    float MoveDelta;
+    float MoveStartParam = 0;
+    float MoveDelta = 0;
     QVector <QVector3D> MoveStartPos;
     QPoint MouseNow;
-    bool CursorPickingPass;
+    bool CursorPickingPass = false;
     QVector<QPair<int, QVector3D>> MoveCinecams; //cinecams moved with the arrows, start positions
     QPoint PressPos;
     bool AxisParamAt(const QPoint &pos, int axis, float &param);
@@ -332,16 +336,16 @@ private:
     bool LoadObj(QString filename, QVector <float> &vertices);
 
     //Buffer object for model
-    QGLBuffer mesh;
+    QOpenGLBuffer mesh;
 
     //Reference mesh
-    QOpenGLShaderProgram * ShaderProgram;
+    QOpenGLShaderProgram * ShaderProgram = nullptr;
     QMatrix4x4 m_projectionmatrix, m_worldmatrix, m_viewmatrix, m_camera;
-    int m_projectionmatrixloc, m_normalMatrixLoc, m_lightPosLoc, m_mvmatrixloc, m_opacityloc;
+    int m_projectionmatrixloc = 0, m_normalMatrixLoc = 0, m_lightPosLoc = 0, m_mvmatrixloc = 0, m_opacityloc = 0;
 
     QOpenGLVertexArrayObject VAO;
     QOpenGLBuffer buffer;
-    int verts_size;
+    int verts_size = 0;
 
 };
 

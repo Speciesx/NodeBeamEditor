@@ -12,16 +12,20 @@ Status: 0.38 in development (branch `dev-0.38`).
 
 ## Building
 
-The editor is a Qt 5 project (`source/BNEditor.pro`, Qt 5.15 recommended).
+The editor is a Qt project (`source/BNEditor.pro`). It builds with
+**Qt 6** (6.8 LTS recommended) and still with Qt 5.15.
 Whatever the platform, the result goes to the `Build` folder next to `source`:
 `Build/release` or `Build/debug` holds the program, `Build/obj` the
 intermediate files. `Build` is not part of the repository.
 
 ### Windows (Visual Studio 2022)
 
-Needed: Visual Studio 2022 with "Desktop development with C++" and Qt 5.15
-for MSVC 2019 64 bit (for example `C:\Qt\5.15.2\msvc2019_64`), optionally the
-Qt VS Tools extension.
+Needed: Visual Studio 2022 with "Desktop development with C++" and Qt for
+MSVC 64 bit, installed with the Qt Online Installer:
+- Qt 6: "MSVC 2022 64-bit" (for example `C:\Qt\6.8.3\msvc2022_64`)
+- or Qt 5.15: "MSVC 2019 64-bit" (for example `C:\Qt\5.15.2\msvc2019_64`)
+
+Optionally the Qt VS Tools extension. Below `<Qt>` stands for that folder.
 
 1. Open "Developer PowerShell for VS 2022" (or load the environment in a
    normal PowerShell:
@@ -29,26 +33,36 @@ Qt VS Tools extension.
 2. Create the Visual Studio project from the Qt project:
    ```powershell
    cd <repo>\source
-   C:\Qt\5.15.2\msvc2019_64\bin\qmake.exe -tp vc BNEditor.pro
+   <Qt>\bin\qmake.exe -tp vc BNEditor.pro
    ```
-3. Open `source\BNEditor.sln`. Qt 5.15.2 writes the toolset of VS 2019
-   (v142): right click the solution > "Retarget solution" > v143.
-   (Needed again whenever qmake creates the project anew.)
+3. Open `source\BNEditor.sln`. Only with Qt 5.15: it writes the toolset of
+   VS 2019 (v142); right click the solution > "Retarget solution" > v143
+   (again whenever qmake creates the project anew).
 4. Build "Release". The program is `Build\release\BNEditor.exe`.
-5. Copy the Qt libraries next to it once:
+5. Copy the Qt libraries next to it once.
+   Qt 6:
    ```powershell
-   C:\Qt\5.15.2\msvc2019_64\bin\windeployqt.exe --release --no-angle --no-opengl-sw --no-svg --no-translations <repo>\Build\release\BNEditor.exe
+   <Qt>\bin\windeployqt.exe --release --no-opengl-sw --no-system-d3d-compiler --no-translations <repo>\Build\release\BNEditor.exe
    ```
-   Needed are `Qt5Core`, `Qt5Gui`, `Qt5Widgets`, `Qt5OpenGL` and the folders
-   `platforms` (`qwindows.dll`, the program does not start without it),
-   `imageformats` (JPG, TGA, ... for blueprints) and `styles`.
-   - `--no-angle` leaves out `libEGL.dll`, `libGLESv2.dll` and
-     `D3Dcompiler_47.dll`: the editor draws with desktop OpenGL, which ANGLE
-     (OpenGL ES on DirectX) cannot do.
-   - `--no-svg` leaves out `Qt5Svg.dll`: the editor uses no SVG.
+   Needed are `Qt6Core`, `Qt6Gui`, `Qt6Widgets`, `Qt6OpenGL`,
+   `Qt6OpenGLWidgets` and the folders `platforms` (`qwindows.dll`, the
+   program does not start without it), `imageformats` (JPG, TGA, ... for
+   blueprints) and `styles`.
+   Qt 5.15:
+   ```powershell
+   <Qt>\bin\windeployqt.exe --release --no-angle --no-opengl-sw --no-svg --no-translations <repo>\Build\release\BNEditor.exe
+   ```
+   (`Qt5Core`, `Qt5Gui`, `Qt5Widgets`, `Qt5OpenGL` and the same folders.)
    - `--no-opengl-sw` leaves out `opengl32sw.dll` (about 20 MB, software
      OpenGL for PCs without a graphics driver): the editor needs a working
      OpenGL driver anyway.
+   - `--no-system-d3d-compiler` (Qt 6) leaves out `D3Dcompiler_47.dll`, and
+     `--no-angle` (Qt 5) `libEGL.dll`, `libGLESv2.dll` and
+     `D3Dcompiler_47.dll`: the editor draws with desktop OpenGL, not Direct3D.
+   - `--no-svg` (Qt 5) leaves out `Qt5Svg.dll`: the editor uses no SVG.
+
+When switching between Qt 5 and Qt 6, delete `Build` (and the old Qt DLLs
+next to the program) first.
 
 Without Visual Studio's project: in the developer shell
 `qmake ..\source\BNEditor.pro` and `nmake release` (or `jom`) in an empty
@@ -56,17 +70,19 @@ folder work as well.
 
 ### Linux
 
-Needed: a C++ compiler, make, Qt 5 (core, gui, widgets, opengl) and GLU.
+Needed: a C++ compiler, make, Qt 6 (base, OpenGL, OpenGL widgets) or Qt 5
+(core, gui, widgets, opengl) and the OpenGL/GLU development files.
 
-* Debian / Ubuntu: `sudo apt install build-essential qtbase5-dev qt5-qmake libqt5opengl5-dev libglu1-mesa-dev`
-* Arch / CachyOS: `sudo pacman -S base-devel qt5-base glu`
-* Fedora: `sudo dnf install gcc-c++ make qt5-qtbase-devel mesa-libGLU-devel`
+* Debian / Ubuntu, Qt 6: `sudo apt install build-essential qt6-base-dev libqt6opengl6-dev libgl-dev libglu1-mesa-dev`
+* Debian / Ubuntu, Qt 5: `sudo apt install build-essential qtbase5-dev qt5-qmake libqt5opengl5-dev libglu1-mesa-dev`
+* Arch / CachyOS: `sudo pacman -S base-devel qt6-base glu` (Qt 5: `qt5-base`)
+* Fedora: `sudo dnf install gcc-c++ make qt6-qtbase-devel mesa-libGLU-devel` (Qt 5: `qt5-qtbase-devel`)
 
 Then:
 ```sh
 cd <repo>
 mkdir -p tmp-build && cd tmp-build
-qmake ../source/BNEditor.pro      # on some systems: qmake-qt5
+qmake6 ../source/BNEditor.pro     # Qt 5: qmake (or qmake-qt5)
 make -j$(nproc)
 ../Build/release/BNEditor
 ```
@@ -171,7 +187,6 @@ Tools
 - The physics test follows the RoR rules for nodes, beams, shocks and
   wheels; engine, brakes, aerodynamics and collisions between parts are not
   simulated.
-- Qt 5.15 (the move to Qt 6 is planned).
 
 ## License
 

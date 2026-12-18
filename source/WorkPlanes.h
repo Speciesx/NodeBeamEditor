@@ -10,7 +10,7 @@
 #include <QStringList>
 #include <QImage>
 #include <QtMath>
-#include <QGLWidget>
+#include "GLView.h"
 #include "NodeBeam.h"
 
 /* Picture of one side of the vehicle (side, front, top view drawing). It lies
@@ -139,7 +139,7 @@ inline bool BlueprintVisible(const WorkPlaneState &P, int s, const QVector3D &fo
 
 /* Draw the blueprints: behind the vehicle (front = false, before it) or
    over it (front = true, after it), as set in the tab */
-inline void DrawBlueprints(QGLWidget *w, const WorkPlaneState *P, bool view3D, bool front)
+inline void DrawBlueprints(GLView *w, const WorkPlaneState *P, bool view3D, bool front)
 {
     if(!P || !P->PrintsAll || (view3D ? !P->Prints3D : !P->PrintsOrtho) || front == P->PrintsBehind) return;
     GLfloat m[16];
@@ -159,8 +159,7 @@ inline void DrawBlueprints(QGLWidget *w, const WorkPlaneState *P, bool view3D, b
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
         if(front) glDisable(GL_DEPTH_TEST);
-        const GLuint id = w->bindTexture(bp.Image, GL_TEXTURE_2D, GL_RGBA,
-                                         QGLContext::LinearFilteringBindOption | QGLContext::InvertedYBindOption | QGLContext::MipmapBindOption);
+        const GLuint id = w->bindTexture(bp.Image);   //cached per picture, mipmapped
         glEnable(GL_TEXTURE_2D);
         glBindTexture(GL_TEXTURE_2D, id);
         glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);

@@ -10,6 +10,10 @@ qtHaveModule(webkitwidgets) {
     DEFINES += HAVE_WEBKIT
 }
 QT       += opengl
+greaterThan(QT_MAJOR_VERSION, 5) {
+    QT += openglwidgets   # Qt 6: QOpenGLWidget
+    CONFIG += c++17       # Qt 6 needs C++17
+}
 #QT       += testlib
 
 greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
@@ -42,6 +46,7 @@ INCLUDEPATH += . \
     Generators \
 
 SOURCES += main.cpp\
+    GLView.cpp \
         mainwindow.cpp \
         glwidget.cpp \
         glwidgetOrtho.cpp \
@@ -60,6 +65,7 @@ SOURCES += main.cpp\
 
 
 HEADERS  += mainwindow.h \
+    GLView.h \
     colorwheeldialog.h \
     RoRPhysics.h \
     RoRSyntax.h \
@@ -104,5 +110,5 @@ win32: DEFINES += _CRT_SECURE_NO_WARNINGS
 win32: LIBS += -lopengl32
 unix {
     DEFINES += LUA_USE_LINUX
-    LIBS += -ldl
+    LIBS += -ldl -lGL
 }

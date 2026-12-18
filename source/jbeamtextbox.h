@@ -2,6 +2,7 @@
 
 #include <QPlainTextEdit>
 #include <QSyntaxHighlighter>
+#include <QRegularExpression>
 
 #include "NodeBeam.h"
 
@@ -18,7 +19,7 @@ public:
 private:
     struct HighlightingRule
     {
-        QRegExp pattern;
+        QRegularExpression pattern;
         QTextCharFormat format;
     };
 

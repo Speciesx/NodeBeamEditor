@@ -3,14 +3,14 @@
 #include <QApplication>
 #include <qmath.h>
 
-#include <QGLWidget>
+#include <qopengl.h>
 #include <QMatrix4x4>
 #include <QVector3D>
 #include <QQuaternion>
 #include <QFile>
 #include <QTime>
+#include <QElapsedTimer>
 #include <QXmlStreamWriter>
-#include <QLinkedList>
 
 #include "NodeBeam.h"
 #include "EditorPrefs.h"
@@ -2157,8 +2157,7 @@ bool NodeBeam::ImportWavefrontOBJ(const QString &fileName)
 
     for(int i=0; i< OBJfile_lines.length();i++)
     {
-        QRegExp separator(" +");
-        QStringList line = OBJfile_lines.at(i).split(separator);
+        QStringList line = OBJfile_lines.at(i).split(QRegularExpression(" +"));
         if((line.at(0) == "v") && (line.length() >= 4))
         {
             TempNode.NodeName = NewNodeName(CurrentNamePrefix);
@@ -3907,39 +3906,39 @@ void NodeBeam::OpenProject(const QString &fileName)
         /* If token is StartElement, we'll see if we can read it.*/
         if(token == QXmlStreamReader::StartElement) {
 
-            if(StreamReader.name() == "nodes") {
+            if(StreamReader.name() == QLatin1String("nodes")) {
                 //Nodes.append(XML_nodes(StreamReader));
                 qDebug()<< "nodes section found";
 
             }
-            else if(StreamReader.name() == "node") {
+            else if(StreamReader.name() == QLatin1String("node")) {
                 qDebug() << "node found";
                 while(!(StreamReader.tokenType() == QXmlStreamReader::EndElement &&
-                           StreamReader.name() == "node")) {
+                           StreamReader.name() == QLatin1String("node"))) {
                        if(StreamReader.tokenType() == QXmlStreamReader::StartElement)
                        {
-                           if(StreamReader.name() == "NodeID") {
+                           if(StreamReader.name() == QLatin1String("NodeID")) {
                                TempNode.GlobalID = StreamReader.readElementText().toInt();
                            }
-                           if(StreamReader.name() == "name") {
+                           if(StreamReader.name() == QLatin1String("name")) {
                                TempNode.NodeName = StreamReader.readElementText();
                            }
-                           if(StreamReader.name() == "locx") {
+                           if(StreamReader.name() == QLatin1String("locx")) {
                                TempNode.locX = StreamReader.readElementText().toFloat();
                            }
-                           if(StreamReader.name() == "locy") {
+                           if(StreamReader.name() == QLatin1String("locy")) {
                                TempNode.locY = StreamReader.readElementText().toFloat();
                            }
-                           if(StreamReader.name() == "locz") {
+                           if(StreamReader.name() == QLatin1String("locz")) {
                                TempNode.locZ = StreamReader.readElementText().toFloat();
                            }
-                           if(StreamReader.name() == "group") {
+                           if(StreamReader.name() == QLatin1String("group")) {
                                TempNode.GroupID = StreamReader.readElementText().toInt();
                            }
-                           if(StreamReader.name() == "properties") {
+                           if(StreamReader.name() == QLatin1String("properties")) {
                                TempNode.Properties = StreamReader.readElementText();
                            }
-                           if(StreamReader.name() == "ror") {
+                           if(StreamReader.name() == QLatin1String("ror")) {
                                TempNode.RoRNodeType = StreamReader.readElementText().toInt();
                            }
                        }
@@ -3955,37 +3954,37 @@ void NodeBeam::OpenProject(const QString &fileName)
                 Nodes.append(TempNode);
                 qDebug()<< Nodes.size();
             }
-            else if(StreamReader.name() == "beams") {
+            else if(StreamReader.name() == QLatin1String("beams")) {
                 qDebug() << "beams found";
             }
-            else if(StreamReader.name() == "beam") {
+            else if(StreamReader.name() == QLatin1String("beam")) {
                 qDebug() << "beam found";
                 while(!(StreamReader.tokenType() == QXmlStreamReader::EndElement &&
-                           StreamReader.name() == "beam")) {
+                           StreamReader.name() == QLatin1String("beam"))) {
                        if(StreamReader.tokenType() == QXmlStreamReader::StartElement)
                        {
-                           if(StreamReader.name() == "beamdefsID") {
+                           if(StreamReader.name() == QLatin1String("beamdefsID")) {
                                TempBeam.BeamDefsID = StreamReader.readElementText().toInt();
                            }
-                           if(StreamReader.name() == "beamgroup") {
+                           if(StreamReader.name() == QLatin1String("beamgroup")) {
                                TempBeam.BeamGroupID = StreamReader.readElementText().toInt();
                            }
-                           if(StreamReader.name() == "hasbeamdefs") {
+                           if(StreamReader.name() == QLatin1String("hasbeamdefs")) {
                                TempBeam.HasBeamDefs = StreamReader.readElementText().toInt();
                            }
-                           if(StreamReader.name() == "N1ID") {
+                           if(StreamReader.name() == QLatin1String("N1ID")) {
                                TempBeam.Node1GlobalID = StreamReader.readElementText().toInt();
                            }
-                           if(StreamReader.name() == "N1N") {
+                           if(StreamReader.name() == QLatin1String("N1N")) {
                                TempBeam.Node1Name = StreamReader.readElementText();
                            }
-                           if(StreamReader.name() == "N2ID") {
+                           if(StreamReader.name() == QLatin1String("N2ID")) {
                                TempBeam.Node2GlobalID = StreamReader.readElementText().toInt();
                            }
-                           if(StreamReader.name() == "N2N") {
+                           if(StreamReader.name() == QLatin1String("N2N")) {
                                TempBeam.Node2Name = StreamReader.readElementText();
                            }
-                           if(StreamReader.name() == "properties") {
+                           if(StreamReader.name() == QLatin1String("properties")) {
                                TempBeam.Properties = StreamReader.readElementText();
                            }
                        }
@@ -3995,22 +3994,22 @@ void NodeBeam::OpenProject(const QString &fileName)
                 Beams.append(TempBeam);
                 qDebug()<< Beams.size();
             }
-            else if(StreamReader.name() == "node_group") {
+            else if(StreamReader.name() == QLatin1String("node_group")) {
                 qDebug() << "node group found";
                 while(!(StreamReader.tokenType() == QXmlStreamReader::EndElement &&
-                           StreamReader.name() == "node_group")) {
+                           StreamReader.name() == QLatin1String("node_group"))) {
                        if(StreamReader.tokenType() == QXmlStreamReader::StartElement)
                        {
-                           if(StreamReader.name() == "draw") {
+                           if(StreamReader.name() == QLatin1String("draw")) {
                                TempNodeGroup.draw = StreamReader.readElementText().toInt();
                            }
-                           if(StreamReader.name() == "NodeAmount") {
+                           if(StreamReader.name() == QLatin1String("NodeAmount")) {
                                TempNodeGroup.NodeAmount = StreamReader.readElementText().toInt();
                            }
-                           if(StreamReader.name() == "GroupID") {
+                           if(StreamReader.name() == QLatin1String("GroupID")) {
                                TempNodeGroup.NodeGroupID = StreamReader.readElementText().toInt();
                            }
-                           if(StreamReader.name() == "GroupName") {
+                           if(StreamReader.name() == QLatin1String("GroupName")) {
                                TempNodeGroup.NodeGroupName = StreamReader.readElementText();
                            }
                        }
@@ -4020,22 +4019,22 @@ void NodeBeam::OpenProject(const QString &fileName)
                 NodeGroups.append(TempNodeGroup);
                 qDebug()<< NodeGroups.size();
             }
-            else if(StreamReader.name() == "beam_group") {
+            else if(StreamReader.name() == QLatin1String("beam_group")) {
                 qDebug() << "beam group found";
                 while(!(StreamReader.tokenType() == QXmlStreamReader::EndElement &&
-                           StreamReader.name() == "beam_group")) {
+                           StreamReader.name() == QLatin1String("beam_group"))) {
                        if(StreamReader.tokenType() == QXmlStreamReader::StartElement)
                        {
-                           if(StreamReader.name() == "BeamAmount") {
+                           if(StreamReader.name() == QLatin1String("BeamAmount")) {
                                TempBeamGroup.BeamAmount = StreamReader.readElementText().toInt();
                            }
-                           if(StreamReader.name() == "BeamGroupID") {
+                           if(StreamReader.name() == QLatin1String("BeamGroupID")) {
                                TempBeamGroup.BeamGroupID = StreamReader.readElementText().toInt();
                            }
-                           if(StreamReader.name() == "GroupName") {
+                           if(StreamReader.name() == QLatin1String("GroupName")) {
                                TempBeamGroup.BeamGroupName = StreamReader.readElementText();
                            }
-                           if(StreamReader.name() == "draw") {
+                           if(StreamReader.name() == QLatin1String("draw")) {
                                TempBeamGroup.draw = StreamReader.readElementText().toInt();
                            }
                        }
@@ -4045,48 +4044,48 @@ void NodeBeam::OpenProject(const QString &fileName)
                 BeamGroups.append(TempBeamGroup);
                 qDebug()<< BeamGroups.size();
             }
-            else if(StreamReader.name() == "beam_arguments") {
+            else if(StreamReader.name() == QLatin1String("beam_arguments")) {
                 qDebug() << "beam arguments found";
                 TempBeamDefaults.KeyValuePairs.clear();
                 while(!(StreamReader.tokenType() == QXmlStreamReader::EndElement &&
-                           StreamReader.name() == "beam_arguments")) {
+                           StreamReader.name() == QLatin1String("beam_arguments"))) {
                        if(StreamReader.tokenType() == QXmlStreamReader::StartElement)
                        {
-                           if(StreamReader.name() == "ID") {
+                           if(StreamReader.name() == QLatin1String("ID")) {
                                TempBeamDefaults.ID_BeamDefs = StreamReader.readElementText().toInt();
                                qDebug() << "ID is " <<TempBeamDefaults.ID_BeamDefs;
                            }
-                           if(StreamReader.name() == "name") {
+                           if(StreamReader.name() == QLatin1String("name")) {
                                TempBeamDefaults.Name = StreamReader.readElementText();
                                qDebug() << "name is " << TempBeamDefaults.Name;
                            }
-                           if(StreamReader.name() == "red") {
+                           if(StreamReader.name() == QLatin1String("red")) {
                                if(TempBeamDefaults.RGB_Color.size()<3) TempBeamDefaults.RGB_Color.resize(3);
                                TempBeamDefaults.RGB_Color[0] = StreamReader.readElementText().toInt();
                                qDebug() << "red: " << TempBeamDefaults.RGB_Color[0];
                            }
-                           if(StreamReader.name() == "green") {
+                           if(StreamReader.name() == QLatin1String("green")) {
                                if(TempBeamDefaults.RGB_Color.size()<3) TempBeamDefaults.RGB_Color.resize(3);
                                TempBeamDefaults.RGB_Color[1] = StreamReader.readElementText().toInt();
                                qDebug() << "green " << TempBeamDefaults.RGB_Color[1];
                            }
-                           if(StreamReader.name() == "blue") {
+                           if(StreamReader.name() == QLatin1String("blue")) {
                                if(TempBeamDefaults.RGB_Color.size()<3) TempBeamDefaults.RGB_Color.resize(3);
                                TempBeamDefaults.RGB_Color[2] = StreamReader.readElementText().toInt();
                                qDebug() << "blue " << TempBeamDefaults.RGB_Color[2];
                            }
-                           if(StreamReader.name() == "argument") {
+                           if(StreamReader.name() == QLatin1String("argument")) {
                                int size = TempBeamDefaults.KeyValuePairs.size();
                                TempBeamDefaults.KeyValuePairs.resize(size+1);
 
                                while(!(StreamReader.tokenType() == QXmlStreamReader::EndElement &&
-                                          StreamReader.name() == "argument")) {
+                                          StreamReader.name() == QLatin1String("argument"))) {
                                       if(StreamReader.tokenType() == QXmlStreamReader::StartElement)
                                       {
-                                          if(StreamReader.name() == "name") {
+                                          if(StreamReader.name() == QLatin1String("name")) {
                                               TempBeamDefaults.KeyValuePairs[size].name = StreamReader.readElementText();
                                           }
-                                          if(StreamReader.name() == "value") {
+                                          if(StreamReader.name() == QLatin1String("value")) {
                                               TempBeamDefaults.KeyValuePairs[size].value = StreamReader.readElementText();
                                           }
                                       }
@@ -4100,40 +4099,40 @@ void NodeBeam::OpenProject(const QString &fileName)
                 }
                 BeamDefaults.append(TempBeamDefaults);
             }
-            else if(StreamReader.name() == "hubwheels") {
+            else if(StreamReader.name() == QLatin1String("hubwheels")) {
                             qDebug() << "hubwheels found";
                             while(!(StreamReader.tokenType() == QXmlStreamReader::EndElement &&
-                                       StreamReader.name() == "hubwheels")) {
+                                       StreamReader.name() == QLatin1String("hubwheels"))) {
                                    if(StreamReader.tokenType() == QXmlStreamReader::StartElement)
                                    {
-                                       if(StreamReader.name() == "N1ide") {
+                                       if(StreamReader.name() == QLatin1String("N1ide")) {
                                            TempHubwheel.node1id = StreamReader.readElementText().toInt();
                                        }
-                                       else if(StreamReader.name() == "N2ide") {
+                                       else if(StreamReader.name() == QLatin1String("N2ide")) {
                                            TempHubwheel.node2id = StreamReader.readElementText().toInt();
                                        }
-                                       else if(StreamReader.name() == "NAide") {
+                                       else if(StreamReader.name() == QLatin1String("NAide")) {
                                            TempHubwheel.nodeArmid = StreamReader.readElementText().toInt();
                                        }
-                                       else if(StreamReader.name() == "NSide") {
+                                       else if(StreamReader.name() == QLatin1String("NSide")) {
                                            TempHubwheel.nodeSid = StreamReader.readElementText().toInt();
                                        }
-                                       else if(StreamReader.name() == "N1Name") {
+                                       else if(StreamReader.name() == QLatin1String("N1Name")) {
                                            TempHubwheel.node1 = StreamReader.readElementText();
                                        }
-                                       else if(StreamReader.name() == "N2Name") {
+                                       else if(StreamReader.name() == QLatin1String("N2Name")) {
                                            TempHubwheel.node2 = StreamReader.readElementText();
                                        }
-                                       else if(StreamReader.name() == "NAName") {
+                                       else if(StreamReader.name() == QLatin1String("NAName")) {
                                            TempHubwheel.nodeArm = StreamReader.readElementText();
                                        }
-                                       else if(StreamReader.name() == "NSName") {
+                                       else if(StreamReader.name() == QLatin1String("NSName")) {
                                            TempHubwheel.nodeS = StreamReader.readElementText();
                                        }
-                                       else if(StreamReader.name() == "HWName") {
+                                       else if(StreamReader.name() == QLatin1String("HWName")) {
                                            TempHubwheel.name = StreamReader.readElementText();
                                        }
-                                       else if(StreamReader.name() == "HWgroup") {
+                                       else if(StreamReader.name() == QLatin1String("HWgroup")) {
                                            TempHubwheel.group = StreamReader.readElementText();
                                        }
                                    }
@@ -4142,19 +4141,19 @@ void NodeBeam::OpenProject(const QString &fileName)
                             }
                             AddHubWheel();
                         }
-            else if(StreamReader.name() == "activenode")
+            else if(StreamReader.name() == QLatin1String("activenode"))
             {
                 ActiveNode = StreamReader.readElementText().toInt();
             }
-            else if(StreamReader.name() == "activebeam")
+            else if(StreamReader.name() == QLatin1String("activebeam"))
             {
                 ActiveBeam = StreamReader.readElementText().toInt();
             }
-            else if(StreamReader.name() == "VehicleName")
+            else if(StreamReader.name() == QLatin1String("VehicleName"))
             {
                 VehicleName = StreamReader.readElementText();
             }
-            else if(StreamReader.name() == "VehicleInGameName")
+            else if(StreamReader.name() == QLatin1String("VehicleInGameName"))
             {
                 VehicleInGameName = StreamReader.readElementText();
             }
@@ -5008,7 +5007,7 @@ void NodeBeam::MirrorNodes(int axis)
 /* Merge selected nodes that are closer to each other than given distance */
 void NodeBeam::MergeSelectedNodes(float distance)
 {
-    QTime aika;
+    QElapsedTimer aika;
     aika.start();
 
     if(SelectedNodes.size()>150)
@@ -5217,7 +5216,7 @@ void NodeBeam::clear()
 QJsonParseError NodeBeam::ParseJBEAM_TextEdit(QString JbeamTextStr)
 {
     QByteArray JbeamInputText;
-    JbeamInputText.append(JbeamTextStr);
+    JbeamInputText.append(JbeamTextStr.toUtf8());
 
     //Remove C style comments
     JbeamInputText = JBEAM_RemoveComments(JbeamInputText);
@@ -5466,8 +5465,8 @@ QByteArray NodeBeam::JBEAM_FixCommas(QByteArray JbeamText)
     bool Checking = 0;
     bool CommaFound = 0;
     bool InsideString = 0;
-    QChar char1 = 'ö';
-    QChar char2 = 'ö';
+    QChar char1 = QChar(0x00F6);   //no character yet
+    QChar char2 = QChar(0x00F6);
     bool space = 0;
 
     for(int i=0; i<JbeamTextSTR.length(); i++)
@@ -5514,7 +5513,7 @@ QByteArray NodeBeam::JBEAM_FixCommas(QByteArray JbeamText)
         //qDebug() << "tarkistus " << JbeamTextSTR[i];
         if((JbeamTextSTR.at(i) == ']')||(JbeamTextSTR.at(i) == '}'))
         {
-            QChar prevchar = 'ö';
+            QChar prevchar = QChar(0x00F6);
             int prevchar_i=0;
             if (i>0) prevchar_i = i-1;
             //qDebug() << "aloituspiste " << JbeamTextSTR[i-1]<<JbeamTextSTR[prevchar_i]<<JbeamTextSTR[i+1];
@@ -5530,30 +5529,31 @@ QByteArray NodeBeam::JBEAM_FixCommas(QByteArray JbeamText)
         }
     }
 
-    QRegExp regex("true\\s+\\\"");
-    int missingPos = regex.indexIn(JbeamTextSTR);
-    while(missingPos>-1)
+    //missing commas after true / false / numbers before an object
+    QRegularExpression regex("true\\s+\\\"");
+    QRegularExpressionMatch m = regex.match(JbeamTextSTR);
+    while(m.hasMatch())
     {
-        JbeamTextSTR.replace(missingPos+4, 1, ",");
-        missingPos = regex.indexIn(JbeamTextSTR, missingPos+regex.matchedLength());
+        JbeamTextSTR.replace(m.capturedStart()+4, 1, ",");
+        m = regex.match(JbeamTextSTR, m.capturedEnd());
     }
-    regex = QRegExp("false\\s+\\\"");
-    missingPos = regex.indexIn(JbeamTextSTR);
-    while(missingPos>-1)
+    regex.setPattern("false\\s+\\\"");
+    m = regex.match(JbeamTextSTR);
+    while(m.hasMatch())
     {
-        JbeamTextSTR.insert(missingPos+5,",");
-        missingPos = regex.indexIn(JbeamTextSTR, missingPos+regex.matchedLength());
+        JbeamTextSTR.insert(m.capturedStart()+5,",");
+        m = regex.match(JbeamTextSTR, m.capturedEnd());
     }
-    regex = QRegExp("\\d(\\s*)\\{");
-    missingPos = regex.indexIn(JbeamTextSTR);
-    while(missingPos>-1)
+    regex.setPattern("\\d(\\s*)\\{");
+    m = regex.match(JbeamTextSTR);
+    while(m.hasMatch())
     {
-        JbeamTextSTR.insert(missingPos+1,",");
-        missingPos = regex.indexIn(JbeamTextSTR, missingPos+regex.matchedLength());
+        JbeamTextSTR.insert(m.capturedStart()+1,",");
+        m = regex.match(JbeamTextSTR, m.capturedEnd());
     }
 
     JbeamText.clear();
-    JbeamText.append(JbeamTextSTR);
+    JbeamText.append(JbeamTextSTR.toUtf8());
     return JbeamText;
 }
 /*
@@ -5593,7 +5593,7 @@ QByteArray NodeBeam::JBEAM_FixCommas2(QByteArray JbeamText)
     {
         if((JbeamTextSTR[i] == ']')||(JbeamTextSTR[i] == '}'))
         {
-            QChar prevchar = 'ö';
+            QChar prevchar = QChar(0x00F6);
             int prevchar_i=0;
             if (i>0) prevchar_i = i-1;
             //qDebug() << "aloituspiste " << JbeamTextSTR[i-1]<<JbeamTextSTR[prevchar_i]<<JbeamTextSTR[i+1];
@@ -5619,7 +5619,7 @@ QByteArray NodeBeam::JBEAM_FixCommas2(QByteArray JbeamText)
     }
 
     JbeamText.clear();
-    JbeamText.append(JbeamTextSTR);
+    JbeamText.append(JbeamTextSTR.toUtf8());
     return JbeamText;
 }
 */
@@ -5688,7 +5688,7 @@ QByteArray NodeBeam::JBEAM_RemoveComments(QByteArray JbeamText)
             }
         }
         JbeamText.clear();
-        JbeamText.append(JbeamTextSTR);
+        JbeamText.append(JbeamTextSTR.toUtf8());
         return JbeamText;
     }
     else return JbeamText;
@@ -5754,7 +5754,7 @@ bool NodeBeam::JBEAM_SaveAs(const QString &fileName, QString JBEAM_Text)
 QJsonParseError NodeBeam::ParseJBEAM_TextEditP1(QString JbeamTextStr)
 {
     QByteArray JbeamInputText;
-    JbeamInputText.append(JbeamTextStr);
+    JbeamInputText.append(JbeamTextStr.toUtf8());
 
     //Remove C style comments
     JbeamInputText = JBEAM_RemoveComments(JbeamInputText);

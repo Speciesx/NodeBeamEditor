@@ -44,29 +44,29 @@ private:
 
 struct Node
 {
-    int GlobalID;
+    int GlobalID = 0;
     QString NodeName;
-    float locX;
-    float locY;
-    float locZ;
+    float locX = 0;
+    float locY = 0;
+    float locZ = 0;
     QString Properties;
 
     //The number of group in which this node belongs to
-    int GroupID;
+    int GroupID = 0;
 
     //Rigs of Rods nodes type, 0 = nodes, 1 = nodes2;
-    bool RoRNodeType;
+    bool RoRNodeType = false;
 
     //for color picking feature values between 0-255
-    int green;
-    int blue;
+    int green = 0;
+    int blue = 0;
 
     //Comments for JBEAM file, comment will be in file
     //before this node
     Comments comments;
 
     //Totally unique ID, should be only calculated at node creation
-    float UID;
+    float UID = 0;
     void CalcUID();
     void clear();
 
@@ -76,25 +76,25 @@ struct Node
 
 struct NodeGroup
 {
-    int NodeGroupID;
-    int NodeAmount;
+    int NodeGroupID = 0;
+    int NodeAmount = 0;
     QString NodeGroupName;
     QString nameprefix;
     //Node defaults can be added later
-    bool draw;
+    bool draw = false;
 };
 
 struct Beam
 {
-    int Node1GlobalID;
+    int Node1GlobalID = 0;
     QString Node1Name;
-    int Node2GlobalID;
+    int Node2GlobalID = 0;
     QString Node2Name;
     QString Properties;
-    int BeamGroupID;
-    int BeamDefsID;
-    bool HasBeamDefs;
-    bool draw;
+    int BeamGroupID = 0;
+    int BeamDefsID = 0;
+    bool HasBeamDefs = false;
+    bool draw = false;
 
     //Comments for JBEAM file, comment will be in file
     //before this node
@@ -109,7 +109,7 @@ struct RoRCabTriangle
 {
     QString Node[3];
     QString Options;   //e.g. "c" (contact), "b" (buoyant), "p", "u", ...
-    bool BackMesh;     //submesh has "backmesh" (drawn from both sides)
+    bool BackMesh = false;     //submesh has "backmesh" (drawn from both sides)
     int Submesh = -1;  //index into RoRExtras::CabTexcoords (-1: before the first submesh)
 };
 
@@ -119,9 +119,9 @@ struct RoRWheel
     int Line = -1;             //line in RoRInfo::WorkText
     QString Kind;              //wheels, wheels2, meshwheels, meshwheels2, flexbodywheels
     QString Node1, Node2, Arm; //axis nodes and arm node
-    float Radius, RimRadius, Width;
-    int Braking;               //0 none, 1 yes, 2/3 directional handbrake
-    int Propulsion;            //0 none, 1 forward, 2 backward
+    float Radius = 0, RimRadius = 0, Width = 0;
+    int Braking = 0;               //0 none, 1 yes, 2/3 directional handbrake
+    int Propulsion = 0;            //0 none, 1 forward, 2 backward
     int Rays = 0;              //number of rays (pairs of generated nodes per ring)
     QChar Side;                //meshwheels, flexbodywheels: 'l' or 'r'
     QString RimMesh, TireMesh; //meshwheels: rim mesh; flexbodywheels: rim and tire mesh
@@ -138,7 +138,7 @@ struct RoRWing
     int Line = -1;             //line in RoRInfo::WorkText
     QString Node[8];
     QChar Type;                //n a b f e r ...
-    float Chord, MinDeflection, MaxDeflection;
+    float Chord = 0, MinDeflection = 0, MaxDeflection = 0;
     QString Airfoil;
 };
 
@@ -147,37 +147,37 @@ struct RoRPropeller
     int Line = -1;             //line in RoRInfo::WorkText
     QString Kind;              //turboprops, turboprops2, pistonprops
     QString Ref, Back, Blade[4];
-    float Power;
+    float Power = 0;
 };
 
 struct RoRTurbojet
 {
     int Line = -1;             //line in RoRInfo::WorkText
     QString Front, Back, Side;
-    float DryThrust, FrontDiameter, BackDiameter;
+    float DryThrust = 0, FrontDiameter = 0, BackDiameter = 0;
 };
 
 struct RoRFuseDrag
 {
     int Line = -1;             //line in RoRInfo::WorkText
     QString Front, Back;
-    float Width;
+    float Width = 0;
 };
 
 struct RoRScrewprop
 {
     int Line = -1;             //line in RoRInfo::WorkText
     QString Ref, Back, Top;
-    float Power;
+    float Power = 0;
 };
 
 struct RoRMeshMarker
 {
     int Line = -1;             //line in RoRInfo::WorkText
-    bool Flexbody;             //false: props, true: flexbodies
+    bool Flexbody = false;             //false: props, true: flexbodies
     QString Ref, X, Y;
-    float OffsetX, OffsetY, OffsetZ;
-    float RotX, RotY, RotZ;    //degrees
+    float OffsetX = 0, OffsetY = 0, OffsetZ = 0;
+    float RotX = 0, RotY = 0, RotZ = 0;    //degrees
     QString Mesh;
 };
 
@@ -209,7 +209,7 @@ struct RoRFlare
 {
     int Line = -1;             //line in RoRInfo::WorkText
     QString Ref, X, Y;
-    float OffsetX, OffsetY, OffsetZ;
+    float OffsetX = 0, OffsetY = 0, OffsetZ = 0;
     QChar Type;                //f head, b brake, l/r blinker, R reverse, u user, ...
 };
 
@@ -285,7 +285,7 @@ enum RoRElementKind { RoRNone = 0, RoRWheelKind, RoRAxleKind, RoRWingKind, RoRPr
 /* Result of the Rigs of Rods checks */
 struct RoRIssue
 {
-    int Severity;              //0 info, 1 warning, 2 error
+    int Severity = 0;              //0 info, 1 warning, 2 error
     QString Category, Text;
     QStringList Nodes;
 };
@@ -354,7 +354,7 @@ struct BeamDefs
 {
     //Several values only for editor use
     //Unigue ID for this set of beam defaults
-    int ID_BeamDefs;
+    int ID_BeamDefs = 0;
     QString Name;
     //Color for GUI
     QVector <int> RGB_Color;
@@ -367,35 +367,35 @@ struct BeamDefs
 
 struct BeamGroup
 {
-    int BeamGroupID;
-    int BeamAmount;
+    int BeamGroupID = 0;
+    int BeamAmount = 0;
     QString BeamGroupName;
     //Beam defaults to be added later
-    bool draw;
+    bool draw = false;
 };
 
 struct Hubwheel
 {
     QString name;
     QString group;
-    int node1id;
+    int node1id = 0;
     QString node1;
-    int node2id;
+    int node2id = 0;
     QString node2;
-    int nodeSid;
+    int nodeSid = 0;
     QString nodeS;
-    int nodeArmid;
+    int nodeArmid = 0;
     QString nodeArm;
-    int wheelDir;
+    int wheelDir = 0;
 
-    int arguments; //id of arguments
+    int arguments = 0; //id of arguments
 
     //for glWidget only
-    float RotationX;
-    float RotationZ;
-    float RotationY;
-    float width;
-    float radius;
+    float RotationX = 0;
+    float RotationZ = 0;
+    float RotationY = 0;
+    float width = 0;
+    float radius = 0;
 };
 
 /* Temp container for nodes and beams that

@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QTreeWidget>
 #include <QTime>
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QStackedWidget>
@@ -281,7 +282,7 @@ private:
 
     JBEAM_TextBox *JBEAMtextbox;
 
-    QTime autosave;
+    QElapsedTimer autosave;
 
     void loadFile(const QString &fileName);
     int CurrentBeamGroupi;
