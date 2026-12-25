@@ -19,6 +19,23 @@
 #include <QVector>
 #include <QRegularExpression>
 
+/* Differential modes d(...) of axles and interaxles: RoR reads only the
+   letters o l s v, without blanks; anything else drops the whole line */
+inline QString RoRDiffModes(const QString &text)
+{
+    QString t;
+    for(const QChar c : text)
+    {
+        if(!c.isSpace()) { t += c.toLower(); }
+    }
+    return t;
+}
+inline bool RoRDiffModesValid(const QString &modes)
+{
+    static const QRegularExpression rx("^[olsv]*$");
+    return rx.match(modes).hasMatch();
+}
+
 namespace RoRSyntax
 {
 

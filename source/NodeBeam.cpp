@@ -1301,6 +1301,18 @@ QVector<RoRIssue> NodeBeam::RunRoRChecks() const
     }
     for(int i=0; i<e.Axles.size(); i++)
         refs("Wheels", QString("Axle %1").arg(i+1), QStringList() << e.Axles.at(i).Wheel1[0] << e.Axles.at(i).Wheel1[1] << e.Axles.at(i).Wheel2[0] << e.Axles.at(i).Wheel2[1]);
+    //differential letters: RoR drops the whole axle / interaxle line it cannot read
+    for(const char *section : {"axles", "interaxles"})
+    {
+        const QVector<int> lines = RoRSectionLineNumbers(section);
+        for(int i=0; i<lines.size(); i++)
+        {
+            const QRegularExpressionMatch m = QRegularExpression("d\\s*\\(([^)]*)\\)").match(RoRLine(lines.at(i)));
+            if(!m.hasMatch() || RoRDiffModesValid(m.captured(1))) { continue; }
+            add(2, "Drivetrain", QString("%1 %2: d(%3) is ignored by RoR together with the whole line, write d(%4)")
+                .arg(QString(section) == "axles" ? "Axle" : "Interaxle").arg(i+1).arg(m.captured(1), RoRDiffModes(m.captured(1))), QStringList());
+        }
+    }
     for(int i=0; i<e.Wings.size(); i++)
     {
         QStringList n;

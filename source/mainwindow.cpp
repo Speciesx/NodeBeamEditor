@@ -158,7 +158,7 @@ static const QVector<RoRCreateSpec> &RoRCreateSpecs()
     add("Drivetrain", "traction", "TractionControl", 'D', {}, "TractionControl {tc_force}, 0.01, 100, 2000, mode: ON", "tc", "Traction control: regulation force, wheel slip, fade speed, pulse/s, mode");
     add("Drivetrain", "cruise", "cruisecontrol", 'D', {}, "cruisecontrol 10 1", "cruise", "Cruise control: lower limit (km/h), auto brake");
     add("Drivetrain", "speedlimit", "speedlimiter", 'D', {}, "speedlimiter {speed}", "limit", "Speed limiter in m/s");
-    add("Drivetrain", "interaxle", "interaxles", 'I', {}, "1, 2, d(o l)", "interaxle", "Differential between axle 1 and 2");
+    add("Drivetrain", "interaxle", "interaxles", 'I', {}, "1, 2, d(ol)", "interaxle", "Differential between axle 1 and 2");
     add("Drivetrain", "transfercase", "transfercase", 'I', {}, "1, 2, 1, 0", "transfer", "Transfer case: default driven axle, alternate axle, 2wd mode, 2wd lo mode");
     //Hydraulics
     add("Hydraulics", "shocks", "shocks", 'S', two, "{n1}, {n2}, {spring}, {damp}, {short}, {long}, 1.0", "spring", "Shock absorber");
@@ -5051,7 +5051,7 @@ static const QVector<DrivetrainDef> &DrivetrainDefs()
         {"tc", "Traction", "Traction control", "tc", "Driving aids", 'D', "tractioncontrol", "TractionControl 6, 0.01, 100, 2000, mode: ON"},
         {"cruise", "Cruise control", "Cruise control", "cruise", "Driving aids", 'D', "cruisecontrol", "cruisecontrol 10 1"},
         {"limit", "Speed limiter", "Speed limiter", "limit", "Driving aids", 'D', "speedlimiter", "speedlimiter 25"},
-        {"interaxles", "Interaxle", "Interaxle differentials", "interaxle", "Power transfer", 'S', "interaxles", "1, 2, d(o l)"},
+        {"interaxles", "Interaxle", "Interaxle differentials", "interaxle", "Power transfer", 'S', "interaxles", "1, 2, d(ol)"},
         {"transfercase", "Transfer case", "Transfer case", "transfer", "Power transfer", 'S', "transfercase", "1, 2, 1, 0"},
     };
     return d;
@@ -5586,8 +5586,29 @@ void MainWindow::UpdateRoREngine()
             QLineEdit *a2 = edit(lines.at(i), 1, t.value(1));
             a1->setMaximumWidth(50); a2->setMaximumWidth(50);
             h->addWidget(a1); h->addWidget(new QLabel("-")); h->addWidget(a2);
-            QLabel *o = new QLabel(t.mid(2).join(" "));
-            o->setStyleSheet("color: #555;");
+            //differential modes d(...), in the order RoR switches through them
+            const int line = lines.at(i);
+            const QRegularExpressionMatch m = QRegularExpression("d\\s*\\(([^)]*)\\)").match(nb->RoRLine(line));
+            const QString value = m.hasMatch() ? m.captured(1).trimmed() : QString();
+            QComboBox *o = new QComboBox;
+            o->setEditable(true);
+            o->addItems({"ol", "o", "l", "ols", "s", "v"});
+            o->setEditText(value);
+            o->setFixedWidth(80);
+            o->setToolTip(tr("Differential modes RoR switches through: o open, l locked, s split, v viscous (without d(...): locked)"));
+            auto apply = [this, o, line, value, refresh]()
+            {
+                const QString modes = RoRDiffModes(o->currentText());   //as RoR reads it: letters only
+                if(modes == value || !RoRDiffModesValid(modes)) { return; }
+                const RoRTokenLine old = RoRTokenize(CurrentNodeBeam->RoRLine(line));
+                QString text = old.lead + old.tok.value(0, "1") + ", " + old.tok.value(1, "2");
+                if(!modes.isEmpty()) { text += ", d(" + modes + ")"; }
+                if(!old.comment.isEmpty()) { text += " " + old.comment; }
+                CurrentNodeBeam->RoRReplaceLine(line, text);
+                refresh();
+            };
+            QObject::connect(o, QOverload<int>::of(&QComboBox::activated), o, apply);
+            QObject::connect(o->lineEdit(), &QLineEdit::editingFinished, o, apply);
             h->addWidget(o);
             h->addStretch();
             f->addRow(tr("Axles"), w);
@@ -8464,7 +8485,7 @@ void MainWindow::BuildRoRAxleEditor(QDialog *d, QVBoxLayout *main, const QString
         if(!raw || nodes->size() < 4 || !*order) return;
         QString l = QString("w1(%1 %2), w2(%3 %4)").arg(nodes->at(0)->text().trimmed(), nodes->at(1)->text().trimmed(),
                                                          nodes->at(2)->text().trimmed(), nodes->at(3)->text().trimmed());
-        const QString modes = (*order)->text().trimmed();
+        const QString modes = RoRDiffModes((*order)->text());   //as RoR reads it: letters only
         if(!modes.isEmpty()) l += QString(", d(%1)").arg(modes);
         if(!comment.isEmpty()) l += " " + comment;
         raw->setText(l);
@@ -11359,14 +11380,14 @@ void MainWindow::UpdateWheelsPanel()
             struct NoWheelCombo : public QComboBox { void wheelEvent(QWheelEvent *ev) override { ev->ignore(); } };
             QComboBox *cb = new NoWheelCombo;
             cb->setEditable(true);
-            cb->addItems({"o", "o l", "o l s", "l", "s", "v"});
+            cb->addItems({"o", "ol", "ols", "l", "s", "v"});
             cb->setEditText(value);
             cb->setFixedSize(110, 24);
             cb->setToolTip(tr("Differential modes RoR switches through: o open, l locked, s split, v viscous"));
             auto apply = [this, cb, line, value, refresh]()
             {
-                const QString t = cb->currentText().simplified();
-                if(t == value || t.contains(',') || t.contains('(') || t.contains(')')) return;
+                const QString t = RoRDiffModes(cb->currentText());   //as RoR reads it: letters only
+                if(t == value || !RoRDiffModesValid(t)) return;
                 QString text = CurrentNodeBeam->RoRLine(line);
                 const QRegularExpression rx("d\\([^)]*\\)");
                 if(text.contains(rx)) text.replace(rx, t.isEmpty() ? QString() : QString("d(%1)").arg(t));
