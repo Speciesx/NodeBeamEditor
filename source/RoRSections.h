@@ -115,7 +115,7 @@ inline RoRSectionDef Section(const QString &s, const QStringList &a = QStringLis
         else { F("Face material", 's', L); F("Band material", 's', L); }
         d.needed = flex ? 16 : d.fields.size();
     }
-    else if(s == "wheeldetachers") { F("Wheel number", 'i', D); F("Detacher group", 'i', D); d.needed = 2; }
+    else if(s == "wheeldetachers") { F("Wheel number (from 0)", 'i', D); F("Detacher group", 'i', D); d.needed = 2; }
     /* ---- Suspension and hydraulics ---- */
     else if(s == "shocks")
     {
@@ -289,6 +289,12 @@ inline RoRSectionDef Section(const QString &s, const QStringList &a = QStringLis
             F("Wheel angle", 'n', "Steering wheel");
         }
     }
+    else if(s == "materialflarebindings") { F("Flare number (from 0)", 'i', "Light"); F("Material", 's', "Light"); d.needed = 2; }
+    else if(s == "flaregroups_no_import")
+    {
+        F("Type", 'e', "Light", QString(), Choice::Flare()); F("Control number (user lights)", 'i', "Light");
+        d.needed = 1;
+    }
     else if(s == "exhausts") { F("Ref node", 'N', N); F("Direction node", 'N', N); F("(not used)", 's', "Effect", "1"); F("Particle", 's', "Effect"); d.needed = 2; }
     else if(s == "particles") { F("Emitter node", 'N', N); F("Ref node", 'N', N); F("Particle system", 's', "Effect"); d.needed = 3; }
     else if(s == "soundsources") { F("Node", 'N', N); F("Sound script", 's', "Sound"); d.needed = 2; }
@@ -430,6 +436,12 @@ inline RoRSectionDef Section(const QString &s, const QStringList &a = QStringLis
         d.needed = 2;
     }
     else if(s == "set_inertia_defaults") { d.first = 1; F("Keyword", 's', ""); inertia(); d.needed = 2; }
+    else if(s == "set_managedmaterials_options")
+    { d.first = 1; F("Keyword", 's', ""); F("Double sided", 'e', O, QString(), Choice::ZeroOne()); d.needed = 2; }
+    else if(s == "set_skeleton_settings")
+    { d.first = 1; F("Keyword", 's', ""); F("Visible up to (m)", 'n', O); F("Beam thickness (m)", 'n', O, "-1"); d.needed = 2; }
+    else if(s == "submesh_groundmodel") { d.first = 1; F("Keyword", 's', ""); F("Ground model", 's', O); d.needed = 2; }
+    else if(s == "detacher_group") { d.first = 1; F("Keyword", 's', ""); F("Group", 's', O); d.needed = 2; }
     else if(s == "set_default_minimass" || s == "set_collision_range")
     { d.first = 1; F("Keyword", 's', ""); F(s == "set_collision_range" ? "Range" : "Mass", 'n', O); d.needed = 2; }
     return d;
@@ -599,6 +611,12 @@ inline QVector<RoRLineProblem> LineProblems(const QString &section, const QStrin
             if(a.value(5).toDouble() == 1.0 && a.size() < 7) { add(5, "Blow-off valve", a.value(5), QStringLiteral("it never opens without its pressure (next value)")); }
             if(a.value(7).toDouble() == 1.0 && a.size() < 10) { add(7, "Wastegate", a.value(7), QStringLiteral("the turbo gives no boost without its pressure and threshold (next two values)")); }
         }
+    }
+    if((section == "flares" || section == "flares2" || section == "flares3") && a.value(section == "flares" ? 5 : 6) == "u")
+    {
+        //12: the old parking brake light
+        const int k = section == "flares" ? 6 : 7, n = a.value(k).toInt();
+        if(n != 12 && (n < 1 || n > 10)) { add(k, "Control number", a.value(k), QStringLiteral("user lights have the numbers 1 to 10")); }
     }
     if(section == "soundsources2" && a.value(1).toInt() < -2) { add(1, "Mode", a.value(1), QStringLiteral("RoR knows -2, -1 and cinecam numbers")); }
     if(d.rest)

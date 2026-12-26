@@ -250,6 +250,49 @@ inline QVector<int> DirectiveNodeRefs(const QString &keyword, const QStringList 
     return r;
 }
 
+/* Sections whose lines RoR puts into the current detacher_group */
+inline bool InDetacherGroup(const QString &section)
+{
+    static const QSet<QString> s = { "beams", "shocks", "shocks2", "shocks3", "hydros", "commands", "commands2", "animators",
+                                     "triggers", "ropes", "ties", "nodes", "nodes2" };
+    return s.contains(section);
+}
+
+/* The detacher_group behind a line, group: the one in front of it */
+inline int DetacherAfter(const QString &line, int group)
+{
+    QString kw;
+    if(Keyword(line, &kw) != Directive || kw != "detacher_group") { return group; }
+    const QString value = Args(line).value(1);
+    if(value.isEmpty()) { return group; }
+    static const QRegularExpression rx("^[+-]?\\d+");      //"end": 0
+    return rx.match(value).captured(0).toInt();
+}
+inline QString DetacherLine(int group) { return group ? QString("detacher_group %1").arg(group) : QString("detacher_group end"); }
+
+/* Lines that name the n-th flare, wheel or axle: section, the values with a
+   number, the first number, the counted sections in RoR's order (flares and
+   flares2 are one list for RoR) */
+struct NumberedRef { QString section; QVector<int> values; int first; QVector<QStringList> targets; };
+inline const QVector<NumberedRef> &NumberedRefs()
+{
+    static const QVector<NumberedRef> r = {
+        {"materialflarebindings", {0}, 0, {{"flares", "flares2"}, {"flares3"}}},
+        {"wheeldetachers", {0}, 0, {{"wheels"}, {"wheels2"}, {"meshwheels"}, {"meshwheels2"}, {"flexbodywheels"}}},
+        {"interaxles", {0, 1}, 1, {{"axles"}}},
+        {"transfercase", {0, 1}, 1, {{"axles"}}},
+    };
+    return r;
+}
+/* Lines of the counted elements in the order of their numbers */
+inline QVector<int> NumberedLines(const QVector<LineInfo> &info, const NumberedRef &ref)
+{
+    QVector<int> out;
+    for(const QStringList &t : ref.targets)
+        for(int i=0; i<info.size(); i++) { if(info.at(i).data && t.contains(info.at(i).block)) { out << i; } }
+    return out;
+}
+
 /* Nodes a line generates (RoR's SequentialImporter): wheels and cinecams */
 inline int GeneratedNodes(const QString &block, const QStringList &a)
 {

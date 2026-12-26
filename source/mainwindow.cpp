@@ -288,6 +288,13 @@ static QString RoRFieldTip(const RoRFieldDef &f)
     return f.label + (f.type == 'o' ? QObject::tr(" - letters, several possible:") : QString(":")) + "\n" + f.options.join("\n");
 }
 
+static QString RoRDetacherTip()
+{
+    return QObject::tr("Detacher group: when a beam of group 1, 2, ... breaks, all beams of this group break\n"
+                       "and its wheels come off (Hooks & Ropes > Wheel detacher).\n"
+                       "-1, -2, ...: breaks with the group but does not start it. 0 or empty: no group");
+}
+
 /* Number with at least as many decimals as the old value (min. 3) */
 static QString RoRNumber(double v, const QString &old)
 {
@@ -322,6 +329,15 @@ static const QVector<RoRCreateSpec> &RoRCreateSpecs()
                                        {"right blinker", "r", "-1"}, {"reverse", "R", "0"} };
     for(const QStringList &f : flareTypes)
         add("Lights & Sounds", f.at(0), "flares", 'S', three, "{n1}, {n2}, {n3}, 0.5, 0.5, " + f.at(1) + ", -1, " + f.at(2) + ", {flaresize}", "flare", "Flare type " + f.at(1));
+    //flares2: with an offset in front of the plane; the other types of light
+    const QStringList moreFlares[] = { {"high beam", "h, -1, 0"}, {"fog light", "g, -1, 0"}, {"tail light", "t, -1, 0"}, {"side light", "s, -1, 0"},
+                                       {"user light", "u, 1, 0"}, {"dashboard light", "d, parkingbrake, 0"} };
+    for(const QStringList &f : moreFlares)
+        add("Lights & Sounds", f.at(0), "flares2", 'S', three, "{n1}, {n2}, {n3}, 0.5, 0.5, 0, " + f.at(1) + ", {flaresize}", "flare", "Flare type " + f.at(1).left(1));
+    add("Lights & Sounds", "soft light", "flares3", 'S', three, "{n1}, {n2}, {n3}, 0.5, 0.5, 0, f, -1, 0, {flaresize}", "flare",
+        "flares3: goes on and off slowly, with the values of set_inertia_defaults (Vehicle tab)");
+    add("Lights & Sounds", "material light", "materialflarebindings", 'S', {}, "0, {flarematerial}", "matflare", "A material that glows with a light (number of the light, 0 is the first)");
+    add("Lights & Sounds", "no import", "flaregroups_no_import", 'S', {}, "f", "noimport", "A type of light that does not follow the coupled vehicle");
     add("Lights & Sounds", "beacon", "props", 'S', three, "{n1}, {n2}, {n3}, 0.5, 0.5, 0.1, 0, 0, 0, beacon.mesh tracks/beaconflare 1.0, 0.5, 0.0", "beacon", "Beacon light (special prop), color = last three values");
     add("Lights & Sounds", "exhaust", "exhausts", 'S', {"the reference node", "the direction node"}, "{n1}, {n2}, 1 default", "exhaust", "Exhaust smoke");
     add("Lights & Sounds", "particles", "particles", 'S', {"the source node", "the back node"}, "{n1}, {n2}, tracks/particles/water1", "particles", "Particle emitter");
@@ -334,6 +350,9 @@ static const QVector<RoRCreateSpec> &RoRCreateSpecs()
     add("Hooks & Ropes", "slidenode", "slidenodes", 'L', {"the slide node"}, "{n1}, {sel}", "slide", "Slide node on a rail of the selected nodes (select the rail nodes first)");
     add("Hooks & Ropes", "railgroup", "railgroups", 'L', {}, "{count1}, {sel}", "rail", "Rail group of the selected nodes");
     add("Hooks & Ropes", "lockgroup", "lockgroups", 'L', {}, "{count1}, {sel}", "lock", "Lock group of the selected nodes");
+    add("Hooks & Ropes", "contacter", "contacters", 'P', {}, "{node}", "contacter", "The selected nodes collide with other vehicles");
+    add("Hooks & Ropes", "collision box", "collisionboxes", 'L', {}, "{sel}", "collbox", "The selected nodes get a collision box of their own");
+    add("Hooks & Ropes", "wheel detacher", "wheeldetachers", 'S', {}, "{wheel}, {detacher}", "detach", "The wheel comes off when a beam of the detacher group breaks");
     add("Hooks & Ropes", "fix", "fixes", 'P', {}, "{node}", "fix", "Fix the selected nodes in place");
     //Cameras
     add("Cameras", "camera", "cameras", 'S', {"the center node", "the back node", "the left node"}, "{n1}, {n2}, {n3}", "camera", "Camera reference: center, back, left");
@@ -6433,6 +6452,27 @@ static void RoRValueIssues(const NodeBeam *nb, QVector<RoRIssue> &issues)
             issues.append(issue);
         }
     }
+    //numbers that name a flare, wheel or axle the vehicle does not have
+    for(const RoRSyntax::NumberedRef &ref : RoRSyntax::NumberedRefs())
+    {
+        const int count = RoRSyntax::NumberedLines(info, ref).size();
+        for(int i=0; i<lines.size(); i++)
+        {
+            if(!info.at(i).data || info.at(i).block != ref.section) { continue; }
+            const QStringList a = RoRSyntax::Args(lines.at(i));
+            for(int k : ref.values)
+            {
+                const int n = a.value(k).toInt() - ref.first;
+                if(k >= a.size() || (n >= 0 && n < count) || (ref.section == "transfercase" && k == 1 && n < 0)) { continue; }
+                RoRIssue issue;
+                issue.Severity = 1;
+                issue.Category = "Values";
+                issue.Text = count ? QObject::tr("%1, line %2: there is no number %3 (the vehicle has %4 to %5)").arg(ref.section).arg(i + 1).arg(a.value(k)).arg(ref.first).arg(ref.first + count - 1)
+                                   : QObject::tr("%1, line %2: number %3, but the vehicle has none of them").arg(ref.section).arg(i + 1).arg(a.value(k));
+                issues.append(issue);
+            }
+        }
+    }
 }
 
 static RoRElementKind RoRKindOfSection(const QString &s)
@@ -6818,8 +6858,9 @@ static QVector<QStringList> RoRCreateFields(const QString &tab)
     if(tab == "Hydraulics") return { {"spring", "Spring", "150000"}, {"damp", "Damping", "20000"}, {"short", "Shortbound", "0.3"}, {"long", "Longbound", "0.3"},
                                      {"factor", "Hydro factor", "0.2"}, {"rate", "Command rate", "0.1"}, {"cshort", "Command short", "0.7"}, {"clong", "Command long", "1.3"},
                                      {"keyS", "Key short", "1"}, {"keyL", "Key long", "2"} };
-    if(tab == "Lights & Sounds") return { {"flaresize", "Flare size", "-1"}, {"sound", "Sound", "tracks/default_diesel"} };
-    if(tab == "Hooks & Ropes") return { {"hookrange", "Hook range", "0.4"}, {"tielen", "Tie max length", "1.5"}, {"group", "Ropable group", "-1"} };
+    if(tab == "Lights & Sounds") return { {"flaresize", "Flare size", "-1"}, {"sound", "Sound", "tracks/default_diesel"}, {"flarematerial", "Glowing material", "mymaterial"} };
+    if(tab == "Hooks & Ropes") return { {"hookrange", "Hook range", "0.4"}, {"tielen", "Tie max length", "1.5"}, {"group", "Ropable group", "-1"},
+                                        {"wheel", "Wheel", "0"}, {"detacher", "Detacher group", "1"} };
     if(tab == "Meshes") return { {"mesh", "Mesh", "MESH.mesh"}, {"material", "Material name", "mymaterial"}, {"texture", "Texture", "mytexture.png"} };
     if(tab == "Aircraft" || tab == "Boat") return { {"chord", "Wing chord", "1.0"}, {"airfoil", "Airfoil", "NACA64.1.412.afl"}, {"power", "Power (kW)", "1500"}, {"thrust", "Thrust (kN)", "50"} };
     return {};
@@ -6871,6 +6912,11 @@ static QIcon RoRCreateIcon(const QString &name)
         {"slide", "l 4 26 32 26;l 4 30 32 30;c 16 18 4;l 16 22 16 26"},
         {"rail", "c 5 26 3;c 18 18 3;c 31 10 3;l 8 24 15 20;l 21 16 28 12"},
         {"lock", "r 9 16 18 14;p 13 16 13 11 18 6 23 11 23 16"},
+        {"contacter", "c 12 18 6;c 27 18 3;l 20 12 23 15;l 20 24 23 21;l 19 18 22 18"},
+        {"collbox", "r 7 9 22 18;c 7 9 2;c 29 9 2;c 7 27 2;c 29 27 2"},
+        {"detach", "c 11 20 7;c 11 20 2;l 22 20 32 20;l 27 15 32 20;l 27 25 32 20;l 20 8 23 12"},
+        {"matflare", "r 6 8 12 20;l 22 12 31 9;l 22 18 32 18;l 22 24 31 27"},
+        {"noimport", "c 11 18 5;c 26 18 5;l 16 18 21 18;l 14 10 23 26"},
         {"fix", "c 18 14 4;l 6 30 30 30;l 10 30 14 22;l 26 30 22 22"},
         {"camera", "r 4 11 20 14;p 24 15 32 11 32 25 24 21"},
         {"cinecam", "r 4 11 20 14;p 24 15 32 11 32 25 24 21;c 14 18 3"},
@@ -7504,11 +7550,47 @@ void MainWindow::BuildStructureTab()
             statusBar()->showMessage(tr("%n beam(s) under beam defaults #%1", nullptr, nb->SelectedBeams.size()).arg(b), 6000);
         });
         x += 170 + gap;
+        QFrame *det = new QFrame(tab);
+        det->setObjectName("rorBeamDet");
+        det->setStyleSheet("QFrame#rorBeamDet { border: 1px solid #d0a060; border-radius: 4px; background: #fffaf2; }");
+        det->setGeometry(x, 0, 104, bh);
+        det->setToolTip(RoRDetacherTip());
+        QVBoxLayout *tv = new QVBoxLayout(det);
+        tv->setContentsMargins(5, 2, 5, 3);
+        tv->setSpacing(2);
+        QLabel *tt = new QLabel("<b style='color:#8a4a00'>" + tr("Detacher") + "</b>", det);
+        tt->setStyleSheet("border: none; background: transparent;");
+        tv->addWidget(tt);
+        RoRDetacherSpin = new QSpinBox(det);
+        RoRDetacherSpin->setRange(-999, 999);
+        RoRDetacherSpin->setKeyboardTracking(false);
+        tv->addWidget(RoRDetacherSpin);
+        QPushButton *groupButton = new QPushButton(tr("Select"), det);
+        groupButton->setToolTip(tr("Select all beams of this detacher group"));
+        tv->addWidget(groupButton);
+        QObject::connect(RoRDetacherSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int g)
+        {
+            NodeBeam *nb = CurrentNodeBeam;
+            for(int i : nb->SelectedBeams) if(RoRBeamAttr *a = nb->RoRAttrOf(i, true)) a->Detacher = g;
+            if(!nb->SelectedBeams.isEmpty()) RoRBeamsChanged();
+        });
+        QObject::connect(groupButton, &QPushButton::clicked, this, [this]()
+        {
+            NodeBeam *nb = CurrentNodeBeam;
+            const int g = qAbs(RoRDetacherSpin->value());
+            const QVector<const RoRBeamAttr*> attrs = nb->RoRAttrList();
+            nb->SelectedBeams.clear();
+            for(int i=0; i<attrs.size(); i++) if(g && attrs.at(i) && qAbs(attrs.at(i)->Detacher) == g) nb->SelectedBeams << i;
+            UpdateSelection();
+            RefreshGLViews();
+            statusBar()->showMessage(g ? tr("%n beam(s) in detacher group %1", nullptr, nb->SelectedBeams.size()).arg(g) : tr("Group 0: no detacher group"), 6000);
+        });
+        x += 104 + gap;
         QToolButton *defsButton = new QToolButton;
         defsButton->setIcon(RoRCreateIcon("bdefs"));
         place(defsButton, tr("Defaults"), tr("The set_beam_defaults of the vehicle: values, new, delete"));
         QObject::connect(defsButton, &QToolButton::clicked, this, [this]() { RoRBeamDefaultsDialog(); });
-        RoRBeamTools << opt << defs << defsButton;
+        RoRBeamTools << opt << defs << det << defsButton;
         x = qMax(x, beamngEnd);
         QTimer *poll = new QTimer(this);   //the selection changes in the views: counts follow
         QObject::connect(poll, &QTimer::timeout, this, [this]() { UpdateRoRBeamTools(); });
@@ -8437,7 +8519,17 @@ void MainWindow::UpdateRoRVehicle()
     l = nb->RoRFindDirective("fileformatversion");
     f->addRow(tr("Fileformatversion"), edit(l, "fileformatversion 3", 1, tok(l, 1), true));
     l = sectionLine("help");
-    f->addRow(tr("Help material"), edit(l, QString(), 0, tok(l, 0), false, 200));
+    {
+        QLineEdit *help = edit(l, QString(), 0, tok(l, 0), false, 200);
+        f->addRow(tr("Help material"), help);
+        if(l < 0) QObject::connect(help, &QLineEdit::editingFinished, help, [this, help, refresh]()
+        {
+            const QString t = help->text().trimmed();
+            if(t.isEmpty() || !RoRSyntax::IsValue(t)) { return; }
+            CurrentNodeBeam->RoRInsertLine("help", t);
+            refresh();
+        });
+    }
 
     //Description: the lines between description and end_description
     {
@@ -8493,27 +8585,85 @@ void MainWindow::UpdateRoRVehicle()
     f->addRow(tr("Cargo mass (kg)"), edit(l, QString(), 1, tok(l, 1), true));
     f->addRow(tr("Material"), edit(l, QString(), 2, tok(l, 2), false, 200));
 
-    //Node defaults and masses
-    heading(tr("Node defaults"));
-    f = form();
-    l = nb->RoRFindDirective("set_node_defaults");
-    if(l >= 0)
+    /* Defaults and settings: every line the file has of each, one button to
+       add a missing one. Defaults count for the lines behind them, a new one
+       goes to the top. The fields come from RoRSections.h. */
+    struct Setting { const char *group, *name, *line, *tip; bool section; };
+    static const Setting settings[] = {
+        {QT_TR_NOOP("Defaults"), "set_node_defaults", "set_node_defaults -1, -1, -1, -1", QT_TR_NOOP("Values of the nodes behind it; -1: RoR default"), false},
+        {QT_TR_NOOP("Defaults"), "set_beam_defaults_scale", "set_beam_defaults_scale 1, 1, 1, 1", QT_TR_NOOP("Factors for the values of all beams behind it"), false},
+        {QT_TR_NOOP("Defaults"), "set_inertia_defaults", "set_inertia_defaults 0, 0", QT_TR_NOOP("Soft start and stop of hydros, commands, rotators and flares3 behind it; negative: RoR default"), false},
+        {QT_TR_NOOP("Defaults"), "set_default_minimass", "set_default_minimass 50", QT_TR_NOOP("Minimum mass (kg) of the nodes behind it"), false},
+        {QT_TR_NOOP("Defaults"), "set_managedmaterials_options", "set_managedmaterials_options 0", QT_TR_NOOP("Managed materials behind it are visible from both sides"), false},
+        {QT_TR_NOOP("Masses and collision"), "minimass", "50", QT_TR_NOOP("Minimum mass (kg) of every node"), true},
+        {QT_TR_NOOP("Masses and collision"), "set_collision_range", "set_collision_range 0.02", QT_TR_NOOP("Distance (m) from which nodes and skin triangles collide; RoR default 0.02"), false},
+        {QT_TR_NOOP("Masses and collision"), "submesh_groundmodel", "submesh_groundmodel metal", QT_TR_NOOP("How the skin feels to others: concrete, asphalt, gravel, rock, ice, snow, metal, grass, sand"), false},
+        {QT_TR_NOOP("Skeleton view"), "set_skeleton_settings", "set_skeleton_settings 150, 0.01", QT_TR_NOOP("Skeleton view in the game: distance and thickness of the beams"), false},
+    };
+    QString lastGroup;
+    for(const Setting &set : settings)
     {
-        static const char *names[] = {"Load weight", "Friction", "Volume", "Surface", "Options"};
-        for(int k=0; k<5; k++) f->addRow(tr(names[k]), edit(l, QString(), k + 1, tok(l, k + 1), k < 4));
+        if(lastGroup != set.group) { lastGroup = set.group; heading(tr(set.group)); }
+        const QString name = set.name, line = set.line;
+        const bool section = set.section;
+        const QVector<int> found = section ? nb->RoRSectionLineNumbers(name) : nb->RoRDirectiveLines(name);
+        for(int n=0; n<qMax(1, int(found.size())); n++)
+        {
+            const int at = found.value(n, -1);
+            QHBoxLayout *head = new QHBoxLayout;
+            QLabel *title = new QLabel("<b>" + name + "</b>" + (found.size() > 1 ? tr(" (line %1)").arg(at + 1) : QString()));
+            title->setToolTip(tr(set.tip));
+            head->addWidget(title);
+            QToolButton *button = new QToolButton;
+            button->setText(at < 0 ? tr("+ Add") : QString::fromUtf8("\xC3\x97"));
+            button->setToolTip(at < 0 ? tr(set.tip) : tr("Remove this line (Undo: Ctrl+Z)"));
+            head->addWidget(button);
+            head->addStretch();
+            v->addLayout(head);
+            QObject::connect(button, &QToolButton::clicked, this, [this, at, name, line, section, refresh]()
+            {
+                NodeBeam *nb = CurrentNodeBeam;
+                if(at >= 0) { nb->RoRRemoveLine(at); }
+                else if(section) { nb->RoRInsertLine(name, line); }
+                else { nb->RoRInsertDirective(line, true); }
+                refresh();
+            });
+            if(at < 0) { continue; }
+            QLabel *tip = new QLabel(tr(set.tip));
+            tip->setWordWrap(true);
+            tip->setStyleSheet("color: #555;");
+            v->addWidget(tip);
+            f = form();
+            const RoRSectionDef def = RoRSyntax::Section(name);
+            for(int k=def.first; k<def.fields.size(); k++)
+            {
+                const RoRFieldDef &fd = def.fields.at(k);
+                QLineEdit *le = edit(at, QString(), k, tok(at, k), fd.type == 'n' || fd.type == 'i');
+                le->setPlaceholderText(fd.none);
+                le->setToolTip(RoRFieldTip(fd));
+                f->addRow(tr(fd.label.toUtf8().constData()), le);
+            }
+        }
     }
-    else f->addRow(new QLabel(tr("No set_node_defaults in the file (RoR defaults are used).")));
-    l = sectionLine("minimass");
-    if(l >= 0) f->addRow(tr("minimass (kg)"), edit(l, QString(), 0, tok(l, 0), true));
-    l = nb->RoRFindDirective("set_default_minimass");
-    if(l >= 0) f->addRow(tr("set_default_minimass"), edit(l, QString(), 1, tok(l, 1), true));
 
     //Switches: lines with only a keyword
     heading(tr("Options"));
-    const QStringList flags = {"enable_advanced_deformation", "rescuer", "hideInChooser", "disabledefaultsounds", "slidenode_connect_instantly"};
-    for(const QString &flag : flags)
+    static const char *flags[][2] = {
+        {"enable_advanced_deformation", QT_TR_NOOP("Newer deformation of the beams with set_beam_defaults behind it")},
+        {"rescuer", QT_TR_NOOP("Marks the rescue vehicle")},
+        {"hideInChooser", QT_TR_NOOP("Not shown in the vehicle selection")},
+        {"disabledefaultsounds", QT_TR_NOOP("No built-in sounds, only soundsources")},
+        {"slidenode_connect_instantly", QT_TR_NOOP("Slide nodes are on their rail from the start")},
+        {"forwardcommands", QT_TR_NOOP("Command keys also work on coupled vehicles that have importcommands")},
+        {"importcommands", QT_TR_NOOP("Takes command keys from coupled vehicles that have forwardcommands")},
+        {"lockgroup_default_nolock", QT_TR_NOOP("Hooks grab only nodes of a lockgroup")},
+        {"rollon", QT_TR_NOOP("Other vehicles can drive on it (always on in newer RoR versions)")},
+    };
+    for(const auto &entry : flags)
     {
+        const QString flag = entry[0];
         QCheckBox *cb = new QCheckBox(flag);
+        cb->setToolTip(tr(entry[1]));
         cb->setChecked(nb->RoRFindDirective(flag) >= 0);
         QObject::connect(cb, &QCheckBox::toggled, this, [this, flag, refresh](bool on)
         {
@@ -10680,7 +10830,7 @@ struct ListCol
     QString header;
     int tok;                 //value of the line ('n': number of node tokens from 0)
     int width;
-    char kind;               //'n' nodes, 'e' number, 't' text, 'c' choice (editable), 'r' rest of the line from tok on
+    char kind;               //'n' nodes, 'e' number, 't' text, 'c' choice (editable), 'r' rest of the line from tok on, 'g' detacher_group
     QStringList options;
     QString altSection;      //older section with other positions (turboprops)
     int altTok;
@@ -10696,6 +10846,15 @@ struct ListDef
     QString unit;
     bool (*match)(const QStringList &tok, const QString &section);   //lines of a shared section (flares, props)
 };
+
+/* Position of a column's value in a line of this section (flares3: like flares2) */
+static int ListColTok(const ListCol &col, const QString &section)
+{
+    const bool alt = !col.altSection.isEmpty() && col.altTok >= 0 && (col.altSection == section || (col.altSection == "flares2" && section == "flares3"));
+    return alt ? col.altTok : col.tok;
+}
+/* The templates of "+ Add" (several: separated by |) */
+static QStringList ListSpecNames(const ListDef &d) { return d.spec.split('|', Qt::SkipEmptyParts); }
 
 static const QStringList &ListTabNames()
 {
@@ -10742,35 +10901,37 @@ static const QVector<ListDef> &ListDefs(int which)
         { return ListCol{h, tok, w, 't', {}, alt, altTok, field}; };
         //the rest of the line as one text (options with their own values)
         auto R = [](const QString &h, int tok, int w) { return ListCol{h, tok, w, 'r', {}, "", -1, ""}; };
+        //beams of a detacher group break together
+        const ListCol G = ListCol{"Detacher", -1, 40, 'g', {}, "", -1, ""};
         //flare type: 6th value (flares) or 7th (flares2)
-        auto flareType = [](const QStringList &t, const QString &sec) { const QString v = t.value(sec == "flares2" ? 6 : 5); return v.isEmpty() ? QString("f") : v; };
+        auto flareType = [](const QStringList &t, const QString &sec) { const QString v = t.value(sec == "flares" ? 5 : 6); return v.isEmpty() ? QString("f") : v; };
         static auto flareTypeS = flareType;
         hydraulics = {
             {"shocks", "shocks", "Shocks", "spring", "Suspension", "shocks", {"shocks"},
              C{N(2), E("Spring", 2, 54, "spring"), E("Damping", 3, 46, "damp"), E("Short", 4, 34, "short"), E("Long", 5, 34, "long"),
-               E("Precomp", 6, 34), T("Options", 7, 40)}, -1, "", nullptr},
+               E("Precomp", 6, 34), T("Options", 7, 40), G}, -1, "", nullptr},
             {"shocks2", "shocks2", "Shocks2 (in / out)", "spring2", "Suspension", "shocks2", {"shocks2"},
              C{N(2), E("Spring in", 2, 54, "spring"), E("Damp in", 3, 46, "damp"), E("Spring out", 6, 54), E("Damp out", 7, 46),
-               E("Short", 10, 34, "short"), E("Long", 11, 34, "long"), E("Precomp", 12, 34)}, -1, "", nullptr},
+               E("Short", 10, 34, "short"), E("Long", 11, 34, "long"), E("Precomp", 12, 34), G}, -1, "", nullptr},
             {"shocks3", "shocks3", "Shocks3 (slow / fast)", "spring3", "Suspension", "shocks3", {"shocks3"},
              C{N(2), E("Spring in", 2, 54, "spring"), E("Damp in", 3, 46, "damp"), E("Spring out", 7, 54), E("Damp out", 8, 46),
-               E("Short", 12, 34, "short"), E("Long", 13, 34, "long")}, -1, "", nullptr},
+               E("Short", 12, 34, "short"), E("Long", 13, 34, "long"), G}, -1, "", nullptr},
             {"hydros", "hydros", "Hydros (steering)", "hydro", "Hydraulics", "hydros", {"hydros"},
-             C{N(2), E("Factor", 2, 50, "factor"), T("Options", 3, 40)}, -1, "", nullptr},
+             C{N(2), E("Factor", 2, 50, "factor"), T("Options", 3, 40), G}, -1, "", nullptr},
             {"commands", "commands2", "Commands", "command", "Hydraulics", "commands2", {"commands2", "commands"},
              C{N(2), E("Rate short", 2, 40, "rate", "commands", 2), E("Rate long", 3, 40, "", "commands", 2),
                E("Short", 4, 34, "cshort", "commands", 3), E("Long", 5, 34, "clong", "commands", 4),
-               E("Key short", 6, 30, "keyS", "commands", 5), E("Key long", 7, 30, "keyL", "commands", 6), T("Options", 8, 40, "", "commands", 7)}, -1, "", nullptr},
+               E("Key short", 6, 30, "keyS", "commands", 5), E("Key long", 7, 30, "keyL", "commands", 6), T("Options", 8, 40, "", "commands", 7), G}, -1, "", nullptr},
             {"animators", "animators", "Animators", "anim", "Hydraulics", "animators", {"animators"},
-             C{N(2), E("Factor", 2, 50), R("Options", 3, 130)}, -1, "", nullptr},
+             C{N(2), E("Factor", 2, 50), R("Options", 3, 130), G}, -1, "", nullptr},
             {"rotators", "rotators", "Rotators", "rotator", "Other", "rotators", {"rotators", "rotators2"},
              C{N(10), E("Rate", 10, 40, "rate"), E("Key left", 11, 30, "keyS"), E("Key right", 12, 30, "keyL")}, -1, "", nullptr},
             {"triggers", "triggers", "Triggers", "trigger", "Other", "triggers", {"triggers"},
-             C{N(2), E("Contract", 2, 40), E("Expand", 3, 40), E("Key short", 4, 30, "keyS"), E("Key long", 5, 30, "keyL"), T("Options", 6, 40)}, -1, "", nullptr},
+             C{N(2), E("Contract", 2, 40), E("Expand", 3, 40), E("Key short", 4, 30, "keyS"), E("Key long", 5, 30, "keyL"), T("Options", 6, 40), G}, -1, "", nullptr},
         };
         auto light = [&](const QString &key, const QString &label, const QString &title, const QString &spec, bool (*m)(const QStringList &, const QString &))
         {
-            return ListDef{key, label, title, "flare", "Lights", spec, {"flares", "flares2"},
+            return ListDef{key, label, title, "flare", "Lights", spec, {"flares", "flares2", "flares3"},
                            C{N(3), E("Offset X", 3, 40), E("Offset Y", 4, 40), E("Size", 8, 34, "flaresize", "flares2", 9),
                              T("Material", 9, 90, "", "flares2", 10)}, -1, "", m};
         };
@@ -10780,9 +10941,15 @@ static const QVector<ListDef> &ListDefs(int which)
             light("blinkl", "Left blinker", "Left blinkers", "left blinker", [](const QStringList &t, const QString &s) { return flareTypeS(t, s) == "l"; }),
             light("blinkr", "Right blinker", "Right blinkers", "right blinker", [](const QStringList &t, const QString &s) { return flareTypeS(t, s) == "r"; }),
             light("reverse", "Reverse", "Reverse lights", "reverse", [](const QStringList &t, const QString &s) { return flareTypeS(t, s) == "R"; }),
-            {"otherlights", "Other lights", "Other lights (user, ...)", "flare", "Lights", "", {"flares", "flares2"},
-             C{N(3), T("Type", 5, 30, "", "flares2", 6), E("Control", 6, 30, "", "flares2", 7), E("Size", 8, 34, "", "flares2", 9)}, -1, "",
+            {"otherlights", "Other lights", "Other lights (high beam, fog, tail, side, user, dashboard)", "flare", "Lights",
+             "high beam|fog light|tail light|side light|user light|dashboard light|soft light", {"flares", "flares2", "flares3"},
+             C{N(3), ListCol{"Type", 5, 110, 'c', RoRSyntax::Choice::Flare(), "flares2", 6, ""}, T("Number / link", 6, 70, "", "flares2", 7),
+               E("Size", 8, 34, "", "flares2", 9)}, -1, "",
              [](const QStringList &t, const QString &s) { const QString v = flareTypeS(t, s); return v != "f" && v != "b" && v != "l" && v != "r" && v != "R"; }},
+            {"materialflares", "Glow material", "Materials that glow with a light", "matflare", "Lights", "material light", {"materialflarebindings"},
+             C{E("Light (from 0)", 0, 60), T("Material", 1, 150)}, -1, "", nullptr},
+            {"noimport", "Own lights", "Lights that do not follow the coupled vehicle", "noimport", "Lights", "no import", {"flaregroups_no_import"},
+             C{ListCol{"Type", 0, 110, 'c', RoRSyntax::Choice::Flare(), "", -1, ""}, E("User light", 1, 50)}, -1, "", nullptr},
             {"beacon", "Beacon", "Beacons (props)", "beacon", "Lights", "beacon", {"props"},
              C{N(3), E("Offset X", 3, 40), E("Offset Y", 4, 40), E("Offset Z", 5, 40)}, -1, "",
              [](const QStringList &t, const QString &) { return t.value(9).toLower().startsWith("beacon"); }},
@@ -10796,13 +10963,17 @@ static const QVector<ListDef> &ListDefs(int which)
         hooks = {
             {"hooks", "Hook", "Hooks", "hook", "Pulling", "hook", {"hooks"}, C{N(1), R("Options", 1, 170)}, -1, "", nullptr},
             {"ties", "Tie", "Ties", "tie", "Pulling", "tie", {"ties"},
-             C{N(1), E("Max length", 1, 40, "tielen"), E("Rate", 2, 36), E("Short", 3, 34), E("Long", 4, 34), E("Group", 7, 30)}, -1, "", nullptr},
-            {"ropes", "Rope", "Ropes", "rope", "Pulling", "rope", {"ropes"}, C{N(2), T("Options", 2, 40)}, -1, "", nullptr},
+             C{N(1), E("Max length", 1, 40, "tielen"), E("Rate", 2, 36), E("Short", 3, 34), E("Long", 4, 34), E("Group", 7, 30), G}, -1, "", nullptr},
+            {"ropes", "Rope", "Ropes", "rope", "Pulling", "rope", {"ropes"}, C{N(2), T("Options", 2, 40), G}, -1, "", nullptr},
             {"ropables", "Ropable", "Ropables", "ropable", "Pulling", "ropable", {"ropables"}, C{N(1), E("Group", 1, 30, "group"), E("Multi lock", 2, 30)}, -1, "", nullptr},
             {"slidenodes", "Slide node", "Slide nodes", "slide", "Guiding", "slidenode", {"slidenodes"}, C{N(1)}, -1, "", nullptr},
             {"railgroups", "Rail group", "Rail groups", "rail", "Guiding", "railgroup", {"railgroups"}, C{N(60, 1), T("ID", 0, 40)}, -1, "", nullptr},
             {"lockgroups", "Lock group", "Lock groups", "lock", "Other", "lockgroup", {"lockgroups"}, C{N(60, 1), T("ID", 0, 40)}, -1, "", nullptr},
             {"fixes", "Fix", "Fixed nodes", "fix", "Other", "fix", {"fixes"}, C{N(1)}, -1, "", nullptr},
+            {"contacters", "Contacter", "Contacters (nodes that collide)", "contacter", "Collision", "contacter", {"contacters"}, C{N(1)}, -1, "", nullptr},
+            {"collisionboxes", "Collision box", "Collision boxes", "collbox", "Collision", "collision box", {"collisionboxes"}, C{N(200)}, -1, "", nullptr},
+            {"wheeldetachers", "Wheel detacher", "Wheels that come off", "detach", "Breaking", "wheel detacher", {"wheeldetachers"},
+             C{E("Wheel (from 0)", 0, 60), E("Detacher group", 1, 60)}, -1, "", nullptr},
         };
         cameras = {
             {"cameras", "Camera", "Cameras (center, back, left)", "camera", "Vehicle", "camera", {"cameras"}, C{N(3)}, -1, "", nullptr},
@@ -10956,7 +11127,11 @@ QWidget *MainWindow::BuildListTopPage(int which)
         b->setIcon(RoRCreateIcon(d.icon));
         b->setIconSize(QSize(30, 30));
         b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-        b->setFixedSize(104, 74);
+        //many types: the buttons get narrower instead of covering each other
+        b->setFixedHeight(74);
+        b->setMinimumWidth(66);
+        b->setMaximumWidth(104);
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         b->setContextMenuPolicy(Qt::CustomContextMenu);
         groupButtons->addWidget(b);
         buttons.append(qMakePair(b, d.key));
@@ -10967,15 +11142,15 @@ QWidget *MainWindow::BuildListTopPage(int which)
             const ListDef &d = ListDefOf(which, key);
             const bool present = d.key == "buoyancy" ? BuoyantTriangles(CurrentNodeBeam) > 0 : !ListLines(CurrentNodeBeam, d).isEmpty();
             ShowListBlock(which, key);
-            //missing: start adding it (pick the nodes in the 3D view)
-            if(!present && !d.spec.isEmpty()) StartRoRCreate(ListSpecIndex(tab, d.spec));
+            //missing: start adding it (pick the nodes in the 3D view); several kinds: choose one in the block
+            if(!present && ListSpecNames(d).size() == 1) StartRoRCreate(ListSpecIndex(tab, d.spec));
         });
         QObject::connect(b, &QToolButton::customContextMenuRequested, this, [this, b, which, key, tab](const QPoint &pos)
         {
             const ListDef &d = ListDefOf(which, key);
             QMenu menu(this);
             QAction *show = menu.addAction(tr("Show in the panel"));
-            QAction *add = d.spec.isEmpty() ? nullptr : menu.addAction(tr("Add one (pick the nodes)"));
+            QAction *add = ListSpecNames(d).size() != 1 ? nullptr : menu.addAction(tr("Add one (pick the nodes)"));
             QAction *remove = d.spec.isEmpty() ? nullptr : menu.addAction(tr("Remove all"));
             if(remove) remove->setEnabled(!ListLines(CurrentNodeBeam, d).isEmpty());
             QAction *chosen = menu.exec(b->mapToGlobal(pos));
@@ -10997,8 +11172,9 @@ QWidget *MainWindow::BuildListTopPage(int which)
                                    "<b style='color:#2f7fc1'>+</b> grey: missing - click starts picking the nodes<br>"
                                    "Click: the block in the panel on the left, right click: more"));
     legend->setStyleSheet("color: #555;");
-    row->addWidget(legend);
-    row->addStretch();
+    legend->setMinimumWidth(0);
+    legend->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    row->addWidget(legend, 1);
     RoRDisplayRefresh.append([this, which, buttons]()
     {
         NodeBeam *nb = CurrentNodeBeam;
@@ -11021,7 +11197,7 @@ QWidget *MainWindow::BuildListTopPage(int which)
                 for(const auto &l : lines)
                 {
                     int tok = d.valueTok;
-                    for(const ListCol &c : d.cols) if(c.tok == d.valueTok && c.altSection == l.second && c.altTok >= 0) tok = c.altTok;
+                    for(const ListCol &c : d.cols) if(d.valueTok >= 0 && c.kind != 'n' && c.tok == d.valueTok) tok = ListColTok(c, l.second);
                     if(tok >= 0) values << RoRTokenize(nb->RoRLine(l.first)).tok.value(tok);
                 }
                 values.removeDuplicates();
@@ -11030,7 +11206,6 @@ QWidget *MainWindow::BuildListTopPage(int which)
                 else value = QString::number(count);
             }
             const bool present = count > 0;
-            if(d.key == "otherlights") p.first->setVisible(present);   //cannot be added here
             p.first->setText(tr(d.label.toUtf8().constData()) + "\n" + (present ? value.trimmed() : QString("+ ") + tr("add")));
             p.first->setStyleSheet(present ? "QToolButton { border: 2px solid #2f7fc1; background: #dbe9f6; color: #1d1d1d; border-radius: 4px; }"
                                            : "QToolButton { border: 1px solid #cdcdcd; background: #fafafa; color: #666; border-radius: 4px; }"
@@ -11211,22 +11386,33 @@ void MainWindow::UpdateListPanel(int which)
                                     .arg(tok.mid(nodeFirst, col.tok).join(", ")).arg(line + 1));
                     continue;
                 }
-                const int k = (!col.altSection.isEmpty() && col.altSection == sec && col.altTok >= 0) ? col.altTok : col.tok;
+                const int k = ListColTok(col, sec);
+                const bool group = col.kind == 'g';
                 const bool rest = col.kind == 'r';
-                const QString value = rest ? RoRRest(RoRTokenize(nb->RoRLine(line)), k) : tok.value(k);
+                const int detacher = group ? nb->RoRLineDetacher(line) : 0;
+                const QString value = group ? (detacher ? QString::number(detacher) : QString()) : rest ? RoRRest(RoRTokenize(nb->RoRLine(line)), k) : tok.value(k);
                 if(!col.field.isEmpty() && !value.isEmpty()) newValues << qMakePair(col.field, value);
-                auto store = [this, line, k, value, rest, refresh](const QString &text) -> bool
+                auto store = [this, line, k, value, rest, group, refresh](const QString &text) -> bool
                 {
                     const QString t = text.trimmed();
                     if(t == value) return true;
+                    if(group)
+                    {
+                        bool ok = true;
+                        const int g = t.isEmpty() ? 0 : t.toInt(&ok);
+                        if(!ok) { ui->statusBar->showMessage(tr("'%1': a detacher group is a whole number").arg(t), 8000); return false; }
+                        CurrentNodeBeam->RoRSetLineDetacher(line, g);
+                        refresh();
+                        return true;
+                    }
                     const QString why = rest ? RoRChangeRest(CurrentNodeBeam, line, k, t) : RoRChangeValue(CurrentNodeBeam, line, k, t);
                     if(!why.isEmpty()) { ui->statusBar->showMessage(tr("'%1': %2").arg(t, why), 8000); return false; }
                     refresh();
                     return true;
                 };
                 const RoRSectionDef def = RoRSyntax::Section(RoRLineSection(nb, line), tok);
-                const QString fieldTip = rest ? def.restLabel + ":\n" + def.words.join(", ")
-                                              : (k < def.fields.size() ? RoRFieldTip(def.fields.at(k)) : QString());
+                const QString fieldTip = group ? RoRDetacherTip() : rest ? def.restLabel + ":\n" + def.words.join(", ")
+                                              : (k >= 0 && k < def.fields.size() ? RoRFieldTip(def.fields.at(k)) : QString());
                 if(col.kind == 'c')
                 {
                     struct NoWheelCombo : public QComboBox { void wheelEvent(QWheelEvent *ev) override { ev->ignore(); } };
@@ -11303,26 +11489,27 @@ void MainWindow::UpdateListPanel(int which)
         }
         g->setColumnStretch(d.cols.size() + 3, 1);
         bl->addLayout(g);
-        if(d.spec.isEmpty() || ListSpecIndex(tab, d.spec) < 0)   //no way to add it here (other lights)
-        {
-            g->setColumnStretch(d.cols.size() + 3, 1);
-            v->addWidget(box);
-            continue;
-        }
-        QHBoxLayout *ab = new QHBoxLayout;
-        const RoRCreateSpec spec = RoRCreateSpecs().value(ListSpecIndex(tab, d.spec));
-        QPushButton *add = new QPushButton(spec.steps.isEmpty() ? tr("+ Add") : spec.steps.size() == 1 ? tr("+ Add (pick 1 node)")
-                                                                : tr("+ Add (pick %1 nodes)").arg(spec.steps.size()));
-        add->setToolTip(spec.tip + (spec.steps.isEmpty() ? QString() : "\n" + tr("Click: %1").arg(spec.steps.join(", "))));
-        ab->addWidget(add);
-        ab->addStretch();
-        bl->addLayout(ab);
+        const QStringList specs = ListSpecNames(d);
         const QString key = d.key;
-        QObject::connect(add, &QPushButton::clicked, this, [this, which, key, tab]()
+        QGridLayout *ab = new QGridLayout;
+        ab->setSpacing(4);
+        for(int n=0; n<specs.size(); n++)
         {
-            ListHighlight[which] = key;
-            StartRoRCreate(ListSpecIndex(tab, ListDefOf(which, key).spec));
-        });
+            const int index = ListSpecIndex(tab, specs.at(n));
+            if(index < 0) { continue; }
+            const RoRCreateSpec spec = RoRCreateSpecs().value(index);
+            QPushButton *add = new QPushButton(specs.size() > 1 ? "+ " + tr(spec.label.toUtf8().constData()) : spec.steps.isEmpty() ? tr("+ Add") : spec.steps.size() == 1 ? tr("+ Add (pick 1 node)")
+                                                                    : tr("+ Add (pick %1 nodes)").arg(spec.steps.size()));
+            add->setToolTip(spec.tip + (spec.steps.isEmpty() ? QString() : "\n" + tr("Click: %1").arg(spec.steps.join(", "))));
+            ab->addWidget(add, n/4, n%4);
+            QObject::connect(add, &QPushButton::clicked, this, [this, which, key, index]()
+            {
+                ListHighlight[which] = key;
+                StartRoRCreate(index);
+            });
+        }
+        ab->setColumnStretch(4, 1);
+        bl->addLayout(ab);
         v->addWidget(box);
     }
     if(!shownBlocks)
@@ -12587,9 +12774,11 @@ void MainWindow::UpdateRoRBeamTools(bool force)
     int count[4] = {0, 0, 0, 0}, sel = 0;
     QString limit;
     bool sameLimit = true, anyS = false;
+    int detacher = 0;
     for(int i : nb->SelectedBeams)
     {
         if(i < 0 || i >= attrs.size()) continue;
+        if(!sel) detacher = attrs.at(i) ? attrs.at(i)->Detacher : 0;
         sel++;
         const QStringList f = attrs.at(i) ? RoRBeamFields(attrs.at(i)->Props) : QStringList();
         const QString o = f.isEmpty() ? QString() : f.first();
@@ -12606,7 +12795,7 @@ void MainWindow::UpdateRoRBeamTools(bool force)
     }
     QString defs;
     for(const RoRBeamDefaults &d : nb->RoRExtra.Info.BeamDefaults) defs += d.Args + (d.Deleted ? "x" : "") + "|";
-    const QString sig = QString("%1;%2,%3,%4,%5;%6;%7;%8").arg(sel).arg(count[0]).arg(count[1]).arg(count[2]).arg(count[3]).arg(limit).arg(defs).arg(nb->RoRNewBeamBlock);
+    const QString sig = QString("%1;%2,%3,%4,%5;%6;%7;%8").arg(sel).arg(count[0]).arg(count[1]).arg(count[2]).arg(count[3]).arg(limit).arg(defs).arg(nb->RoRNewBeamBlock) + QString(";%1").arg(detacher);
     if(!force && sig == RoRBeamToolsSig) return;
     RoRBeamToolsSig = sig;
     RoRBeamOptTitle->setText("<b style='color:#8a4a00'>" + tr("Options") + "</b> <span style='color:#666'>" +
@@ -12623,6 +12812,10 @@ void MainWindow::UpdateRoRBeamTools(bool force)
         const QSignalBlocker block(RoRSupportLimit);
         RoRSupportLimit->setEnabled(anyS);
         RoRSupportLimit->setValue(anyS && sameLimit ? limit.toDouble() : 0.0);
+    }
+    {
+        const QSignalBlocker block(RoRDetacherSpin);
+        if(sel) RoRDetacherSpin->setValue(detacher);      //of the first one; without a selection it stays for "Select group"
     }
     const QSignalBlocker block(RoRBeamDefCombo);
     RoRBeamDefCombo->clear();

@@ -96,6 +96,7 @@ struct Beam
     bool HasBeamDefs = false;
     bool draw = false;
     int RoRBlock = -1;      //set_beam_defaults block for AddBeamT (-1: the one for new beams)
+    int RoRDetacher = 0;    //detacher_group
 
     //Comments for JBEAM file, comment will be in file
     //before this node
@@ -241,6 +242,7 @@ struct RoRBeamAttr
 {
     QString Props;                       //fields after the nodes: options, extension break limit
     int Block = 0;                       //set_beam_defaults block (RoRInfo::BeamDefaults)
+    int Detacher = 0;                    //detacher_group: beams that break together (0: none)
 };
 inline QString RoRBeamKey(const QString &a, const QString &b) { return a < b ? a + "\n" + b : b + "\n" + a; }
 
@@ -541,6 +543,7 @@ public:
     int CurrentRoRLine = -1;
     bool ParsingStructure = true;
     int RoRParseBlock = 0;               //set_beam_defaults block of the beams being read
+    int RoRParseDetacher = 0;            //detacher_group of the beams being read
     int RoRNewBeamBlock = 0;             //block of beams added in the editor
     int RoRBeamBlock(int block) const;   //a block that exists (deleted ones: the one before)
     RoRBeamAttr *RoRAttrOf(int beam, bool create = false);   //RoR fields of a beam (nullptr: none, e.g. typed in the text)
@@ -556,6 +559,9 @@ public:
     QString RoRLine(int line) const;
     bool RoRReplaceLine(int line, const QString &text, bool reparse = true);
     int RoRInsertLine(const QString &section, const QString &text, bool reparse = true);
+    int RoRLineDetacher(int line) const;                 //detacher_group a line is in (0: none)
+    void RoRSetLineDetacher(int line, int group);
+    QVector<int> RoRDirectiveLines(const QString &keyword) const;
     /* Lines like "guid ...", "AntiLockBrakes ...", "rescuer": first line with
        this first word (any letter case), -1 if none */
     int RoRFindDirective(const QString &keyword) const;

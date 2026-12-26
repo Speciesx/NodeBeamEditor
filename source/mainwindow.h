@@ -470,6 +470,7 @@ private:
     QLabel *RoRBeamOptTitle = nullptr;
     class QDoubleSpinBox *RoRSupportLimit = nullptr;
     class QComboBox *RoRBeamDefCombo = nullptr;
+    class QSpinBox *RoRDetacherSpin = nullptr;
     QString RoRBeamToolsSig;
     void UpdateRoRBeamTools(bool force = false);
     void ApplyRoRBeamChip(int chip);
