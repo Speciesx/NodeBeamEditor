@@ -27,6 +27,7 @@ struct RoRSectionDef
     QString restLabel;
     QStringList words;            //rest w: "name", "name: n" (number), "name: i" (whole number), "name# " (1-9 behind it)
     int first = 0;                //directives: 1, value 0 is the keyword itself
+    bool complete = false;        //RoR's own values for missing ones are no use: always write all fields
     bool known() const { return !fields.isEmpty() || rest != 0; }
 };
 
@@ -56,6 +57,7 @@ namespace Choice
 {
     inline QStringList Bool() { return {"true", "false"}; }
     inline QStringList ZeroOne() { return {"0 - no", "1 - yes"}; }
+    inline QStringList TurboVersion() { return {"1 - extra torque", "2 - boost pressure"}; }
     inline QStringList EngineType() { return {"t - truck", "c - car", "e - electric"}; }
     inline QStringList Side() { return {"l - left", "r - right"}; }
     inline QStringList Braking() { return {"0 - none", "1 - braked", "2 - braked, left steering brake", "3 - braked, right steering brake", "4 - braked, not by the parking brake"}; }
@@ -213,9 +215,20 @@ inline RoRSectionDef Section(const QString &s, const QStringList &a = QStringLis
     }
     else if(s == "engturbo")
     {
-        F("Version", 'i', "Turbo"); F("Inertia factor", 'n', "Turbo"); F("Turbos", 'i', "Turbo");
-        for(int i=1; i<=11; i++) { F(QString("Parameter %1").arg(i), 'n', "Turbo"); }
+        F("Version", 'e', "Turbo", QString(), Choice::TurboVersion());
+        F("Inertia factor", 'n', "Turbo"); F("Turbos", 'i', "Turbo");
         d.needed = 4;
+        //RoR: 1 adds torque, every other number is version 2
+        if(a.value(0, "1") == "1") { F("Extra torque", 'n', "Turbo"); F("From rpm", 'n', "Turbo", "0"); }
+        else
+        {
+            F("Max. boost", 'n', "Turbo"); F("From rpm", 'n', "Turbo", "0");
+            F("Blow-off valve", 'e', "Blow-off valve", "0", Choice::ZeroOne()); F("Opens from", 'n', "Blow-off valve", "11");
+            F("Wastegate", 'e', "Wastegate", "0", Choice::ZeroOne()); F("Limits at", 'n', "Wastegate", "20"); F("Threshold", 'n', "Wastegate", "0.02");
+            F("Anti-lag", 'e', "Anti-lag", "0", Choice::ZeroOne()); F("Chance (0-1)", 'n', "Anti-lag", "0.9975");
+            F("Min. rpm", 'n', "Anti-lag", "3000"); F("Power factor", 'n', "Anti-lag", "170");
+            d.complete = true;
+        }
     }
     else if(s == "torquecurve")
     {
@@ -242,7 +255,7 @@ inline RoRSectionDef Section(const QString &s, const QStringList &a = QStringLis
         d.needed = 3; d.rest = 'w'; d.restLabel = "Mode";
         d.words = QStringList{"mode"};     //own rules, see ModeProblem
     }
-    else if(s == "cruisecontrol") { d.first = 1; F("Keyword", 's', ""); F("Min. speed", 'n', D); F("Auto brake", 'e', D, QString(), Choice::ZeroOne()); d.needed = 3; }
+    else if(s == "cruisecontrol") { d.first = 1; F("Keyword", 's', ""); F("Min. speed (m/s)", 'n', D); F("Auto brake", 'e', D, QString(), Choice::ZeroOne()); d.needed = 3; }
     else if(s == "speedlimiter") { d.first = 1; F("Keyword", 's', ""); F("Max. speed (m/s)", 'n', D); d.needed = 2; }
     /* ---- Lights, props, sounds ---- */
     else if(s == "flares" || s == "flares2" || s == "flares3")
@@ -576,7 +589,17 @@ inline QVector<RoRLineProblem> LineProblems(const QString &section, const QStrin
         if(o.contains('c') + o.contains('p') + o.contains('o') > 1)
         { add(section == "commands" ? 7 : 8, "Options", o, QStringLiteral("c, p and o exclude each other, RoR takes the first one")); }
     }
-    if(section == "engturbo" && a.value(2).toInt() > 4) { add(2, "Turbos", a.value(2), QStringLiteral("RoR takes 4 at most")); }
+    if(section == "engturbo")
+    {
+        if(a.value(2).toInt() > 4) { add(2, "Turbos", a.value(2), QStringLiteral("RoR takes 4 at most")); }
+        if(a.value(2).toInt() < 1) { add(2, "Turbos", a.value(2), QStringLiteral("without a turbo there is no extra power")); }
+        if(a.value(0) != "1")
+        {
+            //RoR has no usable values of its own for these
+            if(a.value(5).toDouble() == 1.0 && a.size() < 7) { add(5, "Blow-off valve", a.value(5), QStringLiteral("it never opens without its pressure (next value)")); }
+            if(a.value(7).toDouble() == 1.0 && a.size() < 10) { add(7, "Wastegate", a.value(7), QStringLiteral("the turbo gives no boost without its pressure and threshold (next two values)")); }
+        }
+    }
     if(section == "soundsources2" && a.value(1).toInt() < -2) { add(1, "Mode", a.value(1), QStringLiteral("RoR knows -2, -1 and cinecam numbers")); }
     if(d.rest)
     {

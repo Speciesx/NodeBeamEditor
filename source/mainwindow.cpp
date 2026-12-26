@@ -166,6 +166,11 @@ static QString RoRLineRefused(const QString &section, const QString &before, RoR
 {
     const QString missing = RoRSyntax::FillGaps(section, t.tok);
     if(!missing.isEmpty()) { return QObject::tr("fill in \"%1\" first, RoR has no empty values").arg(missing); }
+    const RoRSectionDef d = RoRSyntax::Section(section, t.tok);
+    if(d.complete && t.tok.size() >= d.needed)
+    {
+        for(int k=t.tok.size(); k<d.fields.size(); k++) { RoRSetToken(t, k, d.fields.at(k).none); }
+    }
     RoRCommas(section, t);
     return RoRSyntax::NewProblems(section, before, RoRJoin(t)).join("; ");
 }
@@ -217,11 +222,32 @@ static QString RoRChangeRest(NodeBeam *nb, int line, int from, const QString &te
 }
 
 /* The same for a value on its own, before a line exists */
-static QString RoRValueProblem(const QString &section, int k, const QString &value)
+static QString RoRValueProblem(const QString &section, int k, const QString &value, const QStringList &line = QStringList())
 {
-    const RoRSectionDef d = RoRSyntax::Section(section);
+    const RoRSectionDef d = RoRSyntax::Section(section, line);
     if(k >= 0 && k < d.fields.size()) { return RoRSyntax::ValueProblem(d.fields.at(k), value); }
     return RoRSyntax::IsValue(value) ? QString() : QObject::tr("blanks or , : | ; split it into several values");
+}
+
+/* The other version of an engturbo line: 1 adds a torque, 2 has a boost
+   pressure that gives 6.8 % of the engine torque per PSI and turbo. The
+   fourth value is converted so that the turbo stays as strong. */
+static const double RoRTorquePerPSI = 0.068;
+static QString RoRTurboVersion(const QString &line, const QString &version, double engineTorque)
+{
+    RoRTokenLine t = RoRTokenize(line);
+    const bool boost = version != "1";
+    if(t.tok.size() < 4 || (t.tok.at(0) != "1") == boost) { return line; }
+    const double value = t.tok.at(3).toDouble();
+    const double perPSI = engineTorque * RoRTorquePerPSI * qBound(1, t.tok.at(2).toInt(), 4);
+    const double other = perPSI <= 0.0 ? (boost ? 20.0 : 400.0) : boost ? value / perPSI : value * perPSI;
+    //what follows the rpm exists in version 2 only
+    while(t.tok.size() > 5) { t.tok.removeLast(); t.sep.removeLast(); }
+    t.sep.last() = t.comment.isEmpty() ? QString() : QString(" ");
+    t.tok[0] = version;
+    t.tok[3] = boost ? QString::number(qMax(0.1, other), 'f', 1) : QString::number(qRound(other));
+    RoRLineRefused("engturbo", line, t);     //writes all values of version 2
+    return RoRJoin(t);
 }
 
 /* What the differential letters d(...) mean, in the order RoR switches
@@ -5432,7 +5458,8 @@ void MainWindow::UpdateRoREngine()
             if(text == value) return;
             NodeBeam *nb = CurrentNodeBeam;
             const DrivetrainDef &d = DrivetrainDefOf(key);
-            const QString why = RoRValueProblem(d.name, k, text);
+            const int now = DrivetrainLine(nb, d);
+            const QString why = RoRValueProblem(d.name, k, text, now >= 0 ? RoRTokenize(nb->RoRLine(now)).tok : QStringList());
             if(text.isEmpty() || !why.isEmpty())
             {
                 if(!why.isEmpty()) { ui->statusBar->showMessage(tr("'%1': %2").arg(text, why), 8000); }
@@ -5478,12 +5505,12 @@ void MainWindow::UpdateRoREngine()
         }
         c->setMaximumWidth(150);
         f->addRow(tr(label.toUtf8().constData()), c);
-        auto apply = [this, c, key, k, value, modeKey, refresh]()
+        auto apply = [this, c, key, k, value, modeKey, tok, refresh]()
         {
             const QString text = modeKey ? c->currentText().trimmed() : c->currentText().section(' ', 0, 0).trimmed();
             if(text.isEmpty() || text == value) return;
             //mode: combinations like ON&NODASH; otherwise one of the list
-            const QString why = modeKey ? QString() : RoRValueProblem(DrivetrainDefOf(key).name, k, text);
+            const QString why = modeKey ? QString() : RoRValueProblem(DrivetrainDefOf(key).name, k, text, tok);
             if(!why.isEmpty()) { ui->statusBar->showMessage(tr("'%1': %2").arg(text, why), 8000); return; }
             NodeBeam *nb = CurrentNodeBeam;
             const DrivetrainDef &d = DrivetrainDefOf(key);
@@ -5712,11 +5739,69 @@ void MainWindow::UpdateRoREngine()
     /* ---- Turbo ---- */
     {
         QFormLayout *f = block("engturbo");
-        field(f, "engturbo", "Version", 0, QString(), true, "1");
+        const DrivetrainDef &d = DrivetrainDefOf("engturbo");
+        const int line = DrivetrainLine(nb, d);
+        const QStringList t = line >= 0 ? RoRTokenize(nb->RoRLine(line)).tok : QStringList();
+        const bool boost = line >= 0 && t.value(0) != "1";
+        const int engine = DrivetrainLine(nb, DrivetrainDefOf("engine"));
+        const double engineTorque = engine >= 0 ? RoRTokenize(nb->RoRLine(engine)).tok.value(2).toDouble() : 0.0;
+        //the version decides what the other values mean: they are converted
+        struct NoWheelCombo : public QComboBox { void wheelEvent(QWheelEvent *ev) override { ev->ignore(); } };
+        QComboBox *version = new NoWheelCombo;
+        if(line < 0) { version->addItem(QString()); }
+        version->addItems(RoRSyntax::Choice::TurboVersion());
+        version->setCurrentIndex(line < 0 ? 0 : (boost ? 1 : 0));
+        version->setMaximumWidth(170);
+        version->setToolTip(tr("1: the turbo adds a fixed torque\n2: boost pressure, with blow-off valve, wastegate and anti-lag"));
+        f->addRow(tr("Version"), version);
+        QObject::connect(version, QOverload<int>::of(&QComboBox::activated), version, [this, version, line, engineTorque, refresh]()
+        {
+            const QString v = version->currentText().section(' ', 0, 0);
+            if(v.isEmpty()) { return; }
+            NodeBeam *nb = CurrentNodeBeam;
+            int at = line;
+            if(at < 0)
+            {
+                QString why;
+                at = DrivetrainInsert(nb, DrivetrainDefOf("engturbo"), &why);
+                if(at < 0) { ui->statusBar->showMessage(why, 8000); return; }
+            }
+            const QString old = nb->RoRLine(at), now = RoRTurboVersion(old, v, engineTorque);
+            if(now == old && line >= 0) { return; }
+            if(now != old) { nb->RoRReplaceLine(at, now); }
+            DrivetrainHighlight = "engturbo";
+            refresh();
+        });
         field(f, "engturbo", "Inertia factor", 1, QString(), true, "0.2");
         field(f, "engturbo", "Turbos", 2, QString(), true, "1");
-        field(f, "engturbo", "Extra torque", 3, "Nm", true, "0");
+        if(!boost) { field(f, "engturbo", "Extra torque", 3, "Nm", true, "0"); }
+        else { field(f, "engturbo", "Max. boost", 3, "PSI", true, "20"); }
         field(f, "engturbo", "From rpm", 4, "rpm", true, "0");
+        if(boost)
+        {
+            const bool bov = t.value(5).toDouble() == 1.0, gate = t.value(7).toDouble() == 1.0, lag = t.value(10).toDouble() == 1.0;
+            const QStringList onOff = RoRSyntax::Choice::ZeroOne();
+            //values of a part that is switched off do nothing in RoR
+            auto part = [&](const QString &label, int k, const QString &unit, bool on, const QString &tip)
+            {
+                QLineEdit *le = field(f, "engturbo", label, k, unit, true, QString());
+                le->setEnabled(on);
+                le->setToolTip(on ? tip : tr("Switched off"));
+            };
+            choice(f, "engturbo", "Blow-off valve", 5, onOff, false);
+            part("   Opens from", 6, "PSI", bov, tr("Boost at which the valve opens when the throttle is released"));
+            choice(f, "engturbo", "Wastegate", 7, onOff, false);
+            part("   Limits at", 8, "PSI", gate, tr("Boost at which the wastegate limits the turbo"));
+            part("   Threshold", 9, QString(), gate, tr("How far the boost swings around the limit, 0.01 to 0.1"));
+            choice(f, "engturbo", "Anti-lag", 10, onOff, false);
+            part("   Chance (0-1)", 11, QString(), lag, tr("Lower: more bangs, 0.95 to 0.99"));
+            part("   Min. rpm", 12, "rpm", lag, tr("Engine rpm from which anti-lag works"));
+            part("   Power factor", 13, QString(), lag, tr("How strongly it keeps the turbo spinning"));
+            double psi = t.value(3).toDouble();
+            if(gate && t.size() > 8) { psi = qMin(psi, t.value(8).toDouble()); }
+            const double torque = psi * RoRTorquePerPSI * qBound(0, t.value(2).toInt(), 4) * engineTorque;
+            if(torque > 0.0) { note(tr("= up to %1 Nm more (6.8 % of the engine torque per PSI and turbo)").arg(qRound(torque))); }
+        }
     }
     }   //!brakesOnly
     /* ---- Brakes ---- */
@@ -5751,8 +5836,10 @@ void MainWindow::UpdateRoREngine()
     /* ---- Cruise control ---- */
     {
         QFormLayout *f = block("cruise");
-        field(f, "cruise", "Lower speed limit", 1, "km/h", true, "0");
+        QLineEdit *le = field(f, "cruise", "Lower speed limit", 1, "m/s", true, "0");
+        const double ms = le->text().toDouble();
         field(f, "cruise", "Auto brake (0 / 1)", 2, QString(), true, "0");
+        if(ms > 0.0) { note(tr("= %1 km/h").arg(ms*3.6, 0, 'f', 1)); }
     }
     /* ---- Speed limiter ---- */
     {
@@ -5833,6 +5920,24 @@ void MainWindow::UpdateRoREngine()
         field(f, "transfercase", "Alternative axle", 1, QString(), true, "-1");
         field(f, "transfercase", "2WD mode (0 / 1)", 2, QString(), true, "1");
         field(f, "transfercase", "2WD low (0 / 1)", 3, QString(), true, "0");
+        const int line = DrivetrainLine(nb, DrivetrainDefOf("transfercase"));
+        if(line >= 0)
+        {
+            const QString value = RoRRest(RoRTokenize(nb->RoRLine(line)), 4);
+            QLineEdit *le = new QLineEdit(value);
+            le->setMaximumWidth(150);
+            le->setToolTip(tr("Low range ratios, separated by commas, e.g. 2.0, 4.0"));
+            f->addRow(tr("Gear ratios"), le);
+            QObject::connect(le, &QLineEdit::editingFinished, le, [this, le, line, value, refresh]()
+            {
+                const QString text = le->text().trimmed();
+                if(text == value) { return; }
+                const QString why = RoRChangeRest(CurrentNodeBeam, line, 4, text);
+                if(!why.isEmpty()) { ui->statusBar->showMessage(tr("'%1': %2").arg(text, why), 8000); le->setText(value); return; }
+                DrivetrainHighlight = "transfercase";
+                refresh();
+            });
+        }
         if(e.Axles.size() < 2) note(tr("Needs at least two axles (the vehicle has %1)").arg(e.Axles.size()));
     }
     }   //!brakesOnly
@@ -6019,9 +6124,9 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
             if(line >= 0)
             {
                 if(d.key == "engine") value = tr("%1 Nm").arg(t.value(2));
-                else if(d.key == "engturbo") value = tr("+%1 Nm").arg(t.value(3));
+                else if(d.key == "engturbo") value = t.value(0) == "1" ? tr("+%1 Nm").arg(t.value(3)) : tr("%1 PSI").arg(t.value(3));
                 else if(d.key == "abs" || d.key == "tc") value = t.value(1);
-                else if(d.key == "cruise") value = tr("from %1 km/h").arg(t.value(1));
+                else if(d.key == "cruise") value = tr("from %1 km/h").arg(t.value(1).toDouble()*3.6, 0, 'f', 0);
                 else if(d.key == "limit") value = tr("%1 km/h").arg(t.value(1).toDouble()*3.6, 0, 'f', 0);
                 else if(d.key == "interaxles") value = tr("%1 x").arg(nb->RoRSectionLineNumbers("interaxles").size());
                 else if(d.key == "transfercase") value = tr("axle %1 / %2").arg(t.value(0), t.value(1));
