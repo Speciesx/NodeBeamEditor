@@ -224,6 +224,37 @@ static QString RoRValueProblem(const QString &section, int k, const QString &val
     return RoRSyntax::IsValue(value) ? QString() : QObject::tr("blanks or , : | ; split it into several values");
 }
 
+/* What the differential letters d(...) mean, in the order RoR switches
+   through them, next to the field they are typed in (axles, interaxles).
+   none: the modes RoR takes for a line without d(...) */
+static QLabel *RoRDiffMeaning(QComboBox *letters, const QString &value, const QString &none)
+{
+    QLabel *meaning = new QLabel;
+    meaning->setStyleSheet("color: #444;");
+    auto explain = [meaning, none](const QString &text)
+    {
+        const QString typed = RoRDiffModes(text);
+        QStringList modes;
+        for(const QChar c : typed.isEmpty() ? none : typed)
+        {
+            switch(c.toLatin1())
+            {
+                case 'o': modes << QObject::tr("open"); break;
+                case 'l': modes << QObject::tr("locked"); break;
+                case 's': modes << QObject::tr("split (equal torque)"); break;
+                case 'v': modes << QObject::tr("viscous (2020.01+)"); break;
+                default: modes << QString("<span style='color:#c00'>%1 ?</span>").arg(QString(c).toHtmlEscaped());
+            }
+        }
+        const QString all = modes.join(QString(" %1 ").arg(QChar(0x2192)));
+        meaning->setText(typed.isEmpty() ? QObject::tr("RoR default: %1").arg(all) : all);
+        meaning->setToolTip(QObject::tr("Letters RoR knows: o open, l locked, s split, v viscous"));
+    };
+    explain(value);
+    QObject::connect(letters, &QComboBox::editTextChanged, meaning, explain);
+    return meaning;
+}
+
 /* What a field takes, for its tooltip */
 static QString RoRFieldTip(const RoRFieldDef &f)
 {
@@ -5769,8 +5800,17 @@ void MainWindow::UpdateRoREngine()
             QObject::connect(o, QOverload<int>::of(&QComboBox::activated), o, apply);
             QObject::connect(o->lineEdit(), &QLineEdit::editingFinished, o, apply);
             h->addWidget(o);
-            h->addStretch();
+            QLabel *meaning = RoRDiffMeaning(o, value, "l");
+            meaning->setWordWrap(true);     //the panel can be narrow
+            h->addWidget(meaning, 1);
             f->addRow(tr("Axles"), w);
+        }
+        if(!lines.isEmpty())
+        {
+            QLabel *hint = new QLabel(tr("Axle numbers as in the Wheels tab. The game switches through the modes in this order."));
+            hint->setWordWrap(true);
+            hint->setStyleSheet("color: #555;");
+            f->addRow(hint);
         }
         QPushButton *add = new QPushButton(lines.isEmpty() ? tr("Add (axle 1 - 2)") : tr("Add one more"));
         f->addRow(QString(), add);
@@ -11496,31 +11536,7 @@ void MainWindow::UpdateWheelsPanel()
             QObject::connect(cb, QOverload<int>::of(&QComboBox::activated), cb, apply);
             QObject::connect(cb->lineEdit(), &QLineEdit::editingFinished, cb, apply);
             g->addWidget(cb, r + 1, 4);
-            //what the letters mean, in the order RoR switches through them
-            QLabel *meaning = new QLabel;
-            meaning->setStyleSheet("color: #444;");
-            auto explain = [meaning](const QString &letters)
-            {
-                QStringList modes;
-                bool bad = false;
-                for(const QChar c : letters)
-                {
-                    if(c.isSpace()) continue;
-                    switch(c.toLower().toLatin1())
-                    {
-                        case 'o': modes << tr("open"); break;
-                        case 'l': modes << tr("locked"); break;
-                        case 's': modes << tr("split (equal torque)"); break;
-                        case 'v': modes << tr("viscous (2020.01+)"); break;
-                        default: modes << QString("<span style='color:#c00'>%1 ?</span>").arg(c); bad = true;
-                    }
-                }
-                meaning->setText(modes.isEmpty() ? tr("RoR default") : modes.join(QString(" %1 ").arg(QChar(0x2192))));
-                meaning->setToolTip(bad ? tr("Letters RoR knows: o open, l locked, s split, v viscous") : QString());
-            };
-            explain(value);
-            QObject::connect(cb, &QComboBox::editTextChanged, meaning, explain);
-            g->addWidget(meaning, r + 1, 5);
+            g->addWidget(RoRDiffMeaning(cb, value, "ol"), r + 1, 5);
         }
         g->setColumnStretch(6, 1);
         bl->addLayout(g);
