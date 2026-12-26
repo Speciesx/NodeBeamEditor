@@ -2,7 +2,9 @@ NodeBeam Editor
 ===============
 
 A 3D editor for the node/beam structures of **Rigs of Rods** vehicles
-(.truck .car .airplane .boat .load .trailer .train .fixed).
+(.truck .car .airplane .boat .load .trailer .train .fixed): build the structure,
+add wheels, drivetrain, hydraulics, lights and meshes, check the vehicle and test
+its physics before you start the game.
 
 - Up to version 0.37: original editor by RORMasa – https://github.com/RORMasa/NodeBeamEditor
 - From version 0.38: continued by Speciesx – https://github.com/Speciesx/NodeBeamEditor
@@ -87,48 +89,102 @@ first start):
 
 ## Features
 
-### Rigs of Rods files
-- Opens a vehicle with everything in it and saves it back: only what you
-  changed is written, everything else of the file (comments, sections the
-  editor does not know) stays as it was.
-- Shows nodes, beams, the skin (cab, submesh) with textures, wheels of all
-  types, meshes (props, flexbodies, OGRE .mesh, also from .zip), wings,
-  propellers, turbojets, screwprops, flares, cameras, cinecams and the
-  centre of gravity.
-- Start page with recently opened files; drag and drop of files.
+### Vehicle files
+- Opens and saves all vehicle types of Rigs of Rods. Only what you changed is
+  written: comments, order and sections that the editor does not know stay as
+  they were. An unchanged vehicle is saved byte for byte the same.
+- New vehicle: choose the type (truck, trailer, boat, airplane, train, load,
+  fixed); the tabs follow the type.
+- Start page with the recently opened files. Files can also be dropped on the
+  window or given on the command line (vehicles, `.rorproj`, `.obj`).
+- Backups before a file is overwritten (`.bak`, up to 9).
+- Import of Wavefront OBJ: as nodes and beams, or as a reference model.
+- Test in Rigs of Rods (Ctrl+T): saves the vehicle, copies it into the mods
+  folder if wanted and starts the game with it.
 
-### Tabs
-| Tab | What it is for |
+### Projects (`.rorproj`)
+The vehicle together with blueprints, sections, construction planes and the
+reference model; can be saved automatically. Construction aids never go into
+the vehicle file.
+
+### Structure
+- Nodes: add, duplicate, extrude, mirror, delete, groups, names, options and
+  load weight. Move, scale and rotate by hand or by value.
+- Beams: single or in a chain, options (`i` invisible, `r` rope, `s` support
+  with its break limit), detacher groups.
+- `set_beam_defaults`: edit the blocks, make new ones and assign beams to them.
+- Selecting: click, rectangle, whole detacher group.
+- Align tools for the 2D views: horizontal, vertical, parallel, perpendicular,
+  equal length, symmetric, midpoint, distribute, coincident, same depth.
+- When nodes are deleted or renamed, all sections that use them follow.
+- Undo and redo for everything (100 steps, adjustable).
+
+### Vehicle parts
+Every part is made by picking its nodes in the 3D view and edited in a table;
+it lights up in the view.
+
+| Tab | Parts |
 |---|---|
-| Vehicle | Name, globals, author, node defaults, options |
-| Structure | Nodes and beams: select, add, delete, move, scale, rotate; RoR beam options (i, r, s with break limit) and `set_beam_defaults` blocks |
-| Wheels | wheels, wheels2, meshwheels(2), flexbodywheels, axles with differential modes |
-| Drivetrain | Engine, engoption, torque curve, brakes, TC/ABS, cruise control |
-| Hydraulics | Shocks, hydros, commands |
-| Aircraft / Boat | Wings, propellers, turbojets, fusedrag / screwprops, buoyant skin |
-| Hooks & Ropes, Lights & Sounds, Cameras, Meshes | The other RoR sections as tables with picking in 3D; Meshes also has the movement of the props (add_animation), which can be tried out in 3D |
-| Section | Cut the vehicle like in Creo View, measure the cut |
-| Blueprints | One picture per side, size and position by value or by hand |
-| Physics | Drop test with the RoR rules: rest position, shock travel, beam stress, wheel loads |
-| Checks | Warnings and errors of the vehicle; a click lights up the node or beam, a double click opens the whole message |
-| Display | What the 3D view shows |
+| Vehicle | Name, globals, GUID, fileinfo, authors, description, node and inertia defaults, options |
+| Wheels | wheels, wheels2, meshwheels, meshwheels2, flexbodywheels, axles with their differential modes |
+| Drivetrain | Engine, engoption, turbo, torque curve, brakes, ABS, traction control, cruise control, speed limiter, interaxle differentials, transfer case |
+| Hydraulics | shocks, shocks2, shocks3, hydros, commands, animators, rotators, triggers |
+| Aircraft | Wings, turboprops, piston props, turbojets, airbrakes, fuselage drag |
+| Boat | Screwprops, buoyant skin |
+| Hooks & Ropes | Hooks, ties, ropes, ropables, slidenodes, railgroups, lockgroups, contacters, collision boxes, wheel detachers, fixes |
+| Lights & Sounds | All types of flares, soft lights (flares3), material lights, beacons, exhausts, particles, sound sources |
+| Cameras | Cameras, cinecams, external camera, video cameras, camera rails |
+| Meshes | Props, flexbodies, dashboard, managed materials, skin (cab) |
 
-### Working
-- 3D view with "rotate about" the vehicle or a picked point, views
-  (front, back, left, right, top, bottom, isometric), construction planes
-  X/Y/Z with symmetry and work plane.
-- Orthographic and quad views.
-- Undo / redo.
-- Projects (`.rorproj`): the vehicle together with blueprints, sections,
-  planes and reference model. Construction aids never go into the vehicle file.
-- Test in Rigs of Rods (Ctrl+T): saves and starts the game with the vehicle.
-- Import of Wavefront OBJ (nodes/beams or as reference model).
+Movement of props (`add_animation`): choose what moves the prop (game input
+with its key, engine, dashboard value, ...), turn or shift, ratio and limits,
+and try it out in the 3D view.
+
+### 3D view
+- Skin, wheels, wings, propellers, turbojets, lights, cameras, shocks and the
+  centre of gravity.
+- OGRE meshes with their textures (.dds, .png, .tga, .jpg), also from `.zip`
+  files.
+- Tab Display: what is shown, opacity, size of the markers.
+- Orthographic view and quad view.
+- Construction planes X/Y/Z: symmetric building (nodes and beams get their
+  mirror image), mirror or align the selection, work plane.
+
+### Blueprints
+One picture per side of the vehicle. Scale by the vehicle or by two points of
+a known length; move, turn and mirror by value or by hand, also along the axis.
+
+### Section
+Cut the vehicle with a plane (X/Y/Z, through 3 nodes, across the view), a slab
+or a box. Drag, tilt, fill or hatch the cut, show it in 2D, measure distances,
+select the beams that are cut.
+
+### Physics
+Test with the rules of Rigs of Rods (2000 steps per second): rest position,
+lift, drop, crane, pull with the mouse. Shows shock travel, beam stress, load
+of the nodes, wheel and axle loads and the mass; the results can be saved as a
+report and the rest position can be used for the vehicle.
+
+### Checks
+Finds, among others, wrong node numbers, unknown nodes, beams that are double,
+too short or without length, nodes without beams, reference nodes on one line
+and values that Rigs of Rods would not read. A click lights up the nodes, a
+double click opens the whole message.
 
 ## Settings
 
-Settings (Edit > Settings) has the pages General, Rigs of Rods,
-Editing, Saving, View and Colors. They are stored in `editor.ini` and
-`user.ini` next to the program (see above).
+Edit > Settings:
+
+| Page | |
+|---|---|
+| General | Author, start page or last vehicle at the start |
+| Rigs of Rods | Program and user folder, search folders for meshes and textures, texture size, test in the game |
+| Editing | Undo steps, step while moving, question before deleting |
+| Saving | Automatic saving, backups, decimals of new nodes, line endings, comments |
+| View | Mouse, zoom, antialiasing |
+| Colors | Colors of the views |
+
+They are stored in `editor.ini` and `user.ini` next to the program (see above).
 
 ## Mouse and keys
 
@@ -168,6 +224,11 @@ Tools
 - The physics test follows the RoR rules for nodes, beams, shocks and
   wheels; engine, brakes, aerodynamics and collisions between parts are not
   simulated.
+- Some sections have no table yet (texcoords, forvert, guisettings,
+  customdashboardinputs, scripts, assetpacks, ...). They stay in the file
+  unchanged.
+- Files of BeamNG (`.jbeam`) and the old `.beamproj` projects are no longer
+  supported from version 0.38 on.
 
 ## License
 
