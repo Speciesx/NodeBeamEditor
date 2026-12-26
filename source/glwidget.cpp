@@ -1209,6 +1209,16 @@ void GLWidget::DrawRoRVisuals()
         return true;
     };
 
+    //the prop whose animation is tried out (Meshes tab)
+    auto previewed = [&](const RoRMeshMarker &m) -> bool { return !m.Flexbody && m.Line >= 0 && m.Line == NBPointer->RoRPreviewLine; };
+    auto moved = [&](RoRMeshMarker m) -> RoRMeshMarker
+    {
+        const float *off = NBPointer->RoRPreviewOffset, *rot = NBPointer->RoRPreviewRotation;
+        m.OffsetX = off[0]; m.OffsetY = off[1]; m.OffsetZ = off[2];
+        m.RotX = rot[0]; m.RotY = rot[1]; m.RotZ = rot[2];
+        return m;
+    };
+
     struct Label { QVector3D p; QString text; };
     QVector<Label> labels;
 
@@ -1635,7 +1645,13 @@ void GLWidget::DrawRoRVisuals()
             const RoRMeshMarker &m = e.MeshMarkers.at(i);
             QVector3D origin, b[3];
             if(!meshFrame(m, origin, b)) continue;
-            const QVector3D base = m.Flexbody ? QVector3D(0.72f, 0.76f, 0.86f) : QVector3D(0.80f, 0.80f, 0.76f);
+            QVector3D base = m.Flexbody ? QVector3D(0.72f, 0.76f, 0.86f) : QVector3D(0.80f, 0.80f, 0.76f);
+            if(previewed(m))
+            {
+                drawMesh(m.Mesh, origin, b, base, 0.25f*opacity);      //where the file has it
+                if(!meshFrame(moved(m), origin, b)) continue;
+                base = QVector3D(1.0f, 0.62f, 0.25f);
+            }
             //spinning propeller disc: a see-through quad in RoR
             drawMesh(m.Mesh, origin, b, base, m.Mesh.toLower() == "spinprop.mesh" ? 0.2f*opacity : opacity);
         }
@@ -1691,16 +1707,17 @@ void GLWidget::DrawRoRVisuals()
 
     /* Props and flexbodies: axis cross at the mesh origin (red = mesh X,
        green = mesh Y, blue = mesh Z) */
-    if(o.PropMarkers || o.FlexbodyMarkers)
+    if(o.PropMarkers || o.FlexbodyMarkers || NBPointer->RoRPreviewLine >= 0)
     {
         glLineWidth(2.0f);
         for(int i=0; i<e.MeshMarkers.size(); i++)
         {
             const RoRMeshMarker &m = e.MeshMarkers.at(i);
-            if(m.Flexbody ? !o.FlexbodyMarkers : !o.PropMarkers) continue;
+            const bool preview = previewed(m);
+            if(!preview && (m.Flexbody ? !o.FlexbodyMarkers : !o.PropMarkers)) continue;
             QVector3D p, ax[3];
-            if(!meshFrame(m, p, ax)) continue;
-            float s = o.MarkerSize;
+            if(!meshFrame(preview ? moved(m) : m, p, ax)) continue;
+            float s = o.MarkerSize*(preview ? 2.0f : 1.0f);
             glBegin(GL_LINES);
             glColor4f(1.0f, 0.3f, 0.3f, 1.0f); RoRVertex(p); RoRVertex(p + ax[0]*s);
             glColor4f(0.3f, 1.0f, 0.3f, 1.0f); RoRVertex(p); RoRVertex(p + ax[1]*s);

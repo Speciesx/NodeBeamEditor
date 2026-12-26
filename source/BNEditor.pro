@@ -61,6 +61,8 @@ HEADERS  += mainwindow.h \
     RoRPhysics.h \
     RoRSyntax.h \
     RoRSections.h \
+    RoRAnimation.h \
+    RoREvents.h \
     RoRTexture.h \
     WorkPlanes.h \
     EditorPrefs.h \

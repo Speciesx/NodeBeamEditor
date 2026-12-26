@@ -8,6 +8,7 @@
    nodes and beams have their own rules in RoRSyntax.h. */
 
 #include "RoRSyntax.h"
+#include "RoRAnimation.h"
 
 /* type: n number, i whole number, b true/false, K command key, N node,
          M node or -1, e one of the options, o letters (each one of the
@@ -547,6 +548,12 @@ inline QVector<RoRLineProblem> LineProblems(const QString &section, const QStrin
 {
     QVector<RoRLineProblem> out;
     const QStringList a = Args(line);
+    if(section == "add_animation")
+    {
+        bool skipped = false;
+        for(const QString &text : AnimationProblems(line, &skipped)) { RoRLineProblem p; p.text = text; p.skipped = skipped; out.append(p); }
+        return out;
+    }
     const RoRSectionDef d = Section(section, a);
     if(!d.known() || a.isEmpty()) { return out; }
     auto add = [&out](int field, const QString &label, const QString &value, const QString &text, bool skipped = false)

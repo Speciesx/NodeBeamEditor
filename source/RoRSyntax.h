@@ -152,6 +152,40 @@ inline QVector<LineInfo> Classify(const QStringList &lines)
     return out;
 }
 
+/* Directives that belong to an element: RoR gives them to the last prop or
+   flexbody above them, in whatever block they are. If that one is deleted
+   without them, or a new one gets in between, they would move another one. */
+inline char OwnerKind(const QString &keyword)
+{
+    if(keyword == "add_animation" || keyword == "prop_camera_mode") return 'p';
+    if(keyword == "forset" || keyword == "forvert" || keyword == "flexbody_camera_mode") return 'f';
+    return 0;
+}
+/* For every line: the line of the prop or flexbody it belongs to, else -1
+   (each "section" of the file has elements of its own) */
+inline QVector<int> Owners(const QStringList &lines, const QVector<LineInfo> &info)
+{
+    QVector<int> out(lines.size(), -1);
+    QHash<QString, int> last[2];
+    QString module;
+    for(int i=0; i<lines.size(); i++)
+    {
+        const LineInfo &l = info.at(i);
+        if(l.data && (l.block == "props" || l.block == "flexbodies"))
+        {
+            if(Args(lines.at(i)).size() >= 10) last[l.block == "props" ? 0 : 1].insert(module, i);   //fewer: RoR skips the line
+        }
+        else if(l.kind == Directive)
+        {
+            if(l.keyword == "section") { const QStringList a = Args(lines.at(i)); if(a.size() >= 3) module = " " + a.at(2); }
+            else if(l.keyword == "end_section") module.clear();
+            else if(const char k = OwnerKind(l.keyword)) out[i] = last[k == 'p' ? 0 : 1].value(module, -1);
+        }
+    }
+    return out;
+}
+inline QVector<int> Owners(const QStringList &lines) { return Owners(lines, Classify(lines)); }
+
 /* Tokens of a line with the separators, so that single values can be
    replaced and the line keeps its look */
 struct Tokens

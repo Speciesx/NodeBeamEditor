@@ -470,6 +470,11 @@ bool NodeBeam::RoRRemoveLines(const QVector<int> &remove, bool reparse)
             if(h >= 0) headers.insert(h);
         }
     if(gone.isEmpty()) return false;
+    //the lines that belong to a removed prop or flexbody go with it, else RoR gives them to the one before
+    {
+        const QVector<int> owners = RoRSyntax::Owners(lines);
+        for(int i=0; i<lines.size(); i++) if(owners.at(i) >= 0 && gone.contains(owners.at(i))) gone.insert(i);
+    }
     //what names a removed flare, wheel or axle goes with it, the others follow their element
     {
         QVector<int> map(lines.size());
@@ -560,9 +565,54 @@ static int RoRSectionEnd(const QStringList &lines, const QStringList &map, const
         if(kind == RoRSyntax::Block && kw == section) last = i;
         else if(RoRIsDataLine(lines.at(i))) last = i;
         else if(last >= 0 && kind == RoRSyntax::Directive
-                && (kw == "forset" || kw == "forvert" || kw == "add_animation" || RoRDrivetrainDirective(kw))) last = i;
+                && (RoRSyntax::OwnerKind(kw) || RoRDrivetrainDirective(kw))) last = i;
     }
     return last;
+}
+
+/* Lines of the last prop / flexbody of the file that are behind its section
+   (in another block): directly behind it, where they mean the same */
+static void RoRGatherOwned(QStringList &lines, const QString &section)
+{
+    const QVector<RoRSyntax::LineInfo> info = RoRSyntax::Classify(lines);
+    const QVector<int> owners = RoRSyntax::Owners(lines, info);
+    int last = -1;
+    for(int i=0; i<lines.size(); i++) if(info.at(i).data && info.at(i).block == section && RoRSyntax::Args(lines.at(i)).size() >= 10) last = i;
+    if(last < 0) return;
+    int to = last + 1;
+    for(int i=last+1; i<lines.size(); i++)
+    {
+        if(owners.at(i) != last) continue;
+        if(info.at(i).block == section) to = i + 1;
+        else lines.insert(to++, lines.takeAt(i));      //to <= i: the lines behind i keep their place
+    }
+}
+
+/* Lines that belong to a prop or flexbody (keyword: only these) */
+QVector<int> NodeBeam::RoROwnedLines(int line, const QString &keyword) const
+{
+    QVector<int> out;
+    const QStringList lines = RoRWorkLines();
+    const QVector<RoRSyntax::LineInfo> info = RoRSyntax::Classify(lines);
+    const QVector<int> owners = RoRSyntax::Owners(lines, info);
+    for(int i=0; i<lines.size(); i++)
+        if(line >= 0 && owners.at(i) == line && (keyword.isEmpty() || info.at(i).keyword == keyword)) out << i;
+    return out;
+}
+
+/* A new line for a prop or flexbody: behind those it has. Returns its number */
+int NodeBeam::RoRInsertOwned(int line, const QString &text, bool reparse)
+{
+    QStringList lines = RoRWorkLines();
+    if(line <= 0 || line >= lines.size()) return -1;
+    QString kw;
+    RoRSyntax::Keyword(text.trimmed(), &kw);
+    const QVector<int> same = RoROwnedLines(line, kw);
+    const int at = (same.isEmpty() ? line : same.last()) + 1;
+    lines.insert(at, text);
+    SetRoRWorkLines(lines);
+    if(reparse) ReparseRoRElements();
+    return at;
 }
 
 /* Insert a line at the end of a section (the last one of that name). A
@@ -571,6 +621,8 @@ static int RoRSectionEnd(const QStringList &lines, const QStringList &map, const
 int NodeBeam::RoRInsertLine(const QString &section, const QString &text, bool reparse)
 {
     QStringList lines = RoRWorkLines();
+    //a new prop or flexbody must not get in between the last one and its lines further down
+    if(section == "props" || section == "flexbodies") RoRGatherOwned(lines, section);
     const QStringList original = lines;
     const QStringList map = RoRSectionMap(lines);
     int after = -1, header = -1;
@@ -582,8 +634,7 @@ int NodeBeam::RoRInsertLine(const QString &section, const QString &text, bool re
         if(kind == RoRSyntax::Block && kw == section) header = i;
         else if(RoRIsDataLine(lines.at(i))) after = i;
         //lines that belong to the element before them (flexbody forset, prop add_animation)
-        else if(after >= 0 && kind == RoRSyntax::Directive
-                && (kw == "forset" || kw == "forvert" || kw == "add_animation")) after = i;
+        else if(after >= 0 && kind == RoRSyntax::Directive && RoRSyntax::OwnerKind(kw)) after = i;
     }
     int at;
     if(after >= 0) at = after + 1;

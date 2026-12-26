@@ -19,6 +19,7 @@
 #include <QHash>
 #include <QFrame>
 #include "WorkPlanes.h"
+#include "RoRAnimation.h"
 #include <QPointer>
 #include <QVBoxLayout>
 #include <QDialog>
@@ -348,6 +349,24 @@ private:
     QWidget *BuildListTopPage(int which);
     void UpdateListPanel(int which);
     void ShowListBlock(int which, const QString &key);
+    /* Movement of the props (Meshes tab): the prop (n-th of the file) and its
+       animation in the panel, the bar to try it out in 3D */
+    int AnimProp = 0, AnimIndex = 0;
+    bool AnimOn = false, AnimUp = true, AnimRest = true;
+    RoRSyntax::AnimState AnimMotion;
+    class QFrame *AnimBar = nullptr;
+    class QSlider *AnimSlider = nullptr;
+    class QPushButton *AnimPlay = nullptr;
+    QLabel *AnimLow = nullptr, *AnimHigh = nullptr, *AnimText = nullptr;
+    class QTimer *AnimTimer = nullptr;
+    QElapsedTimer AnimClock;
+    std::function<void()> AnimBarPlace;
+    void BuildAnimationBlock(QVBoxLayout *bl);
+    void BuildAnimBar();
+    int CurrentAnimLine() const;
+    void StopAnimPreview();
+    void UpdateAnimBar();
+    void ShowAnimPreview(double seconds);
     QWidget *LeftPanelOfTop(QWidget *top) const;       //panel shown on the left for a top tab (nullptr: none)
     void LoadRoRMeshesUI();
     void EditRoRMeshFolders();
@@ -357,6 +376,7 @@ private:
     void UpdateRoRInfo();
     void UpdateRoRAll();
     void RunRoRChecksUI();
+    void ShowCheckDialog(QTreeWidgetItem *item);
     void SelectRoRNodes(const QStringList &names);
 
     /* Undo / redo: snapshots of all JBEAM text widgets */

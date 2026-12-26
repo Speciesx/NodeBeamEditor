@@ -559,6 +559,10 @@ public:
     QString RoRLine(int line) const;
     bool RoRReplaceLine(int line, const QString &text, bool reparse = true);
     int RoRInsertLine(const QString &section, const QString &text, bool reparse = true);
+    /* Lines that belong to a prop or flexbody (add_animation, forset, ...);
+       RoRRemoveLines takes them along */
+    QVector<int> RoROwnedLines(int line, const QString &keyword = QString()) const;
+    int RoRInsertOwned(int line, const QString &text, bool reparse = true);
     int RoRLineDetacher(int line) const;                 //detacher_group a line is in (0: none)
     void RoRSetLineDetacher(int line, int group);
     QVector<int> RoRDirectiveLines(const QString &keyword) const;
@@ -586,6 +590,10 @@ public:
     /* How the glow nodes are drawn: 0 line (2 nodes) or outline (more),
        1 the nodes only (Checks tab: nodes at the same position, ...) */
     int RoRGlowShape = 0;
+    /* Preview of an animation (Meshes tab): the prop of this line is drawn
+       with this offset and rotation, see-through where the file has it */
+    int RoRPreviewLine = -1;
+    float RoRPreviewOffset[3] = {0, 0, 0}, RoRPreviewRotation[3] = {0, 0, 0};
     QVector<int> SelectedCinecams;   //several cinecams (rect select, select all)
     bool CinecamSelected(int i) const
     { return (RoRSelectedKind == RoRCinecamKind && RoRSelectedIndex == i) || SelectedCinecams.contains(i); }

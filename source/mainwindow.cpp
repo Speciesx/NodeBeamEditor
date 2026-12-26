@@ -87,6 +87,8 @@ static QString RoRCommandKey(const QString &number)
     return QString("%1F%2").arg(mods[(n - 1)/12]).arg((n - 1)%12 + 1);
 }
 
+static int ListTabIndex(const QString &tab);
+
 struct RoRTokenLine
 {
     QString lead;          //white space before the first value
@@ -826,16 +828,14 @@ MainWindow::MainWindow(QWidget *parent) :
     RoRIssueTree->setColumnCount(2);
     RoRIssueTree->setHeaderLabels(QStringList() << tr("Check") << tr("Message"));
     RoRIssueTree->header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    RoRIssueTree->setExpandsOnDoubleClick(false);   //a double click opens the message
     checksLayout->addWidget(RoRIssueTree);
     LeftStackWidget->addWidget(checksPage);
     QObject::connect(RoRIssueTree, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *item, int)
     {
         GlowCheckItem(item == ChecksGlowItem ? nullptr : item);   //click again: off
     });
-    QObject::connect(RoRIssueTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item, int)
-    {
-        SelectRoRNodes(item->data(0, Qt::UserRole).toStringList());
-    });
+    QObject::connect(RoRIssueTree, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem *item, int) { ShowCheckDialog(item); });
 
     //Drivetrain panel: engine, gears, torque curve, brakes, driving aids (no tab:
     //shown on the left while the Drivetrain tab on top is open)
@@ -872,6 +872,7 @@ MainWindow::MainWindow(QWidget *parent) :
     BuildRoRCreateTabs();
     BuildSectionTabs();
     BuildViewBar();
+    BuildAnimBar();
     BuildBlueprintsTab();
     BuildStartPage();
     BuildPhysicsTabs();
@@ -1176,6 +1177,9 @@ void MainWindow::on_actionNew_triggered()
     CurrentNodeBeam->JBEAM_temp.clear();
     CurrentNodeBeam->RoRGlowLine = -1;
     CurrentNodeBeam->RoRGlowNodes.clear();
+    StopAnimPreview();
+    AnimProp = AnimIndex = 0;
+    if(AnimBar) AnimBar->hide();
     Section.Planes.clear();
     Section.Active = -1;
     Section.MeasureText.clear();
@@ -5071,7 +5075,7 @@ void MainWindow::UpdateRoRIssues()
             it->setForeground(0, colors[is.Severity]);
             it->setText(1, is.Text);
             it->setToolTip(1, is.Text + (is.Nodes.isEmpty() ? QString() : "\n" + tr("Nodes: %1").arg(is.Nodes.join(", ")))
-                           + "\n" + tr("Click: light up in 3D, double click: select the nodes"));
+                           + "\n" + tr("Click: light up in 3D, double click: open the message"));
             it->setData(0, Qt::UserRole, is.Nodes);
             //a beam (2 nodes) or a skin triangle is drawn as line / outline, else the nodes
             const bool shape = (is.Category == "Beams" && is.Nodes.size() == 2) || (is.Category == "Skin" && is.Nodes.size() == 3);
@@ -5095,7 +5099,7 @@ void MainWindow::UpdateRoRIssues()
                 if(!all.contains(nm)) all << nm;
         c.value()->setData(0, Qt::UserRole, all);
         c.value()->setData(0, Qt::UserRole + 1, 1);
-        c.value()->setToolTip(1, tr("Click: light up all nodes of %1 in 3D").arg(c.key()));
+        c.value()->setToolTip(1, tr("Click: light up all nodes of %1 in 3D, double click: all messages").arg(c.key()));
     }
     if(categories.isEmpty())
     {
@@ -5103,6 +5107,42 @@ void MainWindow::UpdateRoRIssues()
         it->setText(0, tr("Nothing shown"));
         it->setText(1, tr("Switch on Errors, Warnings or Info on top"));
     }
+}
+
+/* A message of the Checks (or all of a category) in full, in a window */
+void MainWindow::ShowCheckDialog(QTreeWidgetItem *item)
+{
+    if(!item || (!item->parent() && !item->childCount())) return;   //"No results"
+    const QStringList nodes = item->data(0, Qt::UserRole).toStringList();
+    auto message = [this](QTreeWidgetItem *it) -> QString
+    {
+        const QStringList n = it->data(0, Qt::UserRole).toStringList();
+        return it->text(0) + ": " + it->text(1) + (n.isEmpty() ? QString() : "\n" + tr("Nodes: %1").arg(n.join(", ")));
+    };
+    QStringList texts;
+    if(item->parent()) texts << message(item);
+    else for(int i=0; i<item->childCount(); i++) texts << message(item->child(i));
+
+    QDialog d(this);
+    d.setWindowTitle(tr("Checks - %1").arg((item->parent() ? item->parent() : item)->text(0)));
+    QVBoxLayout *v = new QVBoxLayout(&d);
+    QPlainTextEdit *text = new QPlainTextEdit(texts.join("\n\n"));
+    text->setReadOnly(true);
+    text->setMinimumSize(520, item->parent() ? 130 : 320);
+    v->addWidget(text);
+    QHBoxLayout *h = new QHBoxLayout;
+    QPushButton *select = new QPushButton(tr("Select the nodes"));
+    select->setEnabled(!nodes.isEmpty());
+    select->setToolTip(nodes.isEmpty() ? tr("This message has no nodes") : nodes.join(", "));
+    QPushButton *copy = new QPushButton(tr("Copy"));
+    QPushButton *close = new QPushButton(tr("Close"));
+    close->setDefault(true);
+    h->addWidget(select); h->addWidget(copy); h->addStretch(); h->addWidget(close);
+    v->addLayout(h);
+    QObject::connect(select, &QPushButton::clicked, &d, [this, &d, nodes]() { d.accept(); SelectRoRNodes(nodes); });
+    QObject::connect(copy, &QPushButton::clicked, &d, [text]() { QGuiApplication::clipboard()->setText(text->toPlainText()); });
+    QObject::connect(close, &QPushButton::clicked, &d, &QDialog::reject);
+    d.exec();
 }
 
 /* Light up the nodes / beam of a message (or a whole category) in 3D;
@@ -5175,7 +5215,8 @@ void MainWindow::BuildChecksTab()
     group(tr("Display"), {
         tool("highlight", tr("Highlight\nproblem nodes"), "chigh", tr("Mark the nodes of errors and warnings in the views"), true) });
     QLabel *hint = new QLabel(tr("Click a message on the left: its nodes or beam light up in 3D (click again: off)\n"
-                                 "Click a group: all its nodes light up, double click: select the nodes"));
+                                 "Click a group: all its nodes light up\n"
+                                 "Double click: open the whole message in a window"));
     hint->setStyleSheet("color: #555;");
     row->addWidget(hint);
     row->addStretch();
@@ -6174,6 +6215,7 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
             else if(panel == RoRVehicleView) UpdateRoRVehicle();
             else if(top == ChecksTopPage) RunRoRChecksUI();   //the vehicle may have changed since the last run
         }
+        if(top != ListTopPages[ListTabIndex("Meshes")]) UpdateAnimBar();   //hidden there
         //what was lit up belongs to the tab it was clicked in
         if(CurrentNodeBeam->RoRGlowLine >= 0 || !CurrentNodeBeam->RoRGlowNodes.isEmpty())
         {
@@ -6431,6 +6473,18 @@ void MainWindow::EditRoRMeshFolders()
    is split into tokens (separated by commas and/or spaces, as RoR reads
    it); the separators are kept, so only the changed values differ. */
 
+/* Dashboard values: those of RoR and the vehicle's own (customdashboardinputs) */
+static QStringList RoRDashboardLinks(const NodeBeam *nb)
+{
+    QStringList links = RoRSyntax::DashboardLinks();
+    for(const QString &l : nb->RoRSectionLines("customdashboardinputs"))
+    {
+        const QStringList a = RoRSyntax::Args(l);
+        if(a.size() >= 2 && !links.contains(a.at(0))) { links.prepend(a.at(0)); }
+    }
+    return links;
+}
+
 /* Every line of the sections and directives RoRSections.h knows: what RoR's
    parser cannot read (it skips the line, takes its default or reads the
    line wrongly) */
@@ -6451,6 +6505,29 @@ static void RoRValueIssues(const NodeBeam *nb, QVector<RoRIssue> &issues)
             issue.Text = QObject::tr("%1, line %2: %3").arg(section).arg(i + 1).arg(p.Message());
             issues.append(issue);
         }
+    }
+    //lines without the prop or flexbody they belong to, unknown dashboard values
+    const QVector<int> owners = RoRSyntax::Owners(lines, info);
+    const QStringList links = RoRDashboardLinks(nb);
+    for(int i=0; i<lines.size(); i++)
+    {
+        const char kind = info.at(i).kind == RoRSyntax::Directive ? RoRSyntax::OwnerKind(info.at(i).keyword) : 0;
+        if(!kind) { continue; }
+        RoRIssue issue;
+        issue.Severity = 1;
+        issue.Category = "Values";
+        if(owners.at(i) < 0)
+        {
+            issue.Text = (kind == 'p' ? QObject::tr("%1, line %2: there is no prop above it, RoR skips the line")
+                                      : QObject::tr("%1, line %2: there is no flexbody above it, RoR skips the line")).arg(info.at(i).keyword).arg(i + 1);
+            issues.append(issue);
+        }
+        if(info.at(i).keyword != "add_animation") { continue; }
+        const RoRSyntax::Animation a = RoRSyntax::Animation::Parse(lines.at(i));
+        const QString link = a.Text("link");
+        if(!a.Option("source").contains("dashboard") || link.isEmpty() || links.contains(link)) { continue; }
+        issue.Text = QObject::tr("%1, line %2: RoR does not know the dashboard value '%3'").arg(info.at(i).keyword).arg(i + 1).arg(link);
+        issues.append(issue);
     }
     //numbers that name a flare, wheel or axle the vehicle does not have
     for(const RoRSyntax::NumberedRef &ref : RoRSyntax::NumberedRefs())
@@ -6897,6 +6974,7 @@ static QIcon RoRCreateIcon(const QString &name)
         {"spring3", "c 6 30 3;c 30 6 3;p 8 28 12 26 10 22 16 20 14 16 20 14 18 10 22 8;l 3 9 13 9;l 3 13 13 13"},
         {"hydro", "c 5 18 3;c 31 18 3;r 9 13 12 10;l 21 18 28 18"},
         {"command", "c 5 18 3;c 31 18 3;r 9 13 12 10;l 21 18 28 18;p 14 6 10 10 14 14;p 22 6 26 10 22 14"},
+        {"animation", "c 18 18 3;p 27 11 23 7 18 6 12 8 8 12 6 18 8 24 12 28 18 30 24 28 28 24 30 18;p 21 13 28 12 28 5"},
         {"anim", "c 5 24 3;c 31 24 3;l 8 24 28 24;p 10 12 14 7 22 7 26 12;l 18 12 22 8"},
         {"rotator", "c 18 18 11;l 18 7 18 11;l 29 18 25 18;l 18 29 18 25;l 7 18 11 18"},
         {"trigger", "c 5 18 3;c 31 18 3;p 8 18 14 18 16 12 20 24 22 18 28 18"},
@@ -7200,22 +7278,9 @@ void MainWindow::BuildRoRCreateTabs()
                 QListWidgetItem *item = list->currentItem();
                 if(!item) { SetViewsOverlay(tr("Select a line in the list first")); return; }
                 const int line = item->data(Qt::UserRole).toInt();
-                //with the lines that belong to it (forset of a flexbody, add_animation of a prop)
-                QStringList lines = CurrentNodeBeam->RoRWorkLines();
-                if(line < 1 || line >= lines.size()) return;
-                const QVector<RoRSyntax::LineInfo> info = RoRSyntax::Classify(lines);
-                int last = line;
-                for(int k=line+1; k<lines.size(); k++)
-                {
-                    if(info.at(k).comment || lines.at(k).trimmed().isEmpty()) continue;
-                    const QString &kw = info.at(k).keyword;
-                    if(info.at(k).kind == RoRSyntax::Directive && (kw == "forset" || kw == "forvert" || kw == "add_animation")) last = k;
-                    else break;
-                }
-                QVector<int> rm;
-                for(int k=line; k<=last; k++)
-                    if(k == line || info.at(k).kind == RoRSyntax::Directive) rm << k;
-                CurrentNodeBeam->RoRRemoveLines(rm); //the empty section header goes too
+                //with the lines that belong to it and the empty section header
+                if(line < 1 || line >= CurrentNodeBeam->RoRWorkLines().size()) return;
+                CurrentNodeBeam->RoRRemoveLine(line);
                 UpdateRoRAll();
                 UndoCheckpoint();
                 RefreshGLViews();
@@ -7256,6 +7321,8 @@ void MainWindow::StartRoRCreate(int spec)
     }
     RoRAddPrompt();
 }
+
+static QVector<int> RoRPropLines(NodeBeam *nb);
 
 void MainWindow::FinishRoRCreate()
 {
@@ -7358,6 +7425,8 @@ void MainWindow::FinishRoRCreate()
     }
     nb->ReparseRoRElements();
     setProperty("rorLastAdded", at);
+    const int newProp = RoRPropLines(nb).indexOf(at);
+    if(newProp >= 0) { StopAnimPreview(); AnimProp = newProp; AnimIndex = 0; }
     UpdateRoRAll();
     //select the new element if it is one the editor shows
     int kind = RoRNone, index = -1;
@@ -10830,7 +10899,7 @@ struct ListCol
     QString header;
     int tok;                 //value of the line ('n': number of node tokens from 0)
     int width;
-    char kind;               //'n' nodes, 'e' number, 't' text, 'c' choice (editable), 'r' rest of the line from tok on, 'g' detacher_group
+    char kind;               //'n' nodes, 'e' number, 't' text, 'c' choice (editable), 'r' rest of the line from tok on, 'g' detacher_group, 'a' animations of a prop
     QStringList options;
     QString altSection;      //older section with other positions (turboprops)
     int altTok;
@@ -10894,6 +10963,7 @@ static const QVector<ListDef> &ListDefs(int which)
     if(hydraulics.isEmpty())
     {
         typedef QVector<ListCol> C;
+        const ListCol A = {"Moves", -1, 0, 'a', {}, "", -1, ""};      //animations of a prop
         auto N = [](int count, int first = 0) { return ListCol{"Nodes", count, first, 'n', {}, "", -1, ""}; };
         auto E = [](const QString &h, int tok, int w = 46, const QString &field = QString(), const QString &alt = QString(), int altTok = -1)
         { return ListCol{h, tok, w, 'e', {}, alt, altTok, field}; };
@@ -10987,14 +11057,15 @@ static const QVector<ListDef> &ListDefs(int which)
         };
         meshes = {
             {"props", "Prop", "Props", "prop", "Parts", "prop", {"props"},
-             C{N(3), E("Off X", 3, 36), E("Off Y", 4, 36), E("Off Z", 5, 36), E("Rot X", 6, 30), E("Rot Y", 7, 30), E("Rot Z", 8, 30), T("Mesh", 9, 110, "mesh")}, -1, "",
+             C{A, N(3), E("Off X", 3, 36), E("Off Y", 4, 36), E("Off Z", 5, 36), E("Rot X", 6, 30), E("Rot Y", 7, 30), E("Rot Z", 8, 30), T("Mesh", 9, 110, "mesh")}, -1, "",
              [](const QStringList &t, const QString &) { const QString m = t.value(9).toLower(); return !m.startsWith("beacon") && !m.contains("dashboard"); }},
             {"flexbodies", "Flexbody", "Flexbodies", "flexbody", "Parts", "flexbody", {"flexbodies"},
              C{N(3), E("Off X", 3, 36), E("Off Y", 4, 36), E("Off Z", 5, 36), E("Rot X", 6, 30), E("Rot Y", 7, 30), E("Rot Z", 8, 30), T("Mesh", 9, 110, "mesh")}, -1, "",
              [](const QStringList &t, const QString &) { return !t.value(0).toLower().startsWith("forset") && t.size() >= 10; }},
             {"dashboard", "Dashboard", "Dashboard (props)", "dash", "Parts", "dashboard", {"props"},
-             C{N(3), E("Off X", 3, 36), E("Off Y", 4, 36), E("Off Z", 5, 36)}, -1, "",
+             C{A, N(3), E("Off X", 3, 36), E("Off Y", 4, 36), E("Off Z", 5, 36)}, -1, "",
              [](const QStringList &t, const QString &) { return t.value(9).toLower().contains("dashboard"); }},
+            {"animations", "Animation", "Movement of the props", "animation", "Movement", "", {"@*add_animation"}, C{}, -1, "", nullptr},
             {"materials", "Material", "Managed materials", "material", "Material", "material", {"managedmaterials"},
              C{T("Name", 0, 110, "material"), T("Type", 1, 120), T("Texture", 2, 110, "texture")}, -1, "", nullptr},
             {"cab", "Skin (cab)", "Skin triangles (cab)", "cab", "Skin", "cab", {"cab"}, C{}, -1, "", nullptr},
@@ -11017,6 +11088,11 @@ static QVector<QPair<int, QString>> ListLines(NodeBeam *nb, const ListDef &d)
     QVector<QPair<int, QString>> out;
     for(const QString &sec : d.sections)
     {
+        if(sec.startsWith("@*"))   //all lines of a directive, not only the first
+        {
+            for(int l : nb->RoRDirectiveLines(sec.mid(2))) out << qMakePair(l, sec);
+            continue;
+        }
         if(sec.startsWith('@'))
         {
             const int l = nb->RoRFindDirective(sec.mid(1));
@@ -11218,6 +11294,755 @@ QWidget *MainWindow::BuildListTopPage(int which)
     return page;
 }
 
+/* ===== Movement of the props (add_animation, Meshes tab) =====
+   Which line belongs to which prop: RoRSyntax::Owners; what RoR knows and how
+   it moves: RoRAnimation.h. */
+
+/* Lines of all props (also beacons and dashboards), in file order */
+static QVector<int> RoRPropLines(NodeBeam *nb)
+{
+    QVector<int> out;
+    for(int l : nb->RoRSectionLineNumbers("props")) if(RoRSyntax::Args(nb->RoRLine(l)).size() >= 10) out << l;
+    return out;
+}
+static QString RoRPropName(NodeBeam *nb, int line) { return RoRSyntax::Args(nb->RoRLine(line)).value(9); }
+
+static QString AnimNumber(double v, int digits = 4)
+{
+    QString t = QString::number(v, 'f', digits);
+    while(t.contains('.') && (t.endsWith('0') || t.endsWith('.'))) { const bool dot = t.endsWith('.'); t.chop(1); if(dot) break; }
+    return t == "-0" ? QString("0") : t;
+}
+
+/* "Rev counter", "Key COMMANDS_10", "One gear 3" */
+static QString AnimSourceText(const RoRSyntax::Animation &a)
+{
+    QStringList out;
+    for(const QString &t : a.Option("source"))
+    {
+        int number = 0;
+        const RoRSyntax::AnimSource *s = RoRSyntax::FindAnimSource(t, &number);
+        QString text = s ? s->label : t + " ?";
+        if(number) text += " " + QString::number(number);
+        if(t == "event") text += " " + a.Text("event").toUpper();
+        if(t == "dashboard") text += " " + a.Text("link");
+        out << text;
+    }
+    return out.isEmpty() ? QObject::tr("nothing") : out.join(" + ");
+}
+static QString AnimModeText(const RoRSyntax::Animation &a)
+{
+    QStringList turn, shift;
+    for(const QString &m : a.Option("mode")) (m.endsWith("-offset") ? shift : turn) << m.left(1).toUpper();
+    QStringList out;
+    if(!turn.isEmpty()) out << QObject::tr("turns around %1").arg(turn.join(", "));
+    if(!shift.isEmpty()) out << QObject::tr("shifts along %1").arg(shift.join(", "));
+    return out.isEmpty() ? QObject::tr("does not move") : out.join(", ");
+}
+static QString AnimAmount(const RoRSyntax::Animation &a, double value)
+{
+    const double v = value*a.Value(0);
+    if(a.Has("autoanimate")) return a.Shifts() ? QObject::tr("%1 per second").arg(AnimNumber(v*2000.0, 3)) : QObject::tr("%1\xC2\xB0 per second").arg(AnimNumber(v*2000.0, 1));
+    return a.Shifts() ? AnimNumber(v) : AnimNumber(v, 1) + QString(QChar(0x00B0));
+}
+static const RoRSyntax::AnimSource *AnimMainSource(const RoRSyntax::Animation &a)
+{
+    for(const QString &t : a.Option("source")) if(const RoRSyntax::AnimSource *s = RoRSyntax::FindAnimSource(t)) return s;
+    return nullptr;
+}
+
+/* Another source: what only the old one needs goes, what the new one needs comes */
+static void AnimSetSource(RoRSyntax::Animation &a, const QString &source)
+{
+    a.SetOption("source", source);
+    if(source != "event") { a.SetOption("event", QString()); a.Set("eventlock", false); }
+    else if(a.Text("event").isEmpty()) a.SetOption("event", "COMMANDS_01");
+    if(source != "dashboard") a.SetOption("link", QString());
+    else if(a.Text("link").isEmpty()) a.SetOption("link", "headlights");
+    //the limits are command keys for "sequential", else they are for autoanimate
+    if(!a.Has("autoanimate")) { a.SetNumber(1, "0"); a.SetNumber(2, "0"); }
+}
+/* Another movement; degrees and lengths are different values */
+static bool AnimSetMode(RoRSyntax::Animation &a, const QString &mode)
+{
+    const bool shifted = a.Shifts() && !a.Turns(), shift = mode.endsWith("-offset"), first = a.Option("mode").isEmpty();
+    a.SetOption("mode", mode);
+    if(first || shifted == shift) return false;
+    const QString sign = a.Value(0) < 0.0 ? "-" : "";
+    if(a.Has("autoanimate")) a.SetNumber(0, sign + (shift ? "0.0005" : "0.05"));
+    else a.SetNumber(0, sign + (shift ? "0.1" : "90"));
+    a.SetNumber(1, "0"); a.SetNumber(2, "0");
+    return true;
+}
+static void AnimSetRunning(RoRSyntax::Animation &a, bool on)
+{
+    a.Set("autoanimate", on);
+    if(!on) { a.Set("noflip", false); a.Set("bounce", false); }
+    const QString sign = a.Value(0) < 0.0 ? "-" : "";
+    if(on) a.SetNumber(0, sign + (a.Shifts() ? "0.0005" : "0.05"));
+    else a.SetNumber(0, sign + (a.Shifts() ? "0.1" : "90"));
+    a.SetNumber(1, "0"); a.SetNumber(2, "0");
+}
+
+/* A changed animation line; a comment behind the values, which RoR would
+   read as part of the last one, moves to a line of its own above it.
+   Returns why it is refused (empty: fine). */
+static QString RoRStoreAnimation(NodeBeam *nb, int line, const RoRSyntax::Animation &a)
+{
+    const QString before = nb->RoRLine(line), after = a.Join();
+    if(RoRSyntax::Args(before).value(0).toLower() != "add_animation") return QObject::tr("the line was changed elsewhere");
+    const QStringList why = RoRSyntax::NewProblems("add_animation", before, after);
+    if(!why.isEmpty()) return why.join("; ");
+    if(a.comment.trimmed().size() > 1)
+    {
+        QStringList lines = nb->RoRWorkLines();
+        lines[line] = after;
+        lines.insert(line, a.comment);
+        nb->SetRoRWorkLines(lines);
+        nb->ReparseRoRElements();
+    }
+    else nb->RoRReplaceLine(line, after);
+    return QString();
+}
+
+/* Key of the keyboard as RoR calls it (OIS: by the place on the keyboard) */
+static QString RoRKeyName(const QKeyEvent *e)
+{
+    static const QHash<int, QString> special = {
+        {Qt::Key_Up, "UP"}, {Qt::Key_Down, "DOWN"}, {Qt::Key_Left, "LEFT"}, {Qt::Key_Right, "RIGHT"}, {Qt::Key_PageUp, "PGUP"},
+        {Qt::Key_PageDown, "PGDOWN"}, {Qt::Key_Home, "HOME"}, {Qt::Key_End, "END"}, {Qt::Key_Insert, "INSERT"}, {Qt::Key_Delete, "DELETE"} };
+    const bool pad = e->modifiers() & Qt::KeypadModifier;
+    if(pad && e->key() == Qt::Key_Slash) return "DIVIDE";
+    if(pad && e->key() == Qt::Key_Enter) return "NUMPADENTER";
+    if(!pad && special.contains(e->key())) return special.value(e->key());
+    //scan codes 1-88, the same in OIS, Windows and (+8) X11
+    static const char *names[] = { "", "ESCAPE", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "MINUS", "EQUALS", "BACK", "TAB",
+        "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "LBRACKET", "RBRACKET", "RETURN", "LCONTROL", "A", "S", "D", "F", "G", "H", "J", "K", "L",
+        "SEMICOLON", "APOSTROPHE", "GRAVE", "LSHIFT", "BACKSLASH", "Z", "X", "C", "V", "B", "N", "M", "COMMA", "PERIOD", "SLASH", "RSHIFT", "MULTIPLY",
+        "LMENU", "SPACE", "CAPITAL", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "NUMLOCK", "SCROLL",
+        "NUMPAD7", "NUMPAD8", "NUMPAD9", "SUBTRACT", "NUMPAD4", "NUMPAD5", "NUMPAD6", "ADD", "NUMPAD1", "NUMPAD2", "NUMPAD3", "NUMPAD0", "DECIMAL",
+        "", "", "OEM_102", "F11", "F12" };
+    int code = int(e->nativeScanCode());
+#ifndef Q_OS_WIN
+    code -= 8;
+#endif
+    return code > 0 && code < int(sizeof(names)/sizeof(names[0])) ? QString::fromLatin1(names[code]) : QString();
+}
+
+/* Events with this default key, for example "CTRL+F1" */
+static QStringList RoREventsOfKey(const QString &key, Qt::KeyboardModifiers mods)
+{
+    QStringList out;
+    for(const RoRSyntax::InputEvent &e : RoRSyntax::InputEvents)
+    {
+        QStringList k = QString::fromLatin1(e.key).split('+', Qt::SkipEmptyParts);
+        if(k.isEmpty() || k.takeLast() != key) continue;
+        if(k.contains("CTRL") == bool(mods & Qt::ControlModifier) && k.contains("SHIFT") == bool(mods & Qt::ShiftModifier)
+           && k.contains("ALT") == bool(mods & Qt::AltModifier)) out << QString::fromLatin1(e.name);
+    }
+    return out;
+}
+static QString RoREventText(const QString &name)
+{
+    const RoRSyntax::InputEvent *e = RoRSyntax::FindEvent(name);
+    if(!e) return name;
+    const QString key = QString::fromLatin1(e->key);
+    return name + "  -  " + QString::fromUtf8(e->text).left(60) + (key.isEmpty() || key == "None" ? QString() : "  [" + key + "]");
+}
+
+/* "Press a key...": the event of that key (several: the user chooses) */
+static QString RoRAskKey(QWidget *parent)
+{
+    struct KeyDialog : public QDialog
+    {
+        QStringList found;
+        QLabel *label = nullptr;
+        using QDialog::QDialog;
+        bool event(QEvent *ev) override
+        {
+            if(ev->type() == QEvent::ShortcutOverride) { ev->accept(); return true; }
+            if(ev->type() == QEvent::KeyPress) { keyPressEvent(static_cast<QKeyEvent*>(ev)); return true; }   //also Tab
+            return QDialog::event(ev);
+        }
+        void keyPressEvent(QKeyEvent *e) override
+        {
+            const QString key = RoRKeyName(e);
+            Qt::KeyboardModifiers mods = e->modifiers();
+            const bool modifier = e->key() == Qt::Key_Shift || e->key() == Qt::Key_Control || e->key() == Qt::Key_Alt || e->key() == Qt::Key_AltGr;
+            if(modifier) return;   //Ctrl, Shift, Alt belong to the next key
+            found = RoREventsOfKey(key, mods);
+            if(!found.isEmpty()) { accept(); return; }
+            label->setText(tr("Rigs of Rods uses this key for nothing.\nPress another one, close the window to cancel."));
+        }
+    };
+    KeyDialog d(parent);
+    d.setWindowTitle(QObject::tr("Press a key"));
+    QVBoxLayout *v = new QVBoxLayout(&d);
+    v->setContentsMargins(24, 20, 24, 20);
+    d.label = new QLabel(QObject::tr("Press the key as in the game, also with Ctrl, Shift or Alt.\n(standard keys of Rigs of Rods)"));
+    v->addWidget(d.label);
+    if(d.exec() != QDialog::Accepted) return QString();
+    if(d.found.size() == 1) return d.found.first();
+    QMenu menu(parent);
+    for(const QString &n : d.found) menu.addAction(RoREventText(n))->setData(n);
+    QAction *a = menu.exec(QCursor::pos());
+    return a ? a->data().toString() : QString();
+}
+
+/* What moves the prop: all sources RoR knows, in groups, with a search */
+static QString RoRAskSource(QWidget *parent, const QString &current)
+{
+    QDialog d(parent);
+    d.setWindowTitle(QObject::tr("What moves the prop?"));
+    QVBoxLayout *v = new QVBoxLayout(&d);
+    QLineEdit *search = new QLineEdit;
+    search->setPlaceholderText(QObject::tr("Search ..."));
+    search->setClearButtonEnabled(true);
+    v->addWidget(search);
+    QHBoxLayout *columns = new QHBoxLayout;
+    columns->setSpacing(18);
+    v->addLayout(columns);
+    v->addStretch();
+    static const QVector<QStringList> order = { {"Driving", "Gauges"}, {"Gear lever", "Boat", "Other"}, {"Aircraft", "Aircraft engine"} };
+    QString result;
+    struct Entry { QPushButton *button; QString text; QLabel *head; };
+    auto entries = std::make_shared<QVector<Entry>>();
+    for(const QStringList &groups : order)
+    {
+        QVBoxLayout *col = new QVBoxLayout;
+        col->setSpacing(1);
+        for(const QString &g : groups)
+        {
+            QLabel *head = new QLabel("<b>" + QObject::tr(g.toUtf8().constData()) + "</b>");
+            head->setStyleSheet("color: #1f5f99; border-bottom: 1px solid #d5d5d5; padding-top: 4px;");
+            col->addWidget(head);
+            for(const RoRSyntax::AnimSource &s : RoRSyntax::AnimSources())
+            {
+                if(s.group != g) continue;
+                QPushButton *b = new QPushButton;
+                const QString id = s.id + (s.numbered ? "1" : "");
+                b->setText(s.label + "   (" + s.id + (s.numbered ? "1, 2, ..." : "") + ")");
+                b->setFlat(true);
+                b->setAutoDefault(false);
+                b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+                b->setCheckable(true);
+                b->setChecked(id == current || (s.numbered && RoRSyntax::FindAnimSource(current) == &s));
+                b->setProperty("source", id);
+                b->setStyleSheet("QPushButton { text-align: left; padding: 3px 6px; border: none; } QPushButton:hover { background: #eef4fb; }"
+                                 "QPushButton:checked { background: #dbe9f6; font-weight: 600; }");
+                if(!s.loText.isEmpty()) b->setToolTip(QObject::tr("from: %1\nto: %2").arg(s.loText, s.hiText));
+                col->addWidget(b);
+                entries->append({b, (s.label + " " + s.id + " " + g).toLower(), head});
+                QObject::connect(b, &QPushButton::clicked, &d, [&d, &result, id]() { result = id; d.accept(); });
+            }
+        }
+        col->addStretch();
+        columns->addLayout(col);
+    }
+    QObject::connect(search, &QLineEdit::textChanged, &d, [entries](const QString &t)
+    {
+        QHash<QLabel*, bool> any;
+        for(const Entry &e : *entries)
+        {
+            const bool show = e.text.contains(t.trimmed().toLower());
+            e.button->setVisible(show);
+            any[e.head] = any.value(e.head) || show;
+        }
+        for(auto it = any.constBegin(); it != any.constEnd(); ++it) it.key()->setVisible(it.value());
+    });
+    d.exec();
+    return result;
+}
+
+/* Choice that the mouse wheel does not change while the panel is scrolled */
+struct PanelCombo : public QComboBox { void wheelEvent(QWheelEvent *ev) override { ev->ignore(); } };
+
+/* The animations of one prop as a table and the selected one in detail */
+void MainWindow::BuildAnimationBlock(QVBoxLayout *bl)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    const QVector<int> props = RoRPropLines(nb);
+    if(props.isEmpty())
+    {
+        QLabel *l = new QLabel(tr("The vehicle has no props yet: add one first (Prop)."));
+        l->setStyleSheet("color: #555;");
+        bl->addWidget(l);
+        return;
+    }
+    AnimProp = qBound(0, AnimProp, int(props.size()) - 1);
+    const int prop = props.at(AnimProp);
+    const QVector<int> lines = nb->RoROwnedLines(prop, "add_animation");
+    AnimIndex = qBound(0, AnimIndex, qMax(0, int(lines.size()) - 1));
+    auto refresh = [this]() { QTimer::singleShot(0, this, [this]() { UpdateRoRAll(); RefreshGLViews(); UndoCheckpoint(); }); };
+    auto select = [this](int prop, int index)
+    {
+        StopAnimPreview();
+        AnimProp = prop; AnimIndex = index;
+        QTimer::singleShot(0, this, [this]() { UpdateListPanel(ListTabIndex("Meshes")); });
+    };
+
+    //the prop
+    QHBoxLayout *ph = new QHBoxLayout;
+    ph->addWidget(new QLabel(tr("Prop")));
+    QComboBox *choose = new PanelCombo;
+    for(int i=0; i<props.size(); i++)
+    {
+        const int n = nb->RoROwnedLines(props.at(i), "add_animation").size();
+        choose->addItem(QString("%1: %2%3").arg(i + 1).arg(RoRPropName(nb, props.at(i)), n ? "   (" + QString::number(n) + ")" : QString()));
+    }
+    choose->setCurrentIndex(AnimProp);
+    choose->setMinimumWidth(230);
+    choose->setToolTip(tr("All props of the file, in brackets how many animations they have (line %1)").arg(prop + 1));
+    QObject::connect(choose, QOverload<int>::of(&QComboBox::activated), this, [select](int i) { select(i, 0); });
+    ph->addWidget(choose);
+    ph->addStretch();
+    bl->addLayout(ph);
+
+    //its animations
+    if(!lines.isEmpty())
+    {
+        QGridLayout *g = new QGridLayout;
+        g->setHorizontalSpacing(10);
+        g->setVerticalSpacing(3);
+        const QString heads[] = { "#", QString(), tr("Moves with"), tr("Movement"), tr("At full value") };
+        for(int c=0; c<5; c++) g->addWidget(new QLabel("<b>" + heads[c] + "</b>"), 0, c);
+        for(int r=0; r<lines.size(); r++)
+        {
+            const int line = lines.at(r);
+            const RoRSyntax::Animation a = RoRSyntax::Animation::Parse(nb->RoRLine(line));
+            QToolButton *num = new QToolButton;
+            num->setText(QString::number(r + 1));
+            num->setFixedSize(28, 24);
+            num->setCheckable(true);
+            num->setChecked(r == AnimIndex);
+            num->setToolTip(tr("Line %1: %2").arg(line + 1).arg(nb->RoRLine(line).trimmed()));
+            const int now = AnimProp;
+            QObject::connect(num, &QToolButton::clicked, this, [select, now, r]() { select(now, r); });
+            g->addWidget(num, r + 1, 0);
+            QToolButton *del = new QToolButton;
+            del->setText(QString::fromUtf8("\xC3\x97"));
+            del->setFixedSize(24, 24);
+            del->setToolTip(tr("Remove this animation (Undo: Ctrl+Z)"));
+            QObject::connect(del, &QToolButton::clicked, this, [this, line, refresh]() { StopAnimPreview(); CurrentNodeBeam->RoRRemoveLine(line); refresh(); });
+            g->addWidget(del, r + 1, 1);
+            const RoRSyntax::AnimSource *s = AnimMainSource(a);
+            g->addWidget(new QLabel(AnimSourceText(a).toHtmlEscaped()), r + 1, 2);
+            g->addWidget(new QLabel(AnimModeText(a)), r + 1, 3);
+            g->addWidget(new QLabel(s ? AnimAmount(a, s->hi) : QString("-")), r + 1, 4);
+        }
+        g->setColumnStretch(5, 1);
+        bl->addLayout(g);
+    }
+
+    //templates
+    struct Template { const char *label, *tip; QStringList lines; };
+    const Template templates[] = {
+        {"Gauge needle", "Turns with the revs; for a speedometer choose Speed", {"add_animation 230, 0, 0, source: tacho, mode: y-rotation"}},
+        {"Pedal", "Tilts when the brake is pressed", {"add_animation -18, 0, 0, source: brakes, mode: x-rotation"}},
+        {"Steering wheel", "Turns with the steering", {"add_animation 450, 0, 0, source: steeringwheel, mode: z-rotation"}},
+        {"Gear lever", "Two animations: left - right and forward - back", {"add_animation 15, 0, 0, source: shifterman1, mode: z-rotation", "add_animation 33, 0, 0, source: shifterman2, mode: x-rotation"}},
+        {"Switch (key)", "Goes on and off with a key", {"add_animation 19, 0, 0, source: event, mode: x-rotation, eventlock, event: COMMANDS_10"}},
+        {"Runs all the time", "Keeps turning, one turn per second", {"add_animation 0.18, 0, 0, source: permanent, mode: z-rotation, autoanimate"}}
+    };
+    QGridLayout *tg = new QGridLayout;
+    tg->setSpacing(4);
+    int n = 0;
+    for(const Template &t : templates)
+    {
+        QPushButton *b = new QPushButton("+ " + tr(t.label));
+        b->setToolTip(tr(t.tip) + "\n\n" + t.lines.join("\n"));
+        const QStringList add = t.lines;
+        QObject::connect(b, &QPushButton::clicked, this, [this, prop, add, refresh]()
+        {
+            NodeBeam *nb = CurrentNodeBeam;
+            StopAnimPreview();
+            const int first = nb->RoROwnedLines(prop, "add_animation").size();
+            for(const QString &line : add) nb->RoRInsertOwned(prop, line);
+            AnimIndex = first;
+            refresh();
+        });
+        tg->addWidget(b, n/3, n%3);
+        n++;
+    }
+    tg->setColumnStretch(3, 1);
+    bl->addLayout(tg);
+    if(lines.isEmpty()) return;
+
+    //the selected animation
+    const int line = lines.at(AnimIndex);
+    const RoRSyntax::Animation a = RoRSyntax::Animation::Parse(nb->RoRLine(line));
+    const RoRSyntax::AnimSource *source = AnimMainSource(a);
+    const QStringList sources = a.Option("source");
+    const bool running = a.Has("autoanimate"), shift = a.Shifts() && !a.Turns();
+    auto store = [this, line, refresh](const std::function<void(RoRSyntax::Animation&)> &change) -> bool
+    {
+        RoRSyntax::Animation x = RoRSyntax::Animation::Parse(CurrentNodeBeam->RoRLine(line));
+        const QString before = x.Join();
+        change(x);
+        if(x.Join() == before) return true;
+        const QString why = RoRStoreAnimation(CurrentNodeBeam, line, x);
+        if(!why.isEmpty()) { ui->statusBar->showMessage(why, 8000); return false; }
+        refresh();
+        return true;
+    };
+    QFrame *rule = new QFrame;
+    rule->setFrameShape(QFrame::HLine);
+    rule->setStyleSheet("color: #dddddd;");
+    bl->addWidget(rule);
+    QGridLayout *f = new QGridLayout;
+    f->setHorizontalSpacing(8);
+    f->setVerticalSpacing(5);
+    int row = 0;
+    auto addRow = [f, &row](const QString &label, const QList<QWidget*> &widgets)
+    {
+        f->addWidget(new QLabel(label), row, 0);
+        QHBoxLayout *h = new QHBoxLayout;
+        h->setSpacing(6);
+        for(QWidget *w : widgets) h->addWidget(w);
+        h->addStretch();
+        f->addLayout(h, row, 1);
+        row++;
+    };
+    auto hint = [](const QString &t) { QLabel *l = new QLabel(t); l->setStyleSheet("color: #555;"); return l; };
+    auto number = [this, store](int part, const QString &value, int width = 80) -> QLineEdit*
+    {
+        QLineEdit *e = new QLineEdit(value);
+        e->setFixedSize(width, 24);
+        QObject::connect(e, &QLineEdit::editingFinished, e, [this, e, store, part, value]()
+        {
+            const QString t = e->text().trimmed();
+            if(t == value) return;
+            bool ok = false;
+            t.toDouble(&ok);
+            if(!ok) { ui->statusBar->showMessage(tr("'%1' is not a number (the decimal point is a dot)").arg(t), 8000); e->setText(value); return; }
+            if(!store([part, t](RoRSyntax::Animation &x) { x.SetNumber(part, t); })) e->setText(value);
+        });
+        return e;
+    };
+
+    QToolButton *pick = new QToolButton;
+    pick->setText(AnimSourceText(a).left(44) + QString("   ") + QString(QChar(0x25BE)));
+    pick->setMinimumWidth(230);
+    pick->setFixedHeight(26);
+    pick->setToolTip(tr("What moves the prop: click to choose\nsource: %1").arg(a.Text("source")));
+    QObject::connect(pick, &QToolButton::clicked, this, [this, store, a]()
+    {
+        const QString s = RoRAskSource(this, a.Text("source"));
+        if(!s.isEmpty() && s != a.Text("source")) store([s](RoRSyntax::Animation &x) { AnimSetSource(x, s); });
+    });
+    const QString range = source && !source->loText.isEmpty() ? tr("%1 to %2").arg(source->loText, source->hiText) : QString();
+    addRow(tr("Moves with"), {pick, hint(sources.size() == 1 ? range : QString())});
+    int count = 0;
+    if(sources.size() == 1) RoRSyntax::FindAnimSource(sources.first(), &count);
+    if(source && source->numbered && sources.size() == 1)
+    {
+        QSpinBox *sb = new QSpinBox;
+        sb->setRange(1, 50);
+        sb->setValue(count);
+        sb->setKeyboardTracking(false);
+        const QString id = source->id;
+        QObject::connect(sb, QOverload<int>::of(&QSpinBox::valueChanged), this, [store, id](int v) { store([id, v](RoRSyntax::Animation &x) { x.SetOption("source", id + QString::number(v)); }); });
+        addRow(id == "gear" ? tr("Gear") : tr("Engine"), {sb, hint(id == "gear" ? QString() : tr("number of the engine, from 1"))});
+    }
+    if(sources.contains("event"))
+    {
+        QComboBox *ev = new PanelCombo;
+        ev->setEditable(true);
+        ev->setInsertPolicy(QComboBox::NoInsert);
+        for(const RoRSyntax::InputEvent &e : RoRSyntax::InputEvents) ev->addItem(RoREventText(QString::fromLatin1(e.name)), QString::fromLatin1(e.name));
+        ev->completer()->setFilterMode(Qt::MatchContains);
+        ev->completer()->setCompletionMode(QCompleter::PopupCompletion);
+        const QString value = a.Text("event").toUpper();
+        ev->setCurrentIndex(ev->findData(value));
+        if(ev->currentIndex() < 0) ev->setEditText(value);
+        ev->lineEdit()->setCursorPosition(0);
+        ev->setFixedWidth(300);
+        ev->setToolTip(tr("Input of Rigs of Rods with its standard key, type to search"));
+        auto apply = [ev, store, value]()
+        {
+            const QString t = ev->currentText().section(' ', 0, 0).trimmed().toUpper();
+            if(t == value) return;
+            if(!store([t](RoRSyntax::Animation &x) { x.SetOption("event", t); })) ev->setEditText(value);
+        };
+        QObject::connect(ev, QOverload<int>::of(&QComboBox::activated), ev, apply);
+        QObject::connect(ev->lineEdit(), &QLineEdit::editingFinished, ev, apply);
+        QPushButton *press = new QPushButton(tr("Press a key ..."));
+        QObject::connect(press, &QPushButton::clicked, this, [this, store]()
+        {
+            const QString t = RoRAskKey(this);
+            if(!t.isEmpty()) store([t](RoRSyntax::Animation &x) { x.SetOption("event", t); });
+        });
+        addRow(tr("Key"), {ev, press});
+        QCheckBox *lock = new QCheckBox(tr("Switches on and off (eventlock)"));
+        lock->setChecked(a.Has("eventlock"));
+        QObject::connect(lock, &QCheckBox::toggled, this, [store](bool on) { store([on](RoRSyntax::Animation &x) { x.Set("eventlock", on); }); });
+        addRow(QString(), {lock, hint(tr("off: only while the key is held"))});
+    }
+    if(sources.contains("dashboard"))
+    {
+        QComboBox *link = new PanelCombo;
+        link->setEditable(true);
+        link->addItems(RoRDashboardLinks(nb));
+        const QString value = a.Text("link");
+        link->setCurrentIndex(link->findText(value));
+        if(link->currentIndex() < 0) link->setEditText(value);
+        link->completer()->setFilterMode(Qt::MatchContains);
+        link->completer()->setCompletionMode(QCompleter::PopupCompletion);
+        link->setFixedWidth(230);
+        link->setToolTip(tr("Value of the dashboard: lights are 0 or 1, rpm, speedo_kph, ... have their number"));
+        auto apply = [link, store, value]()
+        {
+            const QString t = link->currentText().trimmed();
+            if(t == value) return;
+            if(t.isEmpty() || !RoRSyntax::IsValue(t) || !store([t](RoRSyntax::Animation &x) { x.SetOption("link", t); })) link->setEditText(value);
+        };
+        QObject::connect(link, QOverload<int>::of(&QComboBox::activated), link, apply);
+        QObject::connect(link->lineEdit(), &QLineEdit::editingFinished, link, apply);
+        addRow(tr("Value"), {link});
+    }
+    {
+        QList<QWidget*> w;
+        for(int k=0; k<6; k++)
+        {
+            if(k == 0) w << hint(tr("Turn"));
+            if(k == 3) w << hint("  " + tr("Shift"));
+            const QString mode = RoRSyntax::AnimModes().at(k);
+            QToolButton *b = new QToolButton;
+            b->setText(mode.left(1).toUpper());
+            b->setFixedSize(28, 24);
+            b->setCheckable(true);
+            b->setChecked(a.Option("mode").contains(mode));
+            b->setStyleSheet("QToolButton:checked { border: 1px solid #2f7fc1; background: #dbe9f6; font-weight: 600; }");
+            static const char *axis[] = { "red", "green", "blue" };
+            b->setToolTip(k < 3 ? tr("Turn around the %1 axis of the mesh (%2)\nOne movement per animation, for a second one add another").arg(tr(axis[k]), mode)
+                                : tr("Shift %1 (%2)\nOne movement per animation, for a second one add another")
+                                  .arg(k == 3 ? tr("from the reference node towards the X node") : k == 4 ? tr("from the reference node towards the Y node") : tr("away from the plane of the nodes"), mode));
+            QObject::connect(b, &QToolButton::clicked, this, [this, store, mode, b]()
+            {
+                bool other = false;
+                store([mode, &other](RoRSyntax::Animation &x) { if(x.Text("mode") != mode) other = AnimSetMode(x, mode); });
+                b->setChecked(true);
+                if(other) ui->statusBar->showMessage(tr("Degrees and lengths are different values: set to a usual one, adjust it"), 8000);
+            });
+            w << b;
+        }
+        addRow(tr("Movement"), w);
+    }
+    {
+        QString text;
+        const double hi = source ? source->hi : 1.0;
+        if(running)
+        {
+            const double speed = qAbs(a.Value(0)*hi*2000.0);
+            text = AnimAmount(a, hi);
+            if(!shift && speed > 0.0) text += tr(", one turn in %1 s").arg(AnimNumber(360.0/speed, 2));
+        }
+        else
+        {
+            text = AnimAmount(a, hi);
+            if(shift && !a.Text("mode").startsWith('z')) text += tr(" x the distance of the nodes");
+            else if(shift) text += " m";
+            if(source && !source->hiText.isEmpty()) text = source->hiText + ": " + text;
+        }
+        QLineEdit *e = number(0, a.Number(0));
+        e->setToolTip(tr("Ratio: the value of the source is multiplied with it. The other direction: the other sign"));
+        addRow(running ? tr("Speed") : tr("Full value"), {e, hint(text)});
+    }
+    {
+        QCheckBox *run = new QCheckBox(tr("Keeps running (autoanimate)"));
+        run->setChecked(running);
+        QObject::connect(run, &QCheckBox::toggled, this, [this, store](bool on)
+        {
+            if(store([on](RoRSyntax::Animation &x) { AnimSetRunning(x, on); }))
+                ui->statusBar->showMessage(on ? tr("The value is a speed now: set to a usual one, adjust it") : tr("The value is the way now: set to a usual one, adjust it"), 8000);
+        });
+        addRow(QString(), {run, hint(running ? QString() : tr("the value is then a speed"))});
+    }
+    if(sources.contains("sequential") && !running)
+    {
+        QLineEdit *up = number(1, a.Number(1), 60), *down = number(2, a.Number(2), 60);
+        addRow(tr("Command keys"), {up, hint(tr("up")), down, hint(tr("down;  0 and 0: the gears of the engine"))});
+    }
+    else if(running)
+    {
+        addRow(tr("Limits"), {number(1, a.Number(1), 60), hint(tr("to")), number(2, a.Number(2), 60),
+                              hint(shift ? tr("0: -10 / 10") : tr("0: -180\xC2\xB0 / 180\xC2\xB0 (full turns)"))});
+        QComboBox *end = new PanelCombo;
+        end->addItems({tr("jumps to the other limit"), tr("stops (noflip)"), tr("turns round (noflip, bounce)")});
+        end->setCurrentIndex(!a.Has("noflip") ? 0 : a.Has("bounce") ? 2 : 1);
+        QObject::connect(end, QOverload<int>::of(&QComboBox::activated), this, [store](int i)
+        { store([i](RoRSyntax::Animation &x) { x.Set("noflip", i > 0); x.Set("bounce", i == 2); }); });
+        addRow(tr("At the limit"), {end});
+    }
+    else if(a.Value(1) != 0.0 || a.Value(2) != 0.0)
+    {
+        QPushButton *zero = new QPushButton(tr("Set to 0, 0"));
+        QObject::connect(zero, &QPushButton::clicked, this, [store]() { store([](RoRSyntax::Animation &x) { x.SetNumber(1, "0"); x.SetNumber(2, "0"); }); });
+        addRow(tr("Limits"), {hint(a.Number(1) + ", " + a.Number(2) + "   " + tr("work only with \"Keeps running\"")), zero});
+    }
+    f->setColumnStretch(1, 1);
+    bl->addLayout(f);
+    QLabel *text = new QLabel(nb->RoRLine(line).trimmed());
+    text->setWordWrap(true);
+    text->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    text->setStyleSheet("background: #263033; color: #cfe3ee; padding: 5px; font-family: Consolas, 'DejaVu Sans Mono', monospace;");
+    text->setToolTip(tr("Line %1 of the file").arg(line + 1));
+    bl->addWidget(text);
+    const QVector<RoRLineProblem> bad = RoRSyntax::LineProblems("add_animation", nb->RoRLine(line));
+    if(!bad.isEmpty())
+    {
+        QStringList t;
+        for(const RoRLineProblem &p : bad) t << p.Message();
+        QLabel *l = new QLabel(t.join("\n"));
+        l->setWordWrap(true);
+        l->setStyleSheet("color: #b02020;");
+        bl->addWidget(l);
+    }
+}
+
+/* The bar "Try it" at the bottom of the 3D view: moves the prop with the
+   selected animation as the game would; the file does not change */
+void MainWindow::BuildAnimBar()
+{
+    GLWidget *view = glWidgetViews[0];
+    QFrame *bar = new RoundedOverlayFrame(view);
+    AnimBar = bar;
+    bar->setObjectName("animBar");
+    bar->setStyleSheet("QFrame#animBar { background: #ffffff; border: 1px solid #b0b0b0; border-radius: 5px; } QLabel { color: #333; background: transparent; border: none; }");
+    QHBoxLayout *h = new QHBoxLayout(bar);
+    h->setContentsMargins(10, 5, 10, 5);
+    h->setSpacing(8);
+    h->addWidget(new QLabel("<b>" + tr("Try it") + "</b>"));
+    AnimLow = new QLabel;
+    h->addWidget(AnimLow);
+    AnimSlider = new QSlider(Qt::Horizontal);
+    AnimSlider->setRange(0, 1000);
+    AnimSlider->setMinimumWidth(120);
+    h->addWidget(AnimSlider, 1);
+    AnimHigh = new QLabel;
+    h->addWidget(AnimHigh);
+    AnimText = new QLabel;
+    h->addWidget(AnimText);
+    AnimPlay = new QPushButton(tr("Play"));
+    AnimPlay->setCheckable(true);
+    h->addWidget(AnimPlay);
+    QPushButton *reset = new QPushButton(tr("Reset"));
+    h->addWidget(reset);
+    AnimTimer = new QTimer(this);
+    AnimTimer->setInterval(30);
+    QObject::connect(AnimSlider, &QSlider::valueChanged, this, [this]() { AnimOn = true; ShowAnimPreview(0.0); });
+    QObject::connect(AnimPlay, &QPushButton::toggled, this, [this](bool on)
+    {
+        if(!on) { AnimTimer->stop(); return; }
+        AnimOn = true;
+        AnimUp = true;
+        AnimClock.start();
+        AnimTimer->start();
+    });
+    QObject::connect(reset, &QPushButton::clicked, this, [this]() { StopAnimPreview(); UpdateAnimBar(); });
+    QObject::connect(AnimTimer, &QTimer::timeout, this, [this]()
+    {
+        const double seconds = qMin(0.1, AnimClock.restart()/1000.0);
+        const RoRSyntax::Animation a = RoRSyntax::Animation::Parse(CurrentNodeBeam->RoRLine(CurrentAnimLine()));
+        if(!a.Has("autoanimate"))
+        {
+            //there and back in 3 seconds each
+            int v = AnimSlider->value() + (AnimUp ? 1 : -1)*qRound(seconds*1000.0/3.0);
+            if(v >= 1000) { v = 1000; AnimUp = false; }
+            if(v <= 0) { v = 0; AnimUp = true; }
+            const QSignalBlocker b(AnimSlider);
+            AnimSlider->setValue(v);
+        }
+        ShowAnimPreview(seconds);
+    });
+    struct Watcher : public QObject
+    {
+        std::function<void()> place;
+        bool eventFilter(QObject *, QEvent *e) override { if(e->type() == QEvent::Resize || e->type() == QEvent::Show) place(); return false; }
+    };
+    Watcher *w = new Watcher;
+    w->setParent(bar);
+    w->place = [view, bar]()
+    {
+        const int width = qMin(view->width() - 16, 760), height = bar->sizeHint().height();
+        bar->setGeometry((view->width() - width)/2, view->height() - height - 10, qMax(100, width), height);
+        bar->raise();
+    };
+    view->installEventFilter(w);
+    AnimBarPlace = w->place;
+    bar->hide();
+}
+
+/* Line of the animation shown in the panel (-1: none) */
+int MainWindow::CurrentAnimLine() const
+{
+    const QVector<int> props = RoRPropLines(CurrentNodeBeam);
+    if(AnimProp < 0 || AnimProp >= props.size()) return -1;
+    return CurrentNodeBeam->RoROwnedLines(props.at(AnimProp), "add_animation").value(AnimIndex, -1);
+}
+
+void MainWindow::StopAnimPreview()
+{
+    AnimOn = false;
+    if(AnimTimer) AnimTimer->stop();
+    if(AnimPlay) { const QSignalBlocker b(AnimPlay); AnimPlay->setChecked(false); }
+    AnimMotion = RoRSyntax::AnimState();
+    AnimRest = true;
+    if(CurrentNodeBeam && CurrentNodeBeam->RoRPreviewLine >= 0) { CurrentNodeBeam->RoRPreviewLine = -1; RefreshGLViews(); }
+}
+
+/* Texts and place of the bar for the animation in the panel; without one
+   (or another tab on top) it is hidden */
+void MainWindow::UpdateAnimBar()
+{
+    if(!AnimBar) return;
+    const int which = ListTabIndex("Meshes");
+    const int line = LeftStackWidget && LeftStackWidget->currentWidget() == ListViews[which] ? CurrentAnimLine() : -1;
+    if(line < 0) { StopAnimPreview(); AnimBar->hide(); return; }
+    const RoRSyntax::Animation a = RoRSyntax::Animation::Parse(CurrentNodeBeam->RoRLine(line));
+    const RoRSyntax::AnimSource *s = AnimMainSource(a);
+    AnimLow->setText(s ? s->loText : QString());
+    AnimHigh->setText(s ? s->hiText : QString());
+    const bool fixed = !s || s->lo == s->hi;       //permanent: nothing to slide
+    AnimSlider->setVisible(!fixed);
+    AnimPlay->setVisible(!fixed || a.Has("autoanimate"));
+    if(AnimRest)
+    {
+        //the place where the source does nothing, "keeps running": full
+        const QSignalBlocker b(AnimSlider);
+        const double rest = fixed ? 0.0 : a.Has("autoanimate") ? 1.0 : qBound(0.0, -s->lo/(s->hi - s->lo), 1.0);
+        AnimSlider->setValue(qRound(rest*1000.0));
+        AnimRest = false;
+    }
+    ShowAnimPreview(0.0);
+    AnimBar->show();
+    if(AnimBarPlace) AnimBarPlace();
+}
+
+/* Where the prop is with the value of the slider, seconds after the last call */
+void MainWindow::ShowAnimPreview(double seconds)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    const int line = CurrentAnimLine();
+    if(line < 0) { StopAnimPreview(); return; }
+    const RoRSyntax::Animation a = RoRSyntax::Animation::Parse(nb->RoRLine(line));
+    const RoRSyntax::AnimSource *s = AnimMainSource(a);
+    const double value = s ? s->lo + (s->hi - s->lo)*AnimSlider->value()/1000.0 : 0.0;
+    AnimText->setText("<b>" + AnimAmount(a, value) + "</b>");
+    if(!AnimOn) { if(nb->RoRPreviewLine >= 0) { nb->RoRPreviewLine = -1; RefreshGLViews(); } return; }
+    const int prop = RoRPropLines(nb).value(AnimProp, -1);
+    for(const RoRMeshMarker &m : nb->RoRExtra.MeshMarkers)
+    {
+        if(m.Flexbody || m.Line != prop) continue;
+        const double rot0[3] = { m.RotX, m.RotY, m.RotZ }, off0[3] = { m.OffsetX, m.OffsetY, m.OffsetZ };
+        double rot[3], off[3];
+        RoRSyntax::Animate(a, value, seconds, rot0, off0, AnimMotion, rot, off);
+        for(int k=0; k<3; k++) { nb->RoRPreviewRotation[k] = float(rot[k]); nb->RoRPreviewOffset[k] = float(off[k]); }
+        nb->RoRPreviewLine = prop;
+    }
+    RefreshGLViews();
+}
+
 void MainWindow::ShowListBlock(int which, const QString &key)
 {
     ListHighlight[which] = key;
@@ -11257,7 +12082,10 @@ void MainWindow::UpdateListPanel(int which)
     auto refresh = [this]() { QTimer::singleShot(0, this, [this]() { UpdateRoRAll(); RefreshGLViews(); UndoCheckpoint(); }); };
     QFrame *marked = nullptr;
     int shownBlocks = 0;
-    for(const ListDef &d : ListDefs(which))
+    //the movement directly below the props it belongs to
+    QVector<ListDef> blocks = ListDefs(which);
+    for(int i=2; i<blocks.size(); i++) if(blocks.at(i).key == "animations") blocks.move(i, 1);
+    for(const ListDef &d : blocks)
     {
         const bool buoy = d.key == "buoyancy";
         const auto lines = buoy ? QVector<QPair<int, QString>>() : ListLines(nb, d);
@@ -11330,6 +12158,12 @@ void MainWindow::UpdateListPanel(int which)
             v->addWidget(box);
             continue;
         }
+        if(d.key == "animations")
+        {
+            BuildAnimationBlock(bl);
+            v->addWidget(box);
+            continue;
+        }
         if(d.cols.isEmpty())   //skin: too many lines for a table
         {
             QLabel *info = new QLabel(tr("%1 skin triangles. Options of the triangles: Beams and Boat tab; the triangles are drawn in the 3D view.").arg(lines.size()));
@@ -11386,6 +12220,24 @@ void MainWindow::UpdateListPanel(int which)
                                     .arg(tok.mid(nodeFirst, col.tok).join(", ")).arg(line + 1));
                     continue;
                 }
+                if(col.kind == 'a')
+                {
+                    const int n = nb->RoROwnedLines(line, "add_animation").size();
+                    QToolButton *b = new QToolButton;
+                    b->setText(n ? QString::number(n) : QString("+"));
+                    b->setFixedSize(32, 24);
+                    b->setToolTip(n ? tr("Animations of this prop: show them") : tr("The prop does not move: add an animation"));
+                    if(n) b->setStyleSheet("QToolButton { border: 1px solid #2f7fc1; background: #dbe9f6; border-radius: 3px; font-weight: 600; }");
+                    QObject::connect(b, &QToolButton::clicked, this, [this, line, which]()
+                    {
+                        StopAnimPreview();
+                        AnimProp = qMax(0, int(RoRPropLines(CurrentNodeBeam).indexOf(line)));
+                        AnimIndex = 0;
+                        QTimer::singleShot(0, this, [this, which]() { ShowListBlock(which, "animations"); });
+                    });
+                    g->addWidget(b, r + 1, c + 2);
+                    continue;
+                }
                 const int k = ListColTok(col, sec);
                 const bool group = col.kind == 'g';
                 const bool rest = col.kind == 'r';
@@ -11436,8 +12288,9 @@ void MainWindow::UpdateListPanel(int which)
                 else
                 {
                     QLineEdit *le = new QLineEdit(value);
+                    le->setCursorPosition(0);   //a longer value: its beginning
                     le->setFixedSize(col.width + 10, 24);
-                    le->setToolTip(fieldTip);
+                    le->setToolTip(value.size() > 5 ? value + "\n" + fieldTip : fieldTip);
                     QObject::connect(le, &QLineEdit::editingFinished, le, [le, value, store]()
                     {
                         if(!store(le->text())) { le->setText(value); }
@@ -11453,6 +12306,9 @@ void MainWindow::UpdateListPanel(int which)
                 NodeBeam *nb = CurrentNodeBeam;
                 //new entries take the values of this row
                 for(const auto &f : newValues) if(QLineEdit *e = RoRCreateValues.value(f.first)) e->setText(f.second);
+                //its animations in the block below
+                const int prop = RoRPropLines(nb).indexOf(line);
+                if(prop >= 0 && prop != AnimProp) { StopAnimPreview(); AnimProp = prop; AnimIndex = 0; }
                 //light it up in 3D (click again: off)
                 const bool off = nb->RoRGlowLine == line;
                 nb->RoRGlowLine = off ? -1 : line;
@@ -11475,15 +12331,12 @@ void MainWindow::UpdateListPanel(int which)
             del->setFixedSize(24, 24);
             del->setToolTip(tr("Remove this line (Undo: Ctrl+Z)"));
             g->addWidget(del, r + 1, 1);   //next to the number: always in view
-            const bool withForset = sec == "flexbodies";
-            QObject::connect(del, &QToolButton::clicked, this, [this, line, withForset]()
+            QObject::connect(del, &QToolButton::clicked, this, [this, line]()
             {
                 CurrentNodeBeam->RoRGlowLine = -1;
                 CurrentNodeBeam->RoRGlowNodes.clear();
-                QVector<int> rm = QVector<int>() << line;
-                //a flexbody goes with its forset line
-                if(withForset && CurrentNodeBeam->RoRLine(line + 1).trimmed().toLower().startsWith("forset")) rm << line + 1;
-                CurrentNodeBeam->RoRRemoveLines(rm);
+                StopAnimPreview();
+                CurrentNodeBeam->RoRRemoveLine(line);   //with the lines that belong to it (forset, add_animation)
                 QTimer::singleShot(0, this, [this]() { UpdateRoRAll(); RefreshGLViews(); UndoCheckpoint(); });
             });
         }
@@ -11521,6 +12374,7 @@ void MainWindow::UpdateListPanel(int which)
     }
     v->addStretch();
     view->setWidget(page);
+    if(tab == "Meshes") UpdateAnimBar();
     //wide enough for the tables (the splitter gives the left side that much)
     const int need = qMin(page->sizeHint().width() + view->verticalScrollBar()->sizeHint().width() + 12, 760);
     QTimer::singleShot(0, this, [this, need]()

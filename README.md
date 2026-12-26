@@ -111,11 +111,11 @@ you need them.
 | Drivetrain | Engine, engoption, torque curve, brakes, TC/ABS, cruise control |
 | Hydraulics | Shocks, hydros, commands |
 | Aircraft / Boat | Wings, propellers, turbojets, fusedrag / screwprops, buoyant skin |
-| Hooks & Ropes, Lights & Sounds, Cameras, Meshes | The other RoR sections as tables with picking in 3D |
+| Hooks & Ropes, Lights & Sounds, Cameras, Meshes | The other RoR sections as tables with picking in 3D; Meshes also has the movement of the props (add_animation), which can be tried out in 3D |
 | Section | Cut the vehicle like in Creo View, measure the cut |
 | Blueprints | One picture per side, size and position by value or by hand |
 | Physics | Drop test with the RoR rules: rest position, shock travel, beam stress, wheel loads |
-| Checks | Warnings and errors of the vehicle; a click lights up the node or beam |
+| Checks | Warnings and errors of the vehicle; a click lights up the node or beam, a double click opens the whole message |
 | Display | What the 3D view shows |
 
 ### Working
