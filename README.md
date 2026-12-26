@@ -12,8 +12,8 @@ Status: 0.38 in development (branch `dev-0.38`).
 
 ## Building
 
-The editor is a Qt project (`source/BNEditor.pro`). It builds with
-**Qt 6** (6.8 LTS recommended) and still with Qt 5.15.
+The editor is a Qt project (`source/BNEditor.pro`). It needs
+**Qt 6** (6.8 or newer) and C++17.
 Whatever the platform, the result goes to the `Build` folder next to `source`:
 `Build/release` or `Build/debug` holds the program, `Build/obj` the
 intermediate files. `Build` is not part of the repository.
@@ -21,9 +21,12 @@ intermediate files. `Build` is not part of the repository.
 ### Windows (Visual Studio 2022)
 
 Needed: Visual Studio 2022 with "Desktop development with C++" and Qt for
-MSVC 64 bit, installed with the Qt Online Installer:
-- Qt 6: "MSVC 2022 64-bit" (for example `C:\Qt\6.8.3\msvc2022_64`)
-- or Qt 5.15: "MSVC 2019 64-bit" (for example `C:\Qt\5.15.2\msvc2019_64`)
+MSVC 64 bit ("MSVC 2022 64-bit", for example `C:\Qt\6.10.3\msvc2022_64`).
+Install Qt with the Qt Online Installer, or without a Qt account with Python:
+```powershell
+python -m pip install aqtinstall
+python -m aqt install-qt windows desktop 6.10.3 win64_msvc2022_64 -O C:\Qt
+```
 
 Optionally the Qt VS Tools extension. Below `<Qt>` stands for that folder.
 
@@ -35,34 +38,23 @@ Optionally the Qt VS Tools extension. Below `<Qt>` stands for that folder.
    cd <repo>\source
    <Qt>\bin\qmake.exe -tp vc BNEditor.pro
    ```
-3. Open `source\BNEditor.sln`. Only with Qt 5.15: it writes the toolset of
-   VS 2019 (v142); right click the solution > "Retarget solution" > v143
-   (again whenever qmake creates the project anew).
+3. Open `source\BNEditor.sln`.
 4. Build "Release". The program is `Build\release\BNEditor.exe`.
-5. Copy the Qt libraries next to it once.
-   Qt 6:
+5. Copy the Qt libraries next to it once:
    ```powershell
-   <Qt>\bin\windeployqt.exe --release --no-opengl-sw --no-system-d3d-compiler --no-translations <repo>\Build\release\BNEditor.exe
+   <Qt>\bin\windeployqt.exe --release --no-translations --no-opengl-sw --no-system-d3d-compiler --no-system-dxc-compiler --no-network --no-svg --skip-plugin-types generic,iconengines,networkinformation,tls --exclude-plugins qsvg,qicns,qwbmp <repo>\Build\release\BNEditor.exe
+   Remove-Item <repo>\Build\release\icuuc.dll -ErrorAction SilentlyContinue
    ```
-   Needed are `Qt6Core`, `Qt6Gui`, `Qt6Widgets`, `Qt6OpenGL`,
-   `Qt6OpenGLWidgets` and the folders `platforms` (`qwindows.dll`, the
-   program does not start without it), `imageformats` (JPG, TGA, ... for
-   blueprints) and `styles`.
-   Qt 5.15:
-   ```powershell
-   <Qt>\bin\windeployqt.exe --release --no-angle --no-opengl-sw --no-svg --no-translations <repo>\Build\release\BNEditor.exe
-   ```
-   (`Qt5Core`, `Qt5Gui`, `Qt5Widgets`, `Qt5OpenGL` and the same folders.)
-   - `--no-opengl-sw` leaves out `opengl32sw.dll` (about 20 MB, software
-     OpenGL for PCs without a graphics driver): the editor needs a working
-     OpenGL driver anyway.
-   - `--no-system-d3d-compiler` (Qt 6) leaves out `D3Dcompiler_47.dll`, and
-     `--no-angle` (Qt 5) `libEGL.dll`, `libGLESv2.dll` and
-     `D3Dcompiler_47.dll`: the editor draws with desktop OpenGL, not Direct3D.
-   - `--no-svg` (Qt 5) leaves out `Qt5Svg.dll`: the editor uses no SVG.
+   This is all the program needs next to it: `Qt6Core`, `Qt6Gui`,
+   `Qt6Widgets`, `Qt6OpenGL`, `Qt6OpenGLWidgets` and the folders `platforms`
+   (`qwindows.dll`, it does not start without it), `imageformats` (JPG, TGA,
+   ... for blueprints and textures) and `styles`. Left out are software
+   OpenGL (`opengl32sw.dll`), the Direct3D shader compilers
+   (`D3Dcompiler_47.dll`, `dxcompiler.dll`, about 22 MB), network and SVG:
+   the editor uses none of them. `icuuc.dll` is a part of Windows 10 and 11.
 
-When switching between Qt 5 and Qt 6, delete `Build` (and the old Qt DLLs
-next to the program) first.
+Coming from a Qt 5 build, delete `Build` (and the old Qt DLLs next to the
+program) first.
 
 Without Visual Studio's project: in the developer shell
 `qmake ..\source\BNEditor.pro` and `nmake release` (or `jom`) in an empty
@@ -70,19 +62,18 @@ folder work as well.
 
 ### Linux
 
-Needed: a C++ compiler, make, Qt 6 (base, OpenGL, OpenGL widgets) or Qt 5
-(core, gui, widgets, opengl) and the OpenGL/GLU development files.
+Needed: a C++ compiler, make, Qt 6 (base, OpenGL, OpenGL widgets)
+and the OpenGL/GLU development files.
 
-* Debian / Ubuntu, Qt 6: `sudo apt install build-essential qt6-base-dev libqt6opengl6-dev libgl-dev libglu1-mesa-dev`
-* Debian / Ubuntu, Qt 5: `sudo apt install build-essential qtbase5-dev qt5-qmake libqt5opengl5-dev libglu1-mesa-dev`
-* Arch / CachyOS: `sudo pacman -S base-devel qt6-base glu` (Qt 5: `qt5-base`)
-* Fedora: `sudo dnf install gcc-c++ make qt6-qtbase-devel mesa-libGLU-devel` (Qt 5: `qt5-qtbase-devel`)
+* Debian / Ubuntu: `sudo apt install build-essential qt6-base-dev libqt6opengl6-dev libgl-dev libglu1-mesa-dev`
+* Arch / CachyOS: `sudo pacman -S base-devel qt6-base glu`
+* Fedora: `sudo dnf install gcc-c++ make qt6-qtbase-devel mesa-libGLU-devel`
 
 Then:
 ```sh
 cd <repo>
 mkdir -p tmp-build && cd tmp-build
-qmake6 ../source/BNEditor.pro     # Qt 5: qmake (or qmake-qt5)
+qmake6 ../source/BNEditor.pro
 make -j$(nproc)
 ../Build/release/BNEditor
 ```

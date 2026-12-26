@@ -5,23 +5,7 @@ HtmlInputDialog::HtmlInputDialog(QWidget *parent, QString html) :
     QDialog(parent),
     ui(new Ui::HtmlInputDialog)
 {
-    //Create webview and add it in layout
     ui->setupUi(this);
-#ifdef HAVE_WEBKIT
-    webview = new QWebView;
-    ui->verticalLayout->addWidget(webview);
-
-    //Find out html path
-    QString path = qApp->applicationDirPath();
-    path+= "/" + html;
-
-    //Load the page
-    url_path =  url_path.fromLocalFile(path);
-    webview->load(url_path);
-
-    //Connect signal
-    QObject::connect(webview,SIGNAL(urlChanged(QUrl)),this,SLOT(UrlChanged(QUrl)));
-#endif
 }
 
 HtmlInputDialog::~HtmlInputDialog()

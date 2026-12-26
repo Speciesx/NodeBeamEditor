@@ -4,19 +4,10 @@
 #
 #-------------------------------------------------
 
-QT       += core gui
-qtHaveModule(webkitwidgets) {
-    QT += webkitwidgets
-    DEFINES += HAVE_WEBKIT
-}
-QT       += opengl
-greaterThan(QT_MAJOR_VERSION, 5) {
-    QT += openglwidgets   # Qt 6: QOpenGLWidget
-    CONFIG += c++17       # Qt 6 needs C++17
-}
-#QT       += testlib
+lessThan(QT_MAJOR_VERSION, 6): error("The NodeBeam Editor needs Qt 6 (this qmake belongs to Qt $$QT_VERSION)")
 
-greaterThan(QT_MAJOR_VERSION, 4): QT += widgets
+QT       += core gui widgets opengl openglwidgets
+CONFIG   += c++17
 
 TARGET = BNEditor
 TEMPLATE = app

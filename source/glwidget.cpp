@@ -1038,10 +1038,8 @@ void GLWidget::paintGL()
 }
 
 /* Draw text at a 3D position.
-   QGLWidget::renderText(x, y, z, ...) truncates the device pixel ratio to an
-   integer (Qt 5.15), so with 150% display scaling the labels end up 1.5x too
-   far from the origin. Project the point ourselves and use the 2D overload,
-   which works in logical pixels. */
+   Projects the point and uses the 2D renderText, which works in logical
+   pixels: right with any display scaling (150%). */
 void GLWidget::renderText3D(double x, double y, double z, const QString &str, const QFont &font)
 {
     GLdouble model[16], proj[16];

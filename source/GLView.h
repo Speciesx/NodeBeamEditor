@@ -1,7 +1,7 @@
 #ifndef GLVIEW_H
 #define GLVIEW_H
 
-/* Base of the 3D and orthographic views: QOpenGLWidget (Qt 5.15 and Qt 6)
+/* Base of the 3D and orthographic views: QOpenGLWidget
    with what the views used from the old QGLWidget:
    - updateGL(): draws at once (picking reads the result right after it)
    - renderText(): text in window coordinates (logical pixels), drawn over
