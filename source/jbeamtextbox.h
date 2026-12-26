@@ -52,7 +52,7 @@ public:
     bool FindNodeContainer(QString *JBEAM_box, QString nodename, int &NodeBegin, int &NodeEnd, bool FindComma, int &RealNodeEnd);
     bool FindNodeContainer2(QString *JBEAM_box, QString nodename, int &nodesBegin, int &pos1, int &pos2);
     bool FindNodesSection(QString *JBEAM_box, int offset, int &nodesBegin, int &nodesEnd);
-    bool FindBeamContainer(QString *JBEAM_box, QString beam, int &Begin, int &End, bool FindComma,int &RealEnd);
+    bool FindBeamContainer(QString *JBEAM_box, QString beam, int &Begin, bool FindComma,int &RealEnd);
     bool JBEAM_FindOtherContainer(QString JBEAM_box, QString listtype, int &Begin, int &End);
 
     /* Add */

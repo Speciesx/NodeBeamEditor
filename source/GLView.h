@@ -18,6 +18,16 @@
 #include <QVector>
 #include <QHash>
 
+/* OpenGL counts the rows of a picture from the bottom */
+inline QImage RowsFromBottom(const QImage &image)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+    return image.flipped(Qt::Vertical);
+#else
+    return image.mirrored();
+#endif
+}
+
 class GLView : public QOpenGLWidget
 {
     Q_OBJECT

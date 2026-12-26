@@ -665,9 +665,6 @@ void GLWidget::RenderTextInScene(bool names)
                 {
                     QPainter painter(this);
                     //painter.setRenderHint(QPainter::Antialiasing);
-                    if(NBPointer->Nodes[i3].GlobalID == NBPointer->ActiveNode);
-                    else;
-
                     renderText3D(NBPointer->Nodes[i3].locX, NBPointer->Nodes[i3].locY+0.02f, NBPointer->Nodes[i3].locZ, NBPointer->Nodes[i3].NodeName, QFont( "times", 10, QFont::Normal, 0 ));
                     painter.end();
                 }
@@ -687,9 +684,6 @@ void GLWidget::RenderTextInScene(bool names)
                 {
                     QPainter painter(this);
                     //painter.setRenderHint(QPainter::Antialiasing);
-                    if(NBPointer->Nodes[i3].GlobalID == NBPointer->ActiveNode);
-                    else;
-
                     renderText3D(NBPointer->Nodes[i3].locX, NBPointer->Nodes[i3].locY+0.02f, NBPointer->Nodes[i3].locZ, QString::number(NBPointer->Nodes[i3].GlobalID), QFont( "times", 10, QFont::Normal, 0 ));
                     painter.end();
                 }
@@ -1011,7 +1005,6 @@ void GLWidget::paintGL()
     if(MovingNodes > 0) Draw3DCursor();
     else if(ScalingNodes > 0) Draw3DCursor_Scale();
     else if(RotatingNodes > 0) Draw3DCursor_Rotate();
-    else if(ShowArrows); //DrawAxisArrows();
     glColor3f(0.6f, 0.6f, 0.6f);  //Set text color
     renderText(10, yHeight-20, TextOverlay, QFont( "Arial", 14, QFont::Bold, 0 ) );
 
@@ -2478,7 +2471,7 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
         updateGL();
     }
     else if(AddingJbeam>-1) updateGL();
-    else if(PrintPickedNodeName>0) updateGL();
+    else if(PrintPickedNodeName) updateGL();
     else if(AddingWheels==1)
     {
         TextOverlay = "Choose 1st wheel node";
@@ -4339,7 +4332,7 @@ bool GLWidget::LoadRefMesh(QString filename)
         buffer.create();
         buffer.bind();
         buffer.setUsagePattern(QOpenGLBuffer::StaticDraw);
-        buffer.allocate(verts.constData(), verts.size()*sizeof(GLfloat));
+        buffer.allocate(verts.constData(), int(verts.size()*sizeof(GLfloat)));
 
         //Create vertex array object
         if(VAO.isCreated()) VAO.destroy();

@@ -121,7 +121,7 @@ GLuint GLView::bindTexture(const QImage &image)
         glBindTexture(GL_TEXTURE_2D, it.value());
         return it.value();
     }
-    const QImage gl = image.convertToFormat(QImage::Format_RGBA8888).mirrored();   //OpenGL rows go up
+    const QImage gl = RowsFromBottom(image.convertToFormat(QImage::Format_RGBA8888));   //OpenGL rows go up
     GLuint id = 0;
     glGenTextures(1, &id);
     glBindTexture(GL_TEXTURE_2D, id);

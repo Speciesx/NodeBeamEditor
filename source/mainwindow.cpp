@@ -1316,9 +1316,12 @@ void MainWindow::on_actionExport_to_BeamNG_triggered()
     {
         JBEAM_UpdateAllNodes();
         Timer.start();
-        //CurrentNodeBeam->ExportBeamNG(fileName);
-
-        if(CurrentNodeBeam->JBEAM_SaveAs(fileName,JBEAMtextbox->toPlainText()))
+        QString why;
+        if(!CurrentNodeBeam->JBEAM_SaveAs(fileName,JBEAMtextbox->toPlainText(), why))
+        {
+            QMessageBox::warning(this, tr("Export to JBeam"), why);
+            return;
+        }
         {
             QStringList filepath = fileName.split('/');
             QString title = filepath.last() + " - " + EditorTitle;
@@ -1346,7 +1349,9 @@ void MainWindow::on_actionSave_triggered()
     if ((!fileName.isEmpty() && (ui->actionReload->isEnabled())))
     {
         JBEAM_UpdateAllNodes();
-        if(CurrentNodeBeam->JBEAM_SaveAs(fileName,JBEAMtextbox->toPlainText()))
+        QString why;
+        if(!CurrentNodeBeam->JBEAM_SaveAs(fileName,JBEAMtextbox->toPlainText(), why)) QMessageBox::warning(this, tr("Save"), why);
+        else
         {
             QString resultt = "JBEAM saved ";
             ui->statusBar->showMessage(resultt,10000);
@@ -1420,7 +1425,8 @@ void MainWindow::on_actionExport_to_Rigs_of_Rods_triggered()
         QMessageBox::information(this, tr("Save As Rigs of Rods"),
             tr("No Rigs of Rods file is open, so only nodes and beams are written\n"
                "(with default globals, cameras and cinecam)."));
-        CurrentNodeBeam->ExportRoR(fileName);
+        QString why;
+        if(!CurrentNodeBeam->ExportRoR(fileName, why)) { QMessageBox::warning(this, tr("Save As Rigs of Rods"), why); return; }
         ui->statusBar->showMessage(tr("Saved %1 (nodes and beams only)").arg(QFileInfo(fileName).fileName()), 8000);
         return;
     }
@@ -1851,7 +1857,7 @@ void MainWindow::on_treeWidget_itemCollapsed(QTreeWidgetItem *item)
 
 }
 
-void MainWindow::on_treeWidget_itemExpanded(QTreeWidgetItem *item)
+void MainWindow::on_treeWidget_itemExpanded(QTreeWidgetItem *)
 {
     /*
     CurrentNodeBeam->NodeGroups[item->text(3).toInt()].draw=1;
@@ -1885,15 +1891,8 @@ void MainWindow::on_treeWidget_2_itemExpanded(QTreeWidgetItem *item)
     }
 }
 
-//Add nodes button
-void MainWindow::on_pushButton_6_clicked()
-{
-
-
-
-}
 //Z coordinate
-void MainWindow::on_lineEdit_zcoordinate_textChanged(const QString &arg1)
+void MainWindow::on_lineEdit_zcoordinate_textChanged(const QString &)
 {
     bool ok=0;
     for(int i=0; i<4; i++)
@@ -1917,7 +1916,7 @@ void MainWindow::on_lineEdit_zcoordinate_textChanged(const QString &arg1)
     }
 }
 //Snap to grid checkbox
-void MainWindow::on_checkBox_gridsnap_stateChanged(int arg1)
+void MainWindow::on_checkBox_gridsnap_stateChanged(int)
 {
     if(ui->checkBox_gridsnap->isChecked())
     {
@@ -1953,12 +1952,6 @@ void MainWindow::GridSizeChanged()
     }
 }
 
-/* Choosing beam group to add beams in */
-void MainWindow::on_comboBox_currentIndexChanged(const QString &arg1)
-{
-
-}
-
 /* Zoom the 3D view */
 void MainWindow::on_spinBox_valueChanged(int arg1)
 {
@@ -1973,7 +1966,7 @@ void MainWindow::on_spinBox_valueChanged(int arg1)
 }
 
 /* Change beam group */
-void MainWindow::on_comboBox_currentIndexChanged(int index)
+void MainWindow::on_comboBox_currentIndexChanged(int)
 {
     ui->toolButton_12->setEnabled(1);
 }
@@ -1990,16 +1983,12 @@ void MainWindow::on_toolButton_12_clicked()
 
 
 /* Enable node group apply button, when combobox index has changed */
-void MainWindow::on_comboBox_2_currentIndexChanged(const QString &arg1)
+void MainWindow::on_comboBox_2_currentIndexChanged(int)
 {
     ui->toolButton_13->setEnabled(1);
 }
 
 
-void MainWindow::on_pushButton_19_clicked()
-{
-
-}
 /* Apply node group change button */
 void MainWindow::on_toolButton_13_clicked()
 {
@@ -2009,15 +1998,6 @@ void MainWindow::on_toolButton_13_clicked()
     {
         glWidgetOViews[i]->CurrentNodeGroup=ui->comboBox_2->currentIndex();
     }
-}
-
-/* Toggle rectangle selection */
-void MainWindow::on_pushButton_9_clicked()
-{
-
-
-
-
 }
 
 /* Hide all / Show all nodes */
@@ -2066,10 +2046,6 @@ void MainWindow::on_pushButton_21_hidebeams_clicked()
 }
 
 
-void MainWindow::on_pushButton_22_shownodenumbers_clicked()
-{
-
-}
 /* Show node names button */
 void MainWindow::on_checkBox_clicked()
 {
@@ -2126,7 +2102,6 @@ void MainWindow::OpenJbeams(QStringList fileNames)
     if(!fileNames.isEmpty()) ShowStartPage(false);
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     QElapsedTimer timer;
-    int time1, time2, time3;
 
     processBar * infobar = new processBar(this);
     infobar->show();
@@ -2357,16 +2332,6 @@ void MainWindow::on_pushButton_14_clicked()
     MainNodeBeamUpdated();
 }
 
-/* Parse JBEAM widget */
-void MainWindow::on_pushButton_DeleteNode_clicked()
-{
-    //Text from text browser to QByteArray
-    QByteArray JBeamInputText;
-    JBeamInputText.append(JBEAMtextbox->toPlainText().toUtf8());
-
-
-}
-
 /* File->Exit */
 void MainWindow::on_actionExit_triggered()
 {
@@ -2436,7 +2401,8 @@ void MainWindow::SaveProject()
     if(ProjectFile.endsWith(".rorproj", Qt::CaseInsensitive)) SaveRoRProject(ProjectFile);
     else
     {
-        CurrentNodeBeam->SaveAs(ProjectFile);
+        QString why;
+        if(!CurrentNodeBeam->SaveAs(ProjectFile, why)) { QMessageBox::warning(this, tr("Save project"), why); return; }
         ui->statusBar->showMessage(tr("Project saved: %1").arg(QFileInfo(ProjectFile).fileName()), 10000);
     }
 }
@@ -2459,12 +2425,12 @@ void MainWindow::on_actionSave_As_triggered()
     if(ror)
     {
         if(!fileName.endsWith(".rorproj", Qt::CaseInsensitive)) fileName += ".rorproj";
-        ProjectFile = fileName;
-        SaveRoRProject(fileName);
+        if(SaveRoRProject(fileName)) ProjectFile = fileName;
     }
     else
     {
-        CurrentNodeBeam->SaveAs(fileName);
+        QString why;
+        if(!CurrentNodeBeam->SaveAs(fileName, why)) { QMessageBox::warning(this, tr("Save project"), why); return; }
         ProjectFile = fileName.endsWith(".beamproj", Qt::CaseInsensitive) ? fileName : fileName + ".beamproj";
         ui->statusBar->showMessage(tr("Project saved: %1").arg(QFileInfo(ProjectFile).fileName()), 10000);
     }
@@ -2473,14 +2439,14 @@ void MainWindow::on_actionSave_As_triggered()
 /* RoR project (JSON): the vehicle as it is in the editor (like Save As
    Rigs of Rods would write it), its file name, the sections and the
    reference model. The RoR file itself is not touched. */
-void MainWindow::SaveRoRProject(const QString &fileName)
+bool MainWindow::SaveRoRProject(const QString &fileName)
 {
     if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
     QString text, summary;
     if(!CurrentNodeBeam->SaveRoRAs(QString(), summary, &text))
     {
         QMessageBox::warning(this, tr("Save project"), summary);
-        return;
+        return false;
     }
     const RoRInfo &info = CurrentNodeBeam->RoRExtra.Info;
     QJsonObject o;
@@ -2509,14 +2475,14 @@ void MainWindow::SaveRoRProject(const QString &fileName)
     o["sections"] = sec;
     if(!RefMeshPath.isEmpty()) o["reference_model"] = RefMeshPath;
     o["construction"] = ConstructionToJson(fileName);   //planes and blueprints
-    QSaveFile f(fileName);
-    if(!f.open(QIODevice::WriteOnly) || f.write(QJsonDocument(o).toJson()) < 0 || !f.commit())
+    if(!NodeBeam::WriteFile(fileName, QJsonDocument(o).toJson(), summary))
     {
-        QMessageBox::warning(this, tr("Save project"), tr("Cannot write %1").arg(fileName));
-        return;
+        QMessageBox::warning(this, tr("Save project"), summary);
+        return false;
     }
     ui->statusBar->showMessage(tr("Project saved: %1 (vehicle, %2 sections%3)").arg(QFileInfo(fileName).fileName())
         .arg(Section.Planes.size()).arg(RefMeshPath.isEmpty() ? QString() : tr(", reference model")), 10000);
+    return true;
 }
 
 void MainWindow::OpenRoRProject(const QString &fileName)
@@ -2771,7 +2737,6 @@ void MainWindow::on_toolButton_4_clicked()
         enum viewmodes {VIEW_TOP, VIEW_RIGHT, VIEW_LEFT, VIEW_BACK, VIEW_FRONT, VIEW_BOTTOM};
         for(int i=0; i<4; i++)
         {
-            glWidgetOViews[i];
             if((glWidgetOViews[i]->CurrentViewMode == VIEW_TOP) || (glWidgetOViews[i]->CurrentViewMode == VIEW_BOTTOM))
             {
                 glWidgetOViews[i]->RotatingNodes = 3;
@@ -3825,7 +3790,7 @@ void MainWindow::on_lineEdit_editingFinished()
 
 }
 
-void MainWindow::on_lineEdit_textChanged(const QString &arg1)
+void MainWindow::on_lineEdit_textChanged(const QString &)
 {
     CurrentNodeBeam->CurrentNamePrefix = ui->lineEdit->text();
 }
@@ -3903,30 +3868,6 @@ void MainWindow::on_checkBox_2_clicked()
     }
 }
 
-//change blueprint scaling
-void MainWindow::on_lineEdit_bluep_scale_textEdited(const QString &arg1)
-{
-    /*
-    glWidgetO->blueprint_scale[glWidgetO->textureid] = arg1.toFloat();
-    glWidgetO->updateGL();*/
-}
-
-void MainWindow::on_lineEdit_9_bpoffY_textEdited(const QString &arg1)
-{
-    /*
-    glWidgetO->blueprint_offY[glWidgetO->textureid] = arg1.toFloat();
-    glWidgetO->updateGL();
-    */
-}
-
-void MainWindow::on_lineEdit_9_bpoffX_textEdited(const QString &arg1)
-{
-    /*
-    glWidgetO->blueprint_offX[glWidgetO->textureid] = arg1.toFloat();
-    glWidgetO->updateGL();
-    */
-}
-
 //Launch beamng
 void MainWindow::on_toolButton_18_clicked()
 {
@@ -3972,76 +3913,6 @@ void MainWindow::on_toolButton_19_clicked()
     }
 }
 
-
-/* Update hubwheel to boxes below */
-void MainWindow::on_listWidget_activated(const QModelIndex &index)
-{
-    /*
-    for(int i=0; i<CurrentNodeBeam->Hubwheels.size(); i++)
-    {
-        if(CurrentNodeBeam->Hubwheels[i].name == ui->listWidget->currentItem()->text())
-        {
-            ui->lineEdit_hubwheel->setText(CurrentNodeBeam->Hubwheels[i].name);
-            ui->lineEdit_hubwheel_2->setText(CurrentNodeBeam->Hubwheels[i].node1);
-            ui->lineEdit_hubwheel_3->setText(CurrentNodeBeam->Hubwheels[i].node2);
-            ui->lineEdit_hubwheel_4->setText(CurrentNodeBeam->Hubwheels[i].nodeArm);
-            ui->lineEdit_hubwheel_5->setText(CurrentNodeBeam->Hubwheels[i].nodeS);
-            ui->lineEdit_hubwheel_6->setText(QString::number(CurrentNodeBeam->Hubwheels[i].wheelDir));
-        }
-    }
-    */
-
-}
-
-void MainWindow::on_pushButton_clicked()
-{
-    /*
-    for(int i=0; i<CurrentNodeBeam->Hubwheels.size(); i++)
-    {
-        if(CurrentNodeBeam->Hubwheels[i].name == ui->listWidget->currentItem()->text())
-        {
-            CurrentNodeBeam->Hubwheels[i].name = ui->lineEdit_hubwheel->text();
-            CurrentNodeBeam->Hubwheels[i].node1id = CurrentNodeBeam->FindBeamNodeByName(ui->lineEdit_hubwheel_2->text());
-            CurrentNodeBeam->Hubwheels[i].node1 = ui->lineEdit_hubwheel_2->text();
-            CurrentNodeBeam->Hubwheels[i].node2id = CurrentNodeBeam->FindBeamNodeByName(ui->lineEdit_hubwheel_3->text());
-            CurrentNodeBeam->Hubwheels[i].node2 = ui->lineEdit_hubwheel_3->text();
-            CurrentNodeBeam->Hubwheels[i].nodeArmid = CurrentNodeBeam->FindBeamNodeByName(ui->lineEdit_hubwheel_4->text());
-            CurrentNodeBeam->Hubwheels[i].nodeArm = ui->lineEdit_hubwheel_4->text();
-            CurrentNodeBeam->Hubwheels[i].nodeSid = CurrentNodeBeam->FindBeamNodeByName(ui->lineEdit_hubwheel_5->text());
-            CurrentNodeBeam->Hubwheels[i].nodeS = ui->lineEdit_hubwheel_5->text();
-            CurrentNodeBeam->Hubwheels[i].wheelDir = ui->lineEdit_hubwheel_6->text().toInt();
-
-        }
-    }
-    */
- }
-
-//Set hubwheel properties
-void MainWindow::on_pushButton_2_clicked()
-{
-    /*
-    HubWheelProperties->setWindowTitle("Hubwheel Arguments");
-    if(HubWheelProperties->firstload == 0)
-    {
-        HubWheelProperties->LoadAll();
-        HubWheelProperties->firstload = 1;
-    }
-
-    HubWheelProperties->selecting=1;
-    HubWheelProperties->exec();
-    if(HubWheelProperties->selected > -1)
-    {
-        //Something has been selected
-        if((ui->listWidget->currentRow()>-1) && (ui->listWidget->currentRow()<CurrentNodeBeam->Hubwheels.size()))
-        {
-            CurrentNodeBeam->Hubwheels[ui->listWidget->currentRow()].arguments = HubWheelProperties->selected;
-        }
-    }
-
-    HubWheelProperties->selecting = 0;
-    HubWheelProperties->selected = -1;
-    */
-}
 
 void MainWindow::SettingsUpdated()
 {
@@ -4355,12 +4226,6 @@ void MainWindow::JBEAM_ParseTextEdit()
     MainNodeBeamUpdated();
 }
 
-/* Toggle add nodes in the JBEAM edit widget at text cursor position on/off */
-void MainWindow::on_checkBox_5_clicked()
-{
-
-}
-
 /* Add node in JBEAM edit widget at text cursor position */
 void MainWindow::JBEAM_AddNode()
 {
@@ -4442,24 +4307,6 @@ void MainWindow::on_pushButton_SetNodeCursor_clicked()
 void MainWindow::on_pushButton_SetBeamCursor_clicked()
 {
     this->JBEAMtextbox->PlaceBeamCursor();
-}
-
-/* JBEAM text edit box Text changed event */
-void MainWindow::on_JBEAM_textChanged()
-{
-    //JBEAM_UpdateCursors(JBEAMtextbox->toPlainText());
-    //this->JBEAMtextbox->JBEAM_UpdateCursors();
-
-
-    /* testing
-    int begin, end, length = 0;
-    QString text = JBEAMtextbox->toPlainText();
-    length = text.length();
-    JBEAM_FindOtherContainer(text,tr("triangles"),begin, end);
-    text = text.left(length-(length-end));
-    text = text.right(text.length()-begin);
-    qDebug() << text;
-    */
 }
 
 /*
@@ -4575,7 +4422,7 @@ void MainWindow::on_toolButton_35_clicked()
 }
 
 //User has selected tool from custom toolbox
-void MainWindow::on_listWidget_2_itemActivated(QListWidgetItem *item)
+void MainWindow::on_listWidget_2_itemActivated(QListWidgetItem *)
 {
 
 }
@@ -4593,7 +4440,7 @@ void MainWindow::on_toolButton_30_clicked()
     else glWidgetViews[0]->AddingJbeam_Disable();
 }
 
-void MainWindow::on_listWidget_2_currentItemChanged(QListWidgetItem *current, QListWidgetItem *previous)
+void MainWindow::on_listWidget_2_currentItemChanged(QListWidgetItem *current, QListWidgetItem *)
 {
     ListType_id = -1;
     for(int i=0; i< CurrentNodeBeam->ListTypes.size();i++)
@@ -5482,10 +5329,9 @@ void MainWindow::UpdateRoREngine()
         return f;
     };
     /* Field for value k of a block's line. Empty when the vehicle does not
-       have it: a value typed in adds the line first. pad: value for fields
-       in between that the line does not have yet */
-    std::function<QLineEdit*(QFormLayout *, const QString &, const QString &, int, const QString &, bool, const QString &)> field =
-        [this, nb, refresh](QFormLayout *f, const QString &key, const QString &label, int k, const QString &unit, bool number, const QString &pad) -> QLineEdit*
+       have it: a value typed in adds the line first */
+    std::function<QLineEdit*(QFormLayout *, const QString &, const QString &, int, const QString &)> field =
+        [this, nb, refresh](QFormLayout *f, const QString &key, const QString &label, int k, const QString &unit) -> QLineEdit*
     {
         const DrivetrainDef &d = DrivetrainDefOf(key);
         const int line = DrivetrainLine(nb, d);
@@ -5618,10 +5464,10 @@ void MainWindow::UpdateRoREngine()
     /* ---- Engine ---- */
     {
         QFormLayout *f = block("engine");
-        field(f, "engine", "Shift down rpm", 0, QString(), true, "-1");
-        field(f, "engine", "Shift up rpm", 1, QString(), true, "-1");
-        field(f, "engine", "Torque", 2, "Nm", true, "-1");
-        field(f, "engine", "Differential ratio", 3, QString(), true, "1");
+        field(f, "engine", "Shift down rpm", 0, QString());
+        field(f, "engine", "Shift up rpm", 1, QString());
+        field(f, "engine", "Torque", 2, "Nm");
+        field(f, "engine", "Differential ratio", 3, QString());
     }
     //engine: shift down rpm, shift up rpm, torque, differential, reverse, neutral, gears..., -1
     const int engineLine = sectionLine("engine");
@@ -5793,7 +5639,7 @@ void MainWindow::UpdateRoREngine()
         for(int i=0; i<11; i++)
         {
             if(i == 1) choice(f, "engoption", names[i], 1, RoRSyntax::Choice::EngineType(), false);
-            else field(f, "engoption", names[i], i, units[i], true, "-1");
+            else field(f, "engoption", names[i], i, units[i]);
         }
     }
     /* ---- Turbo ---- */
@@ -5832,11 +5678,11 @@ void MainWindow::UpdateRoREngine()
             DrivetrainHighlight = "engturbo";
             refresh();
         });
-        field(f, "engturbo", "Inertia factor", 1, QString(), true, "0.2");
-        field(f, "engturbo", "Turbos", 2, QString(), true, "1");
-        if(!boost) { field(f, "engturbo", "Extra torque", 3, "Nm", true, "0"); }
-        else { field(f, "engturbo", "Max. boost", 3, "PSI", true, "20"); }
-        field(f, "engturbo", "From rpm", 4, "rpm", true, "0");
+        field(f, "engturbo", "Inertia factor", 1, QString());
+        field(f, "engturbo", "Turbos", 2, QString());
+        if(!boost) { field(f, "engturbo", "Extra torque", 3, "Nm"); }
+        else { field(f, "engturbo", "Max. boost", 3, "PSI"); }
+        field(f, "engturbo", "From rpm", 4, "rpm");
         if(boost)
         {
             const bool bov = t.value(5).toDouble() == 1.0, gate = t.value(7).toDouble() == 1.0, lag = t.value(10).toDouble() == 1.0;
@@ -5844,7 +5690,7 @@ void MainWindow::UpdateRoREngine()
             //values of a part that is switched off do nothing in RoR
             auto part = [&](const QString &label, int k, const QString &unit, bool on, const QString &tip)
             {
-                QLineEdit *le = field(f, "engturbo", label, k, unit, true, QString());
+                QLineEdit *le = field(f, "engturbo", label, k, unit);
                 le->setEnabled(on);
                 le->setToolTip(on ? tip : tr("Switched off"));
             };
@@ -5867,8 +5713,8 @@ void MainWindow::UpdateRoREngine()
     /* ---- Brakes ---- */
     {
         QFormLayout *f = block("brakes");
-        field(f, "brakes", "Brake force", 0, "N", true, "30000");
-        field(f, "brakes", "Parking brake force", 1, "N", true, "-1");
+        field(f, "brakes", "Brake force", 0, "N");
+        field(f, "brakes", "Parking brake force", 1, "N");
         int braked = 0;
         for(int i=0; i<e.Wheels.size(); i++) if(e.Wheels.at(i).Braking) braked++;
         if(!e.Wheels.isEmpty()) f->addRow(tr("Braked wheels"), new QLabel(QString("%1 / %2").arg(braked).arg(e.Wheels.size())));
@@ -5879,32 +5725,32 @@ void MainWindow::UpdateRoREngine()
     /* ---- ABS ---- */
     {
         QFormLayout *f = block("abs");
-        field(f, "abs", "Regulation force", 1, QString(), true, "-1");
-        field(f, "abs", "Min. speed", 2, "km/h", true, "-1");
-        field(f, "abs", "Pulse per second", 3, QString(), true, "-1");
+        field(f, "abs", "Regulation force", 1, QString());
+        field(f, "abs", "Min. speed", 2, "km/h");
+        field(f, "abs", "Pulse per second", 3, QString());
         choice(f, "abs", "Mode", 4, modes, true);
     }
     /* ---- Traction control ---- */
     {
         QFormLayout *f = block("tc");
-        field(f, "tc", "Regulation force", 1, QString(), true, "-1");
-        field(f, "tc", "Wheel slip", 2, QString(), true, "-1");
-        field(f, "tc", "Fade speed", 3, "m/s", true, "-1");
-        field(f, "tc", "Pulse per second", 4, QString(), true, "-1");
+        field(f, "tc", "Regulation force", 1, QString());
+        field(f, "tc", "Wheel slip", 2, QString());
+        field(f, "tc", "Fade speed", 3, "m/s");
+        field(f, "tc", "Pulse per second", 4, QString());
         choice(f, "tc", "Mode", 5, modes, true);
     }
     /* ---- Cruise control ---- */
     {
         QFormLayout *f = block("cruise");
-        QLineEdit *le = field(f, "cruise", "Lower speed limit", 1, "m/s", true, "0");
+        QLineEdit *le = field(f, "cruise", "Lower speed limit", 1, "m/s");
         const double ms = le->text().toDouble();
-        field(f, "cruise", "Auto brake (0 / 1)", 2, QString(), true, "0");
+        field(f, "cruise", "Auto brake (0 / 1)", 2, QString());
         if(ms > 0.0) { note(tr("= %1 km/h").arg(ms*3.6, 0, 'f', 1)); }
     }
     /* ---- Speed limiter ---- */
     {
         QFormLayout *f = block("limit");
-        QLineEdit *le = field(f, "limit", "Max. speed", 1, "m/s", true, "0");
+        QLineEdit *le = field(f, "limit", "Max. speed", 1, "m/s");
         const double ms = le->text().toDouble();
         if(ms > 0.0) note(tr("= %1 km/h").arg(ms*3.6, 0, 'f', 1));
     }
@@ -5976,10 +5822,10 @@ void MainWindow::UpdateRoREngine()
     /* ---- Transfer case ---- */
     {
         QFormLayout *f = block("transfercase");
-        field(f, "transfercase", "Driven axle", 0, QString(), true, "1");
-        field(f, "transfercase", "Alternative axle", 1, QString(), true, "-1");
-        field(f, "transfercase", "2WD mode (0 / 1)", 2, QString(), true, "1");
-        field(f, "transfercase", "2WD low (0 / 1)", 3, QString(), true, "0");
+        field(f, "transfercase", "Driven axle", 0, QString());
+        field(f, "transfercase", "Alternative axle", 1, QString());
+        field(f, "transfercase", "2WD mode (0 / 1)", 2, QString());
+        field(f, "transfercase", "2WD low (0 / 1)", 3, QString());
         const int line = DrivetrainLine(nb, DrivetrainDefOf("transfercase"));
         if(line >= 0)
         {
@@ -9511,12 +9357,12 @@ void MainWindow::LUA_JBEAM_Set(QString text)
     this->JBEAMtextbox->setPlainText(text);
 }
 
-/* Get values from WebView inputdialog */
+/* A script asks for a form (HTML page). The editor has no browser for it:
+   the script gets no values */
 void MainWindow::htmlinputdialog(QString html)
 {
-    HtmlInputDialog dialog(this,html);
-    dialog.exec();
-    CurrentNodeBeam->Lua_InputDialogResult = dialog.result;
+    CurrentNodeBeam->Lua_InputDialogResult.clear();
+    QMessageBox::information(this, tr("Script"), tr("The script wants to show the form %1.\nThis version of the editor cannot show HTML forms, the script goes on without values.").arg(html));
 }
 
 /* Left stacked widget change to JBEAM page */
@@ -10213,9 +10059,8 @@ void MainWindow::BuildPhysicsTabs()
         if(!Physics || !Physics->Valid) return;
         const QString file = QFileDialog::getSaveFileName(this, tr("Save physics report"), QString(), tr("Text (*.txt)"));
         if(file.isEmpty()) return;
-        QFile f(file);
-        if(!f.open(QIODevice::WriteOnly | QIODevice::Text)) return;
-        QTextStream out(&f);
+        QByteArray bytes;
+        QTextStream out(&bytes);
         auto plain = [](const QString &html) { QTextDocument d; d.setHtml(QString(html).replace("</tr>", "</tr>\n").replace("</td>", "</td>\t")); return d.toPlainText(); };
         out << "NodeBeam Editor - physics test (RoR rules)\n" << CurrentNodeBeam->RoRExtra.Info.SourceFile << "\n\n";
         out << "Mass\n" << plain(massLabel->text()) << "\n\nShock travel\n";
@@ -10225,6 +10070,12 @@ void MainWindow::BuildPhysicsTabs()
             out << it->text(0) << "\t" << it->text(1) << "\t" << it->text(2) << "\t" << it->text(3) << "\n";
         }
         out << "\nWheel and axle loads\n" << plain(loads->text()) << "\n\nResult\n" << plain(impact->text()) << "\n";
+        out.flush();
+#ifdef Q_OS_WIN
+        bytes.replace("\n", "\r\n");
+#endif
+        QString why;
+        if(!NodeBeam::WriteFile(file, bytes, why)) { QMessageBox::warning(this, tr("Save physics report"), why); return; }
         ui->statusBar->showMessage(tr("Physics report saved: %1").arg(file));
     });
     QObject::connect(selDeformed, &QPushButton::clicked, this, [this]()

@@ -35,7 +35,7 @@ bool ColladaDae::ParseDae(QString file)
     bool libgeom = 0;
     while((!dae.atEnd()) && (!dae.hasError()))
     {
-        QXmlStreamReader::TokenType token = dae.readNext();
+        dae.readNext();
         if((dae.name() == QLatin1String("library_geometries")) && (dae.isStartElement()))
         {
             libgeom=1;

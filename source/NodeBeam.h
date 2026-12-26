@@ -21,7 +21,14 @@ extern "C"
     #include "lualib.h"
     #include "lauxlib.h"
 }
+#ifdef _MSC_VER
+    #pragma warning(push)
+    #pragma warning(disable: 4100 4244 4267)   //not our code
+#endif
 #include "LuaBridge/LuaBridge.h"
+#ifdef _MSC_VER
+    #pragma warning(pop)
+#endif
 
 /**Node Beam Editor **/
 
@@ -605,7 +612,8 @@ public:
     }
 
     /* File export to RoR */
-    void ExportRoR(const QString &fileName);
+    bool ExportRoR(const QString &fileName, QString &why);
+    static bool WriteFile(const QString &fileName, const QByteArray &data, QString &why);
 
     /* The only ways to change the name or the RoR options of a node; false
        and the reason in why when RoR could not read the result */
@@ -623,9 +631,6 @@ public:
     bool SaveRoRAs(const QString &fileName, QString &summary, QString *textOnly = nullptr,
                    QHash<QString, QString> *fileNames = nullptr);
 
-    /*File export to BeamNG */
-    void ExportBeamNG(const QString &fileName);
-
     /*File import from BeamNG
      * old and outdated     */
     void ImportBeamNG(const QString &fileName);
@@ -639,7 +644,7 @@ public:
 
     /* Open and Save current vehicle project to Editors own file format*/
     void OpenProject(const QString &fileName);
-    void SaveAs(const QString &fileName);
+    bool SaveAs(const QString &fileName, QString &why);
 
     QString VehicleName;
     QString VehicleInGameName;
@@ -791,7 +796,7 @@ public:
     void ParseJBEAM_TextEditP2();
 
     /* JBEAM Save As */
-    bool JBEAM_SaveAs(const QString &fileName, QString JBEAM_Text);
+    bool JBEAM_SaveAs(const QString &fileName, QString JBEAM_Text, QString &why);
 
     //Temp container when parsing multiple files
     QList < QList <QJsonObject> > JbeamParsingTemp;

@@ -623,7 +623,6 @@ void GLWidgetOrtho::paintGL()
 
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
     glColor4ub(255, 255, 255, 20);
-    if(ShowArrows); //DrawAxisArrows();
     DrawRect();
     DrawUI();
     //glRectf(Rx0, Ry0, Rx1, Ry1);
@@ -1748,7 +1747,7 @@ void GLWidgetOrtho::LoadBlueprint(QString fileName)
     }
     else
     {
-        t = b.convertToFormat(QImage::Format_RGBA8888).mirrored();   //OpenGL rows bottom-up
+        t = RowsFromBottom(b.convertToFormat(QImage::Format_RGBA8888));   //OpenGL rows bottom-up
         blueprint_w[textureid] = t.width();
         blueprint_h[textureid] = t.height();
         glGenTextures( 1, &texture[textureid] );

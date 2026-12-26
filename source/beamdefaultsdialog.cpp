@@ -207,7 +207,7 @@ void BeamDefaultsDialog::on_pushButton_5_clicked()
     }
 }
 
-void BeamDefaultsDialog::on_comboBox_activated(int index)
+void BeamDefaultsDialog::on_comboBox_activated(int)
 {
     ui->lineEdit->setText((*NBPointer)[ui->comboBox->currentIndex()].Name);
     lastactiveindex = ui->comboBox->currentIndex();
@@ -273,7 +273,7 @@ void BeamDefaultsDialog::LoadPropertiesFromFile(const QString &fileName)
         (*NBPointer)[(*NBPointer).size()-1].KeyValuePairs[currindex].name = temp;
         temp = "";
         i++;
-        for(i; i<CurrentLine.length();i++)
+        for(; i<CurrentLine.length();i++)
         {
                 temp.append(CurrentLine[i]);
         }

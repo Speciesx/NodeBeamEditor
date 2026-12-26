@@ -65,7 +65,6 @@ void NodeBeam::Load_ListTypes()
 
                     JBEAM_ListType ListType;
                     int validated = 0;
-                    bool ok=0;
 
                     //Parse JSON object
                     if(!JbeamPartObject.isEmpty())

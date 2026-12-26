@@ -50,7 +50,6 @@ SOURCES += main.cpp\
         NodeBeam_JBEAM.cpp \
         blueprints.cpp \
         colladadae.cpp \
-        htmlinputdialog.cpp \
     jbeamtextbox.cpp \
     processbar.cpp
 
@@ -75,7 +74,6 @@ HEADERS  += mainwindow.h \
     NodeBeam.h \
     blueprints.h \
     colladadae.h \
-    htmlinputdialog.h \
     jbeamtextbox.h \
     processbar.h
 
@@ -86,7 +84,6 @@ FORMS    += mainwindow.ui \
     beamdefaultsdialog.ui \
     settings.ui \
     blueprints.ui \
-    htmlinputdialog.ui \
     processbar.ui
 
 RESOURCES += \

@@ -33,7 +33,6 @@
 #include "NodeBeam.h"
 #include "beamdefaultsdialog.h"
 #include "settings.h"
-#include "htmlinputdialog.h"
 #include "jbeamtextbox.h"
 
 namespace Ui {
@@ -102,7 +101,6 @@ private slots:
 
     void on_actionOpen_triggered();
     void on_actionNew_triggered();
-    void on_pushButton_6_clicked();
     void on_lineEdit_zcoordinate_textChanged(const QString &arg1);
     void on_checkBox_gridsnap_stateChanged(int arg1);
     void on_treeWidget_itemSelectionChanged();
@@ -116,20 +114,15 @@ private slots:
     void on_treeWidget_2_itemSelectionChanged();
     void on_spinBox_valueChanged(int arg1);
     void on_pushButton_16_clicked();
-    void on_comboBox_currentIndexChanged(const QString &arg1);
     void on_comboBox_currentIndexChanged(int index);
-    void on_comboBox_2_currentIndexChanged(const QString &arg1);
-    void on_pushButton_19_clicked();
-    void on_pushButton_9_clicked();
+    void on_comboBox_2_currentIndexChanged(int index);
     void on_pushButton_20_clicked();
     void on_pushButton_21_hidebeams_clicked();
-    void on_pushButton_22_shownodenumbers_clicked();
     void on_actionImport_BeamNG_triggered();
     void on_actionImport_OBJ_triggered();
     void ImportOBJ(const QString &fileName);
     void on_actionImport_Rigs_of_Rods_triggered();
     void on_pushButton_3_clicked();
-    void on_pushButton_DeleteNode_clicked();
     void on_actionExit_triggered();
 
 
@@ -167,23 +160,11 @@ private slots:
 
     void on_toolButton_17_clicked();
 
-    void on_lineEdit_bluep_scale_textEdited(const QString &arg1);
-
-    void on_lineEdit_9_bpoffY_textEdited(const QString &arg1);
-
-    void on_lineEdit_9_bpoffX_textEdited(const QString &arg1);
-
     void on_toolButton_18_clicked();
 
     void on_actionSettings_triggered();
 
     void on_toolButton_19_clicked();
-
-    void on_listWidget_activated(const QModelIndex &index);
-
-    void on_pushButton_clicked();
-
-    void on_pushButton_2_clicked();
 
     void on_horizontalSlider_sliderMoved(int position);
 
@@ -215,13 +196,9 @@ private slots:
 
     void on_actionRun_triggered();
 
-    void on_checkBox_5_clicked();
-
     void on_pushButton_SetNodeCursor_clicked();
 
     void on_pushButton_SetBeamCursor_clicked();
-
-    void on_JBEAM_textChanged();
 
     void on_toolButton_29_clicked();
 
@@ -524,7 +501,7 @@ private:
     void OpenRoRFile(const QString &fileName, const QString *text = nullptr);
     void BuildRoRRecentMenu();
     void SaveProject();
-    void SaveRoRProject(const QString &fileName);
+    bool SaveRoRProject(const QString &fileName);
     void OpenRoRProject(const QString &fileName);
     void UpdateRoRVehicle();
 

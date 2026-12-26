@@ -1010,9 +1010,9 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
     else if(ParsingMode >= 30)
     {
         RoRExtras &e = RoRExtra;
-        const int sizes[] = { e.Wheels.size(), e.Axles.size(), e.Wings.size(), e.Propellers.size(), e.Turbojets.size(),
-                              e.FuseDrags.size(), e.Screwprops.size(), e.MeshMarkers.size(), e.Flares.size(),
-                              e.Info.Connections.size() };
+        const int sizes[] = { int(e.Wheels.size()), int(e.Axles.size()), int(e.Wings.size()), int(e.Propellers.size()), int(e.Turbojets.size()),
+                              int(e.FuseDrags.size()), int(e.Screwprops.size()), int(e.MeshMarkers.size()), int(e.Flares.size()),
+                              int(e.Info.Connections.size()) };
         ParseRoRExtra(line, ParsingMode);
         //remember the line of each new element
         const int l = CurrentRoRLine;
@@ -2509,7 +2509,6 @@ void NodeBeam::ImportBeamNG(const QString &fileName)
     bool SaveNumberValue=0;
 
     bool ParsingNodeGroup=0;
-    bool ParsingBeamGroup=0;
     int ListBeginSkip = 0;
     int CommentCheck = 0;
 
@@ -2860,153 +2859,14 @@ void NodeBeam::ImportBeamNG(const QString &fileName)
 
 }
 
-/* Export function to BeamNG JBEAM format */
-void NodeBeam::ExportBeamNG(const QString &fileName)
+/* Write a whole file. The old one stays as it is until everything is written;
+   false and the reason in why, if that is not possible. */
+bool NodeBeam::WriteFile(const QString &fileName, const QByteArray &data, QString &why)
 {
-    /* Try and open a file for output */
-    QString suffixi = fileName.right(6);
-    QString FileName1 = fileName;
-    if(QString::compare(suffixi,".jbeam",Qt::CaseInsensitive) != 0) FileName1.append(".jbeam");
-
-    QFile outputFile(FileName1);
-    outputFile.open(QIODevice::WriteOnly);
-
-    /* Check it opened OK */
-    if(!outputFile.isOpen()){
-        qDebug() << "- Error, unable to open" << fileName << "for output";
-
-    }
-    else
-    {
-        /* Point a QTextStream object at the file */
-        QTextStream outStream(&outputFile);
-
-        /* JBeam Export begins */
-        outStream << "{\r\n";
-        outStream <<'"' << VehicleName << '"' << ": {\r\n";
-
-        /* Writing information*/
-        outStream <<"   "<<'"'<<"information"<<'"'<<":{";
-        outStream << "\r\n";
-        outStream <<"       "<<'"'<<"authors"<<'"'<<":";
-        if(VehicleAuthors.size()<2) outStream<<'"' << VehicleAuthors[0] << '"' << ",\r\n";
-
-        outStream <<"       "<<'"'<<"name"<<'"'<<":";
-        outStream<<'"'<<VehicleInGameName<<'"'<<",\r\n";
-        outStream <<"   }\r\n";
-
-        /**/
-        outStream <<"   "<<'"'<<"slotType"<<'"'<<" : "<<'"'<<"main"<<'"'<<",\r\n";
-        outStream <<"   "<<'"'<<"slots"<<'"'<<" : [\r\n";
-        outStream <<"       ["<<'"'<<"type"<<'"'<<", "<< '"'<<"default"<<'"'<<", "<<'"'<<"description"<<'"'<<"]\r\n";
-
-        outStream <<"       ],\r\n";
-        outStream <<"   "<<'"'<<"dragCoef"<<'"'<<" : 10,\r\n";
-        outStream <<"   "<<'"'<<"scalebeamSpring"<<'"'<<" : 1.0,\r\n";
-        outStream <<"   "<<'"'<<"scalebeamDamp"<<'"'<<" : 1.0,\r\n";
-        outStream <<"   "<<'"'<<"scalebeamDeform"<<'"'<<" : 1.0,\r\n";
-        outStream <<"   "<<'"'<<"scalebeamStrength"<<'"'<<" : 1.0,\r\n";
-
-
-        /*Nodes export*/
-
-        outStream <<"   "<<'"'<<"nodes"<<'"'<<" : [\r\n";
-        outStream <<"       ["<<'"'<<"id"<<'"'<<", "<< '"'<<"posX"<<'"'<<", "<<'"'<<"posY"<<'"'<<", "<<'"'<<"posZ"<<'"'<<"],\r\n";
-//        for(int i=0; i<Nodes.size();i++)
-//        {
-//            outStream <<"       ["<<'"'<<Nodes[i].NodeName<<'"'<<", "<<Nodes[i].locZ<<", "<<Nodes[i].locX<<", "<<Nodes[i].locY<<"],\r\n";
-//        }
-        int i3=0;
-        for(int i=0; i<NodeGroups.size();i++)
-        {
-            if(BeamGroups[i].draw) outStream << "       //BNEG:"<< NodeGroups[i].NodeGroupName << "\r\n";
-            for(int i2=0; i2<NodeGroups[i].NodeAmount; i2++)
-            {
-                if(NodeGroups[i].draw)
-                {
-                    outStream <<"       ["<<'"'<<Nodes[i3].NodeName<<'"'<<", "<<QString::number(Nodes[i3].locX,'f',6)<<", "<<QString::number(Nodes[i3].locY,'f',6)<<", "<<QString::number(Nodes[i3].locZ,'f',6)<<"],\r\n";
-                }
-                i3++;
-            }
-        }
-        outStream <<"]\r\n";
-        /*Beams export*/
-
-        outStream <<"   "<<'"'<<"beams"<<'"'<<" : [\r\n";
-        outStream <<"       ["<<'"'<<"id1:"<<'"'<<", "<< '"'<<"id2:"<<'"'<<"],\r\n";
-
-//        for(int i=0; i<Beams.size();i++)
-//        {
-//            outStream <<"       ["<<'"'<<Beams[i].Node1Name<<'"'<<", "<<'"'<<Beams[i].Node2Name<<'"'<<"],\r\n";
-//        }
-
-        i3=0;
-        int lastbeamdefs = -1;
-        for(int i=0; i<BeamGroups.size();i++)
-        {
-            if(BeamGroups[i].draw) outStream << "       //BNEG:"<< BeamGroups[i].BeamGroupName << "\r\n";
-            for(int i2=0; i2<BeamGroups[i].BeamAmount; i2++)
-            {
-                if(BeamGroups[i].draw)
-                {
-                    if(Beams[i3].HasBeamDefs)
-                    {
-                        if(lastbeamdefs != Beams[i3].BeamDefsID)
-                        {
-                            for(int n5=0; n5<BeamDefaults[Beams[i3].BeamDefsID].KeyValuePairs.size();n5++)
-                            {
-                                bool ok;
-                                outStream << "       {" << '"' << BeamDefaults[Beams[i3].BeamDefsID].KeyValuePairs[n5].name << '"';
-                                float value = BeamDefaults[Beams[i3].BeamDefsID].KeyValuePairs[n5].value.toFloat(&ok);
-                                if(ok) outStream << ":" << BeamDefaults[Beams[i3].BeamDefsID].KeyValuePairs[n5].value <<"},\r\n";
-                                else outStream << ":" << '"' << BeamDefaults[Beams[i3].BeamDefsID].KeyValuePairs[n5].value<< '"'<<"},\r\n";
-                            }
-                            lastbeamdefs = Beams[i3].BeamDefsID;
-                        }
-                    }
-                    outStream <<"       ["<<'"'<<Beams[i3].Node1Name<<'"'<<", "<<'"'<<Beams[i3].Node2Name<<'"'<<"],\r\n";
-                }
-                i3++;
-            }
-        }
-
-        outStream <<"]\r\n";
-
-
-        if(Hubwheels.size()>0)
-        {
-        outStream <<"   "<<'"'<<"hubwheels"<<'"'<<" : [\r\n";
-            for(int i=0; i<Hubwheels.size();i++)
-            {
-//                for(int i2=0; i<HWArguments[Hubwheels[i].arguments].KeyValuePairs.size();i2++)
-//                {
-//                    bool ok;
-//                    outStream << "       {" << '"' << HWArguments[Hubwheels[i].arguments].KeyValuePairs[i2].name << '"';
-//                    float value = HWArguments[Hubwheels[i].arguments].KeyValuePairs[i2].value.toFloat(&ok);
-//                    if(ok) outStream << ":" << HWArguments[Hubwheels[i].arguments].KeyValuePairs[i2].value <<"},\r\n";
-//                    else outStream << ":" << '"' << HWArguments[Hubwheels[i].arguments].KeyValuePairs[i2].value<< '"'<<"},\r\n";
-//                }
-                outStream <<"       ["<<'"'<<Hubwheels[i].name<<'"'<<", "<<'"'<<  Hubwheels[i].group  <<'"'<<", "<<'"'<<  Hubwheels[i].node1   <<'"'<<", "<<'"'<<   Hubwheels[i].node2    <<'"'<<", "<<'"'<<    Hubwheels[i].nodeArm <<'"'<<", "<<'"'<<    Hubwheels[i].nodeS <<'"'<<", "<<'"'<<    Hubwheels[i].wheelDir<<'"'<<"],\r\n";
-            }
-
-
-        outStream <<"]\r\n";
-
-        }
-
-        outStream <<"\r\n}\r\n";
-        outStream <<"}\r\n";
-
-//        else
-//        {
-//            for(int i=0; i<VehicleAuthors.size();i++)
-//            {
-//                outStream<<'"' << VehicleAuthors[i] << '"';
-//            }
-//        }
-        /* Close the file */
-        outputFile.close();
-    }
+    QSaveFile file(fileName);
+    if(file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit()) { return true; }
+    why = "Cannot write " + fileName + ": " + file.errorString();
+    return false;
 }
 
 /* Export function to Rigs of Rods format */
@@ -3568,18 +3428,7 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
     if(endsWithNewline) text += lineEnd;
     if(textOnly) { *textOnly = text; return true; } //project save: nothing written, nothing changed
 
-    QSaveFile file(fileName);
-    if(!file.open(QIODevice::WriteOnly))
-    {
-        summary = "Cannot write " + fileName + ": " + file.errorString();
-        return false;
-    }
-    file.write(RoRSyntax::EncodeFile(text, RoRExtra.Info.SourceUtf8));
-    if(!file.commit())
-    {
-        summary = "Cannot write " + fileName + ": " + file.errorString();
-        return false;
-    }
+    if(!WriteFile(fileName, RoRSyntax::EncodeFile(text, RoRExtra.Info.SourceUtf8), summary)) { return false; }
     //The editor uses the new numbers too
     if(!rename.isEmpty())
     {
@@ -3660,74 +3509,58 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
     return true;
 }
 
-void NodeBeam::ExportRoR(const QString &fileName)
+/* A new vehicle: only nodes and beams, with default globals and cameras */
+bool NodeBeam::ExportRoR(const QString &fileName, QString &why)
 {
-    /* Try and open a file for output */
-    QString suffixi = fileName.right(6);
-    QString FileName1 = fileName;
-    if(QString::compare(suffixi,".truck",Qt::CaseInsensitive) != 0) FileName1.append(".truck");
+    QByteArray bytes;
+    QTextStream outStream(&bytes);
 
-    QFile outputFile(FileName1);
-    outputFile.open(QIODevice::WriteOnly);
+    /* Title section */
+    outStream <<VehicleName << "\r\n\r\n";
 
-    /* Check it opened OK */
-    if(!outputFile.isOpen()){
-        qDebug() << "- Error, unable to open" << fileName << "for output";
+    /* Globals */
+    outStream <<"globals" << "\r\n";
+    outStream <<";dry mass, cargo mass, material\r\n";
+    outStream <<"0.0,  0.0,     tracks/semi\r\n\r\n";
 
-    }
-    else
+    /*Nodes export*/
+    //RoR counts the nodes in the file: hidden groups are left out, so every node gets its place there
+    QVector<int> place(Nodes.size(), -1);
+    int count = 0;
+    outStream <<"nodes\r\n";
+    int i3=0;
+    for(int i=0; i<NodeGroups.size();i++)
     {
-        /* Point a QTextStream object at the file */
-        QTextStream outStream(&outputFile);
-
-        /* Title section */
-        outStream <<VehicleName << "\r\n\r\n";
-
-        /* Globals */
-        outStream <<"globals" << "\r\n";
-        outStream <<";dry mass, cargo mass, material\r\n";
-        outStream <<"0.0,  0.0,     tracks/semi\r\n\r\n";
-
-        /*Nodes export*/
-        //RoR counts the nodes in the file: hidden groups are left out, so every node gets its place there
-        QVector<int> place(Nodes.size(), -1);
-        int count = 0;
-        outStream <<"nodes\r\n";
-        int i3=0;
-        for(int i=0; i<NodeGroups.size();i++)
+        if(NodeGroups[i].draw) outStream << ";grp:"<< NodeGroups[i].NodeGroupName << "\r\n";
+        for(int i2=0; i2<NodeGroups[i].NodeAmount; i2++, i3++)
         {
-            if(NodeGroups[i].draw) outStream << ";grp:"<< NodeGroups[i].NodeGroupName << "\r\n";
-            for(int i2=0; i2<NodeGroups[i].NodeAmount; i2++, i3++)
-            {
-                if(!NodeGroups[i].draw) { continue; }
-                place[i3] = count;
-                outStream << count++ <<", "<< QString::number(Nodes[i3].locY,'f',6) <<", "<<QString::number(Nodes[i3].locZ,'f',6) <<", "<< QString::number(Nodes[i3].locX,'f',6) <<", l 50 \r\n";
-            }
+            if(!NodeGroups[i].draw) { continue; }
+            place[i3] = count;
+            outStream << count++ <<", "<< QString::number(Nodes[i3].locY,'f',6) <<", "<<QString::number(Nodes[i3].locZ,'f',6) <<", "<< QString::number(Nodes[i3].locX,'f',6) <<", l 50 \r\n";
         }
-        outStream <<"\r\n";
-
-        /*Beams export*/
-
-        outStream <<"beams\r\n";
-
-        i3=0;
-        for(int i=0; i<BeamGroups.size();i++)
-        {
-            if(BeamGroups[i].draw) outStream << ";grp:"<< BeamGroups[i].BeamGroupName << "\r\n";
-            for(int i2=0; i2<BeamGroups[i].BeamAmount; i2++, i3++)
-            {
-                const int n1 = place.value(Beams[i3].Node1GlobalID, -1), n2 = place.value(Beams[i3].Node2GlobalID, -1);
-                if(BeamGroups[i].draw && n1 >= 0 && n2 >= 0) outStream << n1 <<", "<< n2 <<", v\r\n";
-            }
-        }
-        if(count >= 3) outStream <<"\r\ncameras\r\n;center, back, left\r\n0,1,2\r\n";
-        if(count >= 8) outStream <<"\r\ncinecam\r\n;  x,   y,   z, <---------8 bindings--------->, spring, damping\r\n0.66, 2.0, 1.8, 0, 1, 2, 3, 4, 5, 6, 7, 8000.0,   800.0\r\n";
-        outStream <<"\r\n";
-        outStream <<"end";
-
-        /* Close the file */
-        outputFile.close();
     }
+    outStream <<"\r\n";
+
+    /*Beams export*/
+
+    outStream <<"beams\r\n";
+
+    i3=0;
+    for(int i=0; i<BeamGroups.size();i++)
+    {
+        if(BeamGroups[i].draw) outStream << ";grp:"<< BeamGroups[i].BeamGroupName << "\r\n";
+        for(int i2=0; i2<BeamGroups[i].BeamAmount; i2++, i3++)
+        {
+            const int n1 = place.value(Beams[i3].Node1GlobalID, -1), n2 = place.value(Beams[i3].Node2GlobalID, -1);
+            if(BeamGroups[i].draw && n1 >= 0 && n2 >= 0) outStream << n1 <<", "<< n2 <<", v\r\n";
+        }
+    }
+    if(count >= 3) outStream <<"\r\ncameras\r\n;center, back, left\r\n0,1,2\r\n";
+    if(count >= 8) outStream <<"\r\ncinecam\r\n;  x,   y,   z, <---------8 bindings--------->, spring, damping\r\n0.66, 2.0, 1.8, 0, 1, 2, 3, 4, 5, 6, 7, 8000.0,   800.0\r\n";
+    outStream <<"\r\n";
+    outStream <<"end";
+    outStream.flush();
+    return WriteFile(fileName, bytes, why);
 }
 
 /* EDITOR TOOLS */
@@ -4574,17 +4407,15 @@ void NodeBeam::MoveToGroupBeam()
 }
 
 /* Save current vehicle project */
-void NodeBeam::SaveAs(const QString &fileName)
+bool NodeBeam::SaveAs(const QString &fileName, QString &why)
 {
     /* Try and open a file for output */
     QString suffixi = fileName.right(9);
     QString FileName1 = fileName;
     if(QString::compare(suffixi,".beamproj",Qt::CaseInsensitive) != 0) FileName1.append(".beamproj");
 
-    QFile outputFile(FileName1);
-    outputFile.open(QFile::WriteOnly);
-
-    QXmlStreamWriter StreamWriter(&outputFile);
+    QByteArray bytes;
+    QXmlStreamWriter StreamWriter(&bytes);
     StreamWriter.setAutoFormattingIndent(3);
     StreamWriter.setAutoFormatting(true);
 
@@ -4701,10 +4532,7 @@ void NodeBeam::SaveAs(const QString &fileName)
 
     StreamWriter.writeEndElement();
     StreamWriter.writeEndDocument();
-
-    outputFile.close();
-
-
+    return WriteFile(FileName1, bytes, why);
 }
 
 /* Select nodes by their location */
@@ -5857,13 +5685,10 @@ void NodeBeam::JBEAM_FixCommas_PrevChar(QString &sample, QChar &prevchar, int &p
 QByteArray NodeBeam::JBEAM_FixCommas(QByteArray JbeamText)
 {
     QString temp1;
-    bool checking = 0;
-
     QString JbeamTextSTR = JbeamText.constData();
 
     QList <int> CommaMissingPos;
 
-    bool Checking = 0;
     bool CommaFound = 0;
     bool InsideString = 0;
     QChar char1 = QChar(0x00F6);   //no character yet
@@ -6117,35 +5942,13 @@ void NodeBeam::JBEAM_ParseComment(QString comment)
 }
 
 /* Save JBEAM textbox contents in BeamNG JBEAM format */
-bool NodeBeam::JBEAM_SaveAs(const QString &fileName, QString JBEAM_Text)
+bool NodeBeam::JBEAM_SaveAs(const QString &fileName, QString JBEAM_Text, QString &why)
 {
-    bool SaveComplete = 0;
-
     /* Check that proposed file name has correct suffix */
-    QString suffixi = fileName.right(6);
     QString FileName1 = fileName;
-    if(QString::compare(suffixi,".jbeam",Qt::CaseInsensitive) != 0) FileName1.append(".jbeam");
-
-    /* Open file */
-    QFile outputFile(FileName1);
-    outputFile.open(QIODevice::WriteOnly);
-
-    /* Add windows line change character */
-    for(int i=JBEAM_Text.length()-1; i>=0; --i)
-    {
-        if(JBEAM_Text.at(i) == '\n') JBEAM_Text.insert(i,'\r');
-    }
-
-    /* Check that file is open */
-    if(outputFile.isOpen())
-    {
-        /* Save JBEAM */
-        QTextStream outStream(&outputFile);
-        outStream << JBEAM_Text;
-        outputFile.close();
-        SaveComplete = 1;
-    }
-    return SaveComplete;
+    if(!fileName.endsWith(".jbeam", Qt::CaseInsensitive)) FileName1.append(".jbeam");
+    JBEAM_Text.replace("\n", "\r\n");   //windows line ends
+    return WriteFile(FileName1, JBEAM_Text.toUtf8(), why);
 }
 
 /* Two phase parsing for multiple JBEAMS in same context */
@@ -6261,18 +6064,9 @@ void NodeBeam::ParseJBEAM_TextEditP2()
 /* Calculate selection center point */
 bool NodeBeam::Editing3D_CalculateSelectionCenter()
 {
-    bool calculated = 0;
-    float MaxX, MinX, MaxY, MinY, MaxZ, MinZ = 0;
-    if(SelectedNodes.size()>0)
-    {
-         calculated = 1;
-         MaxX = Nodes.at(SelectedNodes.at(0)).locX;
-         MinX = Nodes.at(SelectedNodes.at(0)).locX;
-         MaxY = Nodes.at(SelectedNodes.at(0)).locY;
-         MinY = Nodes.at(SelectedNodes.at(0)).locY;
-         MaxZ = Nodes.at(SelectedNodes.at(0)).locZ;
-         MinZ = Nodes.at(SelectedNodes.at(0)).locZ;
-    }
+    if(SelectedNodes.isEmpty()) { return false; }   //the center stays where it was
+    const Node &first = Nodes.at(SelectedNodes.at(0));
+    float MaxX = first.locX, MinX = first.locX, MaxY = first.locY, MinY = first.locY, MaxZ = first.locZ, MinZ = first.locZ;
 
     for(int i=1; i< SelectedNodes.size(); i++)
     {

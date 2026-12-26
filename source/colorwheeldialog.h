@@ -220,8 +220,8 @@ public:
             QString t = Hex->text().trimmed();
             if(!t.startsWith('#')) t.prepend('#');
             QColor c;
-            if(t.size() == 9) { c.setNamedColor("#" + t.mid(7, 2) + t.mid(1, 6)); } //#RRGGBBAA
-            else c.setNamedColor(t);
+            if(t.size() == 9) { c = QColor::fromString("#" + t.mid(7, 2) + t.mid(1, 6)); } //#RRGGBBAA
+            else c = QColor::fromString(t);
             if(c.isValid()) { if(!UseAlpha) c.setAlpha(255); setColor(c); }
         });
 

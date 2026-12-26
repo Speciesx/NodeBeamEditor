@@ -297,7 +297,7 @@ bool JBEAM_TextBox::FindNodeContainer(QString *JBEAM_box, QString nodename, int 
 
     //Find nodes section container END
     int listlevel = 0;
-    for(i; i<JBEAM_box->length();i++)
+    for(; i<JBEAM_box->length();i++)
     {
         if (JBEAM_box->at(i) == '\n')linenumber++;
         else if (JBEAM_box->at(i) == '[') listlevel++;
@@ -332,7 +332,7 @@ bool JBEAM_TextBox::FindNodeContainer(QString *JBEAM_box, QString nodename, int 
     }
 
     //Find node begin
-    for(i; i>nodes_begin; i--)
+    for(; i>nodes_begin; i--)
     {
         if(JBEAM_box->at(i) == '[') break;
     }
@@ -342,7 +342,7 @@ bool JBEAM_TextBox::FindNodeContainer(QString *JBEAM_box, QString nodename, int 
 
     listlevel = 0;
     //Find node end
-    for(i; i<nodes_end; i++)
+    for(; i<nodes_end; i++)
     {
         if(JBEAM_box->at(i) == '[') listlevel++;
         else if(JBEAM_box->at(i) == ']')
@@ -471,13 +471,13 @@ bool JBEAM_TextBox::FindNodeContainer2(QString *JBEAM_box, QString nodename, int
     return false;
 }
 
-bool JBEAM_TextBox::FindBeamContainer(QString *JBEAM_box, QString beam, int &Begin, int &End, bool FindComma,int &RealEnd)
+bool JBEAM_TextBox::FindBeamContainer(QString *JBEAM_box, QString beam, int &Begin, bool FindComma,int &RealEnd)
 {
     int BeamFound = 0;
 
     QString temp = "";
     int i=0;
-    for(i; i<JBEAM_box->length();i++)
+    for(; i<JBEAM_box->length();i++)
     {
         if(JBEAM_box->at(i) == ' ');
         else if (JBEAM_box->at(i) == '\u0009');
@@ -495,7 +495,7 @@ bool JBEAM_TextBox::FindBeamContainer(QString *JBEAM_box, QString beam, int &Beg
 
     //Find beams section container END
     int listlevel = 0;
-    for(i; i<JBEAM_box->length();i++)
+    for(; i<JBEAM_box->length();i++)
     {
         if (JBEAM_box->at(i) == '\n');
         else if (JBEAM_box->at(i) == '[') listlevel++;
@@ -530,7 +530,7 @@ bool JBEAM_TextBox::FindBeamContainer(QString *JBEAM_box, QString beam, int &Beg
     }
 
     //Find beam begin
-    for(i; i>beams_begin; i--)
+    for(; i>beams_begin; i--)
     {
         if(JBEAM_box->at(i) == '[') break;
     }
@@ -540,7 +540,7 @@ bool JBEAM_TextBox::FindBeamContainer(QString *JBEAM_box, QString beam, int &Beg
 
     listlevel = 0;
     //Find beam end
-    for(i; i<beams_end; i++)
+    for(; i<beams_end; i++)
     {
         if(JBEAM_box->at(i) == '[') listlevel++;
         else if(JBEAM_box->at(i) == ']')
@@ -576,8 +576,6 @@ bool JBEAM_TextBox::FindBeamContainer(QString *JBEAM_box, QString beam, int &Beg
             }
         }
     }
-
-    //Still missing finding pos2
 
     Begin = beam_begin;
     RealEnd = beam_end;
@@ -616,7 +614,6 @@ bool JBEAM_TextBox::JBEAM_FindOtherContainer(QString JBEAM_box, QString listtype
 /* Add node at text cursor position */
 void JBEAM_TextBox::JBEAM_AddNode()
 {
-    int node_id = CurrentNodeBeam->TempNode.GlobalID;
     QString nodeline;
     this->str_addIndent(&nodeline, 3);
     nodeline+= "[\"" + CurrentNodeBeam->TempNode.NodeName + '"';
@@ -728,7 +725,6 @@ void JBEAM_TextBox::JBEAM_DeleteNodes()
 void JBEAM_TextBox::JBEAM_DeleteBeams()
 {
     int pos1; //Position containers for parsing the textbox
-    int pos2;
     int pos3;
 
     QString TextBoxText = this->toPlainText();
@@ -738,7 +734,7 @@ void JBEAM_TextBox::JBEAM_DeleteBeams()
         Beam += "\"" + CurrentNodeBeam->JBEAM_temp.delete_beams.at(i).Node2Name + "\"";
 
         //Find node from textbox by nodename
-        if(FindBeamContainer(&TextBoxText, Beam, pos1, pos2, true, pos3))
+        if(FindBeamContainer(&TextBoxText, Beam, pos1, true, pos3))
         {
             QString beamline = "";
 
@@ -952,7 +948,7 @@ Highlighter::Highlighter(QTextDocument * document) :
     commentformat.setFontItalic(1);
 
     //Comment highlight
-    temprule.pattern = QRegularExpression("\/\/.*");
+    temprule.pattern = QRegularExpression("//.*");
     temprule.format = commentformat;
     rules.append(temprule);
 
