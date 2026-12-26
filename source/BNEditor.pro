@@ -69,6 +69,7 @@ HEADERS  += mainwindow.h \
     colorwheeldialog.h \
     RoRPhysics.h \
     RoRSyntax.h \
+    RoRSections.h \
     RoRTexture.h \
     WorkPlanes.h \
     EditorPrefs.h \

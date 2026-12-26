@@ -125,6 +125,7 @@ private slots:
     void on_pushButton_22_shownodenumbers_clicked();
     void on_actionImport_BeamNG_triggered();
     void on_actionImport_OBJ_triggered();
+    void ImportOBJ(const QString &fileName);
     void on_actionImport_Rigs_of_Rods_triggered();
     void on_pushButton_3_clicked();
     void on_pushButton_DeleteNode_clicked();

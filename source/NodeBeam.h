@@ -95,6 +95,7 @@ struct Beam
     int BeamDefsID = 0;
     bool HasBeamDefs = false;
     bool draw = false;
+    int RoRBlock = -1;      //set_beam_defaults block for AddBeamT (-1: the one for new beams)
 
     //Comments for JBEAM file, comment will be in file
     //before this node
@@ -252,25 +253,33 @@ inline QStringList RoRBeamFields(const QString &properties)
     return f;
 }
 
-/* General information from a Rigs of Rods file */
-struct RoRInfo
+/* What belongs to the nodes, the beams and the file itself: stays when the
+   elements are parsed again (ReparseRoRElements) */
+struct RoRFileState
 {
     QVector <RoRBeamDefaults> BeamDefaults;   //[0]: before the first set_beam_defaults (RoR defaults)
     QHash <QString, QVector<RoRBeamAttr>> BeamAttrs;   //by RoRBeamKey, in file order
-    QString FileInfo, Description, Material;
-    QStringList Authors;
-    float DryMass = 0.0f, CargoMass = 0.0f;
-    QString Brakes, Engine, EngOption, TorqueCurveName;
-    QVector <QPointF> TorqueCurve;       //rpm fraction, torque fraction
+    QHash <QString, QString> NodeOptions;     //options changed in the editor or of new nodes, by node name
     QStringList LoadNodes;               //nodes with option "l"
     QHash <QString, float> NodeLoadWeight; //explicit load weight per node
     float DefaultLoadWeight = -1.0f;     //set_node_defaults, -1 = not set
     QStringList NodeOrder;               //node names in file order
     QStringList SkippedBeams;            //beams with unknown nodes
     QString SourceFile;                  //imported file (meshes are searched next to it)
-    QString SourceText;                  //its text (Latin-1, byte exact), the base for Save As
+    QString SourceText;                  //its text, the base for Save As
+    bool SourceUtf8 = true;              //false: old file in Latin-1
     int SourceEditorMode = 0;            //axis setting used for the import
     QString WorkText;                    //the file as edited (RoR elements), base for Save As
+};
+
+/* General information from a Rigs of Rods file */
+struct RoRInfo : RoRFileState
+{
+    QString FileInfo, Description, Material;
+    QStringList Authors;
+    float DryMass = 0.0f, CargoMass = 0.0f;
+    QString Brakes, Engine, EngOption, TorqueCurveName;
+    QVector <QPointF> TorqueCurve;       //rpm fraction, torque fraction
     //Other connections between two nodes: shocks, hydros, commands, ropes, ...
     QVector <QPair<QString, QString>> Connections;
     QStringList ConnectionKinds;
@@ -583,6 +592,14 @@ public:
 
     /* File export to RoR */
     void ExportRoR(const QString &fileName);
+
+    /* The only ways to change the name or the RoR options of a node; false
+       and the reason in why when RoR could not read the result */
+    bool RenameNode(int id, const QString &name, QString &why);
+    bool SetRoRNodeOptions(const QString &name, const QString &options, QString &why);
+    QString RoRNodeOptions(const QString &name) const;       //as they would be saved
+    QHash<QString, QString> RoRFileNodeOptions() const;      //as they are in the file
+    QVector<RoRIssue> RoRStructureIssues() const;            //node names and options, beam options and defaults
     /* Save the imported RoR file under a new name: all sections are kept as
        they are, only nodes (positions, deleted, new) and beams (deleted, new)
        are updated. Returns false with an error text on failure. */
@@ -674,6 +691,7 @@ public:
     void DeleteNodeGroup(int NodeGroupID); //Delete node group
 
     /* Duplicate nodes */
+    Beam BeamCopy(int original, int node1, int node2);
     void DuplicateNodes();
 
     /* Merge nodes */

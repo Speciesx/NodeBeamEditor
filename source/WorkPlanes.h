@@ -211,14 +211,15 @@ inline int MirrorOf(const NodeBeam &nb, int i, int a, float offset, float tol = 
     return FindNode(nb, Mirror(p, a, offset), tol, i);
 }
 
-inline bool HasBeam(const NodeBeam &nb, int n1, int n2)
+/* Beam between two nodes, -1: none */
+inline int FindBeam(const NodeBeam &nb, int n1, int n2)
 {
     for(int i=0; i<nb.Beams.size(); i++)
     {
         const Beam &b = nb.Beams.at(i);
-        if((b.Node1GlobalID == n1 && b.Node2GlobalID == n2) || (b.Node1GlobalID == n2 && b.Node2GlobalID == n1)) return true;
+        if((b.Node1GlobalID == n1 && b.Node2GlobalID == n2) || (b.Node1GlobalID == n2 && b.Node2GlobalID == n1)) return i;
     }
-    return false;
+    return -1;
 }
 
 /* Add the mirror image of node i (same group and properties). Returns the
@@ -229,7 +230,7 @@ inline QString AddMirrorNode(NodeBeam &nb, int i, int a, float offset)
     if(MirrorOf(nb, i, a, offset) >= 0) return QString();
     const Node &n = nb.Nodes.at(i);
     const QVector3D m = Mirror(Pos(n), a, offset);
-    nb.TempNode.Properties = n.Properties;
+    nb.TempNode.Properties = nb.RoRExtra.Info.SourceText.isEmpty() ? n.Properties : nb.RoRNodeOptions(n.NodeName);
     nb.TempNode.RoRNodeType = n.RoRNodeType;
     nb.TempNode.locX = m.x(); nb.TempNode.locY = m.y(); nb.TempNode.locZ = m.z();
     const QString prefix = n.NodeName.isEmpty() ? QString("n") : QString(n.NodeName.at(0));
@@ -245,9 +246,11 @@ inline bool AddMirrorBeam(NodeBeam &nb, int n1, int n2, int a, float offset, int
     const int m1 = MirrorOf(nb, n1, a, offset), m2 = MirrorOf(nb, n2, a, offset);
     if(m1 < 0 || m2 < 0 || m1 == m2) return false;
     if((m1 == n1 && m2 == n2) || (m1 == n2 && m2 == n1)) return false; //lies in the plane / crosses it
-    if(HasBeam(nb, m1, m2)) return false;
+    const int original = FindBeam(nb, n1, n2);
+    if(original < 0 || FindBeam(nb, m1, m2) >= 0) return false;
+    nb.TempBeam = nb.BeamCopy(original, m1, m2);   //options and beam defaults like the original
     nb.TempBeam.BeamGroupID = qMax(0, group);
-    nb.AddBeam(m1, m2, group, true);
+    nb.AddBeamT(true);
     return true;
 }
 

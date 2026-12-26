@@ -296,6 +296,88 @@ inline QString ForsetText(const QVector<int> &nodes)
     return parts.join(", ");
 }
 
+/* ===== What may be written into a file (the same rules everywhere) ===== */
+
+/* One value: a separator would split it, ';' starts a comment */
+inline bool IsValue(const QString &value)
+{
+    for(const QChar c : value) { if(IsSeparator(c) || c == ';') { return false; } }
+    return true;
+}
+
+/* Name for a named node (nodes2); empty: fine. A number would be taken for
+   the node at that position, a keyword would start another section. */
+inline QString NodeNameProblem(const QString &name)
+{
+    if(name.isEmpty()) { return QStringLiteral("a node needs a name"); }
+    if(!IsValue(name)) { return QStringLiteral("no blanks and no , : | ; in a node name"); }
+    if(!name.at(0).isLetter() && name.at(0) != '_') { return QStringLiteral("a node name must start with a letter"); }
+    if(Keyword(name) != NoKeyword || Keyword(name + ", 0") != NoKeyword) { return QStringLiteral("this is a keyword of the file format"); }
+    return QString();
+}
+
+/* Letters of an option field that RoR does not know */
+inline QString UnknownOptions(const QString &options, const QString &known)
+{
+    QString bad;
+    for(const QChar c : options) { if(!known.contains(c) && !bad.contains(c)) { bad += c; } }
+    return bad;
+}
+
+/* Options and load weight of a node ("l 50"); empty: fine */
+inline QString NodeOptionsProblem(const QString &text)
+{
+    if(text.contains(';')) { return QStringLiteral("no ; in the options"); }
+    const QStringList a = Args(text);
+    const QString known = QStringLiteral("nmfxychebpLl");
+    const QString bad = UnknownOptions(a.value(0), known);
+    if(!bad.isEmpty()) { return QStringLiteral("unknown node option %1 (RoR knows %2)").arg(bad, known); }
+    if(a.size() < 2) { return QString(); }
+    if(!a.at(0).contains('l')) { return QStringLiteral("the load weight needs option l"); }
+    bool ok = false;
+    a.at(1).toFloat(&ok);
+    return ok ? QString() : QStringLiteral("the load weight is not a number");
+}
+
+/* Options and extension limit of a beam ("s, 4"); empty: fine */
+inline QString BeamOptionsProblem(const QString &text)
+{
+    if(text.contains(';')) { return QStringLiteral("no ; in the options"); }
+    const QStringList a = Args(text);
+    const QString known = QStringLiteral("virs");
+    const QString bad = UnknownOptions(a.value(0), known);
+    if(!bad.isEmpty()) { return QStringLiteral("unknown beam option %1 (RoR knows %2)").arg(bad, known); }
+    if(a.size() < 2 || !a.at(0).contains('s')) { return QString(); }
+    bool ok = false;
+    a.at(1).toInt(&ok);
+    return ok ? QString() : QStringLiteral("RoR reads the support limit as a whole number");
+}
+
+/* Line of the vehicle name: the first one that is not blank or a comment */
+inline int TitleLine(const QStringList &lines)
+{
+    for(int i=0; i<lines.size(); i++)
+    {
+        const QString t = lines.at(i).trimmed();
+        if(!t.isEmpty() && !IsComment(t)) { return i; }
+    }
+    return -1;
+}
+
+/* RoR reads UTF-8 and turns every other byte into '?'. Old files in Latin-1
+   stay as they are, byte by byte, as long as their characters fit. */
+inline QString DecodeFile(const QByteArray &bytes, bool &utf8)
+{
+    const QString s = QString::fromUtf8(bytes);
+    utf8 = (s.toUtf8() == bytes);
+    return utf8 ? s : QString::fromLatin1(bytes);
+}
+inline QByteArray EncodeFile(const QString &text, bool utf8)
+{
+    for(const QChar c : text) { if(c.unicode() > 0xFF) { utf8 = true; } }
+    return utf8 ? text.toUtf8() : text.toLatin1();
+}
+
 } // namespace RoRSyntax
 
 #endif // RORSYNTAX_H
