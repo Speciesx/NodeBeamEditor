@@ -145,11 +145,8 @@ struct RoRPhysicsSim
     bool Build(const NodeBeam *nb, const QString &text, const QHash<QString, QString> *fileNames = nullptr)
     {
         *this = RoRPhysicsSim();
-        const bool rorAxes = (nb->RoRExtra.Info.SourceEditorMode == 1);
-        auto fromFile = [rorAxes](const QVector3D &f) { return rorAxes ? QVector3D(f.z(), f.x(), f.y()) : f; };
-        auto toFile = [rorAxes](const QVector3D &p) { return rorAxes ? QVector3D(p.y(), p.z(), p.x()) : p; };
-        Up = fromFile(QVector3D(0, 1, 0));
-        Long = fromFile(QVector3D(1, 0, 0));
+        Up = RoREditorPos(QVector3D(0, 1, 0));
+        Long = RoREditorPos(QVector3D(1, 0, 0));
         QHash<QString, int> editorNode, editorBeam;
         for(int i=0; i<nb->Nodes.size(); i++) editorNode.insert(nb->Nodes.at(i).NodeName, i);
         for(int i=0; i<nb->Beams.size(); i++)
@@ -240,7 +237,7 @@ struct RoRPhysicsSim
                 if(t.size() < 4) continue;
                 PhysNode n;
                 n.Name = tn(t.at(0));
-                n.P = n.P0 = fromFile(QVector3D(Num(t, 1), Num(t, 2), Num(t, 3)));
+                n.P = n.P0 = RoREditorPos(QVector3D(Num(t, 1), Num(t, 2), Num(t, 3)));
                 n.Editor = editorNode.value(n.Name, -1);
                 if(n.Editor >= 0) n.Group = nb->Nodes.at(n.Editor).GroupID;
                 n.MinMass = defaultMinMass >= 0.0f ? defaultMinMass : -1.0f;   //-1: the global minimass (set below)
@@ -282,7 +279,7 @@ struct RoRPhysicsSim
             n.Name = QString("cinecam %1").arg(c + 1);
             for(auto it = nb->RoRExtra.GeneratedNodes.constBegin(); it != nb->RoRExtra.GeneratedNodes.constEnd(); ++it)
                 if(it.value().first == -1 - c) n.Name = it.key();
-            n.P = n.P0 = fromFile(QVector3D(Num(t, 0), Num(t, 1), Num(t, 2)));
+            n.P = n.P0 = RoREditorPos(QVector3D(Num(t, 0), Num(t, 1), Num(t, 2)));
             n.Contact = false;
             n.FixedMass = Num(t, 13, 20.0f);
             cinecamNode << N.size();
@@ -326,7 +323,7 @@ struct RoRPhysicsSim
             if(mw2) { rimK = wd.spring; rimD = wd.damp; }                                   //tread from set_beam_defaults
             const QString snodeName = t.value(w1 ? 5 : 6);
             const int snode = snodeName == "9999" ? -1 : node.value(tn(snodeName), -1);   //RoR: only 9999 = none
-            if(toFile(N.at(a0).P).z() > toFile(N.at(a1).P).z()) qSwap(a0, a1);           //second axis node: larger z
+            if(RoRFilePos(N.at(a0).P).z() > RoRFilePos(N.at(a1).P).z()) qSwap(a0, a1);           //second axis node: larger z
             //the generated nodes
             const QHash<int, QString> &g = generated.value(w);
             const bool twoRings = (w2 || fb);

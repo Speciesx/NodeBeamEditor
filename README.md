@@ -2,8 +2,7 @@ NodeBeam Editor
 ===============
 
 A 3D editor for the node/beam structures of **Rigs of Rods** vehicles
-(.truck .car .airplane .boat .load .trailer .train .fixed) and, optionally,
-BeamNG JBEAM files.
+(.truck .car .airplane .boat .load .trailer .train .fixed).
 
 - Up to version 0.37: original editor by RORMasa – https://github.com/RORMasa/NodeBeamEditor
 - From version 0.38: continued by Speciesx – https://github.com/Speciesx/NodeBeamEditor
@@ -82,13 +81,9 @@ make -j$(nproc)
 
 The editor keeps its settings in two files next to the program (made on the
 first start):
-- `editor.ini`: how the editor works and looks (RoR/BeamNG mode, colors,
-  display options). It can be passed on with the editor.
+- `editor.ini`: how the editor works and looks (colors, display options). It can be passed on with the editor.
 - `user.ini`: what is yours: author name, game and mesh folders, recently
-  opened files, last used folders. Leave it out when you pass the editor on. The folders `jbeam` and `html` are read from the program's
-folder as well, `lua` (in the repository) and `arguments` from the folder the
-program is started in: copy them into `Build/release` and start it there when
-you need them.
+  opened files, last used folders. Leave it out when you pass the editor on.
 
 ## Features
 
@@ -129,14 +124,9 @@ you need them.
 - Test in Rigs of Rods (Ctrl+T): saves and starts the game with the vehicle.
 - Import of Wavefront OBJ (nodes/beams or as reference model).
 
-### BeamNG mode
-Chosen in Settings > General (vehicle type). Then the JBEAM tools of the
-original editor are shown: JBEAM text editor, beam groups and arguments,
-hubwheels, Lua scripts, export to BeamNG.
-
 ## Settings
 
-Settings (Edit > Settings) has the pages General, Rigs of Rods, BeamNG,
+Settings (Edit > Settings) has the pages General, Rigs of Rods,
 Editing, Saving, View and Colors. They are stored in `editor.ini` and
 `user.ini` next to the program (see above).
 

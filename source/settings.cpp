@@ -37,48 +37,6 @@ settings::settings(QWidget *parent) :
 
     appsett = new EditorSettings(qApp->applicationDirPath() + "/editor.ini", qApp->applicationDirPath() + "/user.ini");
     ui->lineEdit->setText(appsett->value("author").toString());
-    ui->lineEdit_2->setText(appsett->value("beamnglocation").toString());
-    ui->lineEdit_3->setText(appsett->value("currentvehicle").toString());
-    ui->lineEdit_4->setText(appsett->value("currentlevel").toString());
-    ui->lineEdit_5->setText(appsett->value("rorlocation").toString());
-    ui->lineEdit_6->setText(appsett->value("rorveh").toString());
-    ui->lineEdit_7->setText(appsett->value("rormap").toString());
-
-
-
-    //EditorMode
-    if(appsett->value("editor_mode") == "1")
-    {
-        ui->radioButton->setChecked(1);
-        ui->radioButton_2->setChecked(0);
-    }
-    else    //"2" or not set: Rigs of Rods axes are the standard
-    {
-        ui->radioButton->setChecked(0);
-        ui->radioButton_2->setChecked(1);
-    }
-
-
-    //Vehicle type: what the editor shows (menus, tabs) after the start
-    {
-        QWidget *page = ui->frame_3->parentWidget();
-        QFrame *frame = new QFrame(page);
-        frame->setGeometry(0, ui->frame_3->geometry().bottom() + 10, ui->frame_3->width(), 70);
-        QLabel *label = new QLabel(tr("Vehicle type (menus and tabs at the start)"), frame);
-        label->setGeometry(0, 0, 251, 20);
-        VehicleRoR = new QRadioButton(tr("Rigs of Rods"), frame);
-        VehicleRoR->setGeometry(260, 0, 161, 30);
-        VehicleBeamNG = new QRadioButton(tr("BeamNG"), frame);
-        VehicleBeamNG->setGeometry(260, 40, 161, 30);
-        QButtonGroup *group = new QButtonGroup(frame);
-        group->addButton(VehicleRoR);
-        group->addButton(VehicleBeamNG);
-        const bool ror = appsett->value("vehicle_mode", "ror").toString() != "beamng";   //RoR unless BeamNG was chosen
-        VehicleRoR->setChecked(ror);
-        VehicleBeamNG->setChecked(!ror);
-        if(page->minimumHeight() < frame->geometry().bottom() + 10) page->setMinimumHeight(frame->geometry().bottom() + 10);
-    }
-
     //Color buttons
     QString stylesheet;
     bg_color.setRgb(appsett->value("bg_color_r").toInt(),appsett->value("bg_color_g").toInt(),appsett->value("bg_color_b").toInt());
@@ -131,7 +89,7 @@ settings::settings(QWidget *parent) :
     }
 
     BuildPages();
-    QVector <QString> pages = { tr("General"), tr("Rigs of Rods"), tr("BeamNG"), tr("Editing"), tr("Saving"), tr("View"), tr("Colors") };
+    QVector <QString> pages = { tr("General"), tr("Rigs of Rods"), tr("Editing"), tr("Saving"), tr("View"), tr("Colors") };
 
     for(int i=0; i<pages.size(); i++)
     {
@@ -157,9 +115,6 @@ QString settings::readsetting(QString key1)
 void settings::SaveSettings()
 {
     appsett->setValue("author", ui->lineEdit->text());
-    appsett->setValue("beamnglocation", ui->lineEdit_2->text());
-    appsett->setValue("currentvehicle", ui->lineEdit_3->text());
-    appsett->setValue("currentlevel", ui->lineEdit_4->text());
     appsett->setValue("bg_color_r", bg_color.red());
     appsett->setValue("bg_color_g", bg_color.green());
     appsett->setValue("bg_color_b", bg_color.blue());
@@ -168,19 +123,6 @@ void settings::SaveSettings()
     appsett->setValue("grid_color_b", grid_color.blue());
     for(auto it = EditColors.constBegin(); it != EditColors.constEnd(); ++it)
         appsett->setValue("color_" + it.key(), it.value().name(QColor::HexArgb));
-    if(ui->radioButton->isChecked())
-    {
-        appsett->setValue("editor_mode", "1");
-    }
-    else if(ui->radioButton_2->isChecked())
-    {
-        appsett->setValue("editor_mode", "2");
-    }
-
-    if(VehicleRoR) appsett->setValue("vehicle_mode", VehicleRoR->isChecked() ? "ror" : "beamng");
-    appsett->setValue("rorlocation", ui->lineEdit_5->text());
-    appsett->setValue("rorveh", ui->lineEdit_6->text());
-    appsett->setValue("rormap", ui->lineEdit_7->text());
     for(const Bind &b : Binds) b.save();
     appsett->sync();
     LoadEditorPrefs(appsett);
@@ -190,16 +132,6 @@ void settings::on_buttonBox_accepted()
 {
     SaveSettings();
     emit SettingsUpdated();
-}
-
-/* Locate BeamNG exe */
-void settings::on_pushButton_clicked()
-{
-    QString fileName = QFileDialog::getOpenFileName(this);
-    if (!fileName.isEmpty())
-    {
-        ui->lineEdit_2->setText(fileName);
-    }
 }
 
 //Background color chooser
@@ -226,14 +158,6 @@ void settings::showEvent(QShowEvent *)
 {
     LoadColors(); //Cancel keeps the stored colors
     LoadBinds();
-    //show the stored vehicle type again (Cancel keeps the old one)
-    if(VehicleRoR)
-    {
-        const bool ror = appsett->value("vehicle_mode", "ror").toString() != "beamng";   //RoR unless BeamNG was chosen
-        VehicleRoR->setChecked(ror);
-        VehicleBeamNG->setChecked(!ror);
-    }
-
 }
 
 /* Change grid color */
@@ -247,16 +171,6 @@ void settings::on_pushButton_3_clicked()
         stylesheet = QString("background-color: %1").arg(grid_color.name());
         ui->pushButton_3->setStyleSheet(stylesheet);
 
-    }
-}
-
-/* Locate RoR exe */
-void settings::on_pushButton_4_clicked()
-{
-    QString fileName = QFileDialog::getOpenFileName(this);
-    if (!fileName.isEmpty())
-    {
-        ui->lineEdit_5->setText(fileName);
     }
 }
 
@@ -299,6 +213,10 @@ EditorSettings::EditorSettings(const QString &editorPath, const QString &userPat
         Editor->remove(k);
         moved = true;
     }
+    //settings of the BeamNG and JBEAM parts, which the editor had before
+    for(const char *k : { "beamnglocation", "currentvehicle", "currentlevel", "editor_mode", "vehicle_mode" })
+        for(QSettings *s : { Editor, User })
+            if(s->contains(k)) { s->remove(k); moved = true; }
     if(moved) { User->sync(); Editor->sync(); }
 }
 
@@ -312,7 +230,7 @@ EditorSettings::~EditorSettings()
 /* What belongs to the user, not to the editor */
 bool EditorSettings::IsUserKey(const QString &key)
 {
-    static const QStringList user = { "author", "beamnglocation", "currentvehicle", "currentlevel", "rorlocation",
+    static const QStringList user = { "author", "rorlocation",
                                       "rorveh", "rormap", "ror_mesh_folders", "ror_user_folder", "new_vehicle_type" };
     const QString name = key.section('/', -1);
     return user.contains(key) || name.startsWith("last_") || key.contains("recent");
@@ -467,13 +385,21 @@ void settings::BuildPages()
         });
         return w;
     };
+    auto text = [this](int pg, const QString &key, const QString &def) -> QLineEdit*
+    {
+        QLineEdit *e = new QLineEdit;
+        Binds.append({ pg, [=]() { e->setText(appsett->value(key, def).toString()); },
+                           [=]() { appsett->setValue(key, e->text()); },
+                           [=]() { e->setText(def); } });
+        return e;
+    };
     const QString userTip = tr("Stored in user.ini (not passed on with the editor)");
 
     /* General: start (the page is laid out by hand) */
     {
         QWidget *general = ui->stackedWidget->widget(0);
         QGroupBox *g = new QGroupBox(tr("Start"), general);
-        g->setGeometry(0, general->minimumHeight() + 4, 461, 96);
+        g->setGeometry(0, ui->groupBox->geometry().bottom() + 14, 461, 96);
         QFormLayout *f = new QFormLayout(g);
         combo(f, 0, tr("At the start"), "start_open_last", false,
               Items{ { tr("Start page"), false }, { tr("Open the last vehicle or project"), true } });
@@ -485,8 +411,9 @@ void settings::BuildPages()
     {
         QVBoxLayout *v = page(1, tr("Rigs of Rods"));
         QFormLayout *game = group(v, tr("Game"));
-        ui->lineEdit_5->setToolTip(userTip);
-        game->addRow(tr("RoR program (RoR.exe)"), pathRow(ui->lineEdit_5, false, tr("RoR.exe")));
+        QLineEdit *program = text(1, "rorlocation", QString());
+        program->setToolTip(userTip);
+        game->addRow(tr("RoR program (RoR.exe)"), pathRow(program, false, tr("RoR.exe")));
         QLineEdit *userFolder = new QLineEdit;
         userFolder->setPlaceholderText(tr("Documents\\My Games\\Rigs of Rods"));
         userFolder->setToolTip(userTip);
@@ -532,66 +459,61 @@ void settings::BuildPages()
         note(mesh, tr("Smaller textures need less graphics memory (old drivers, many meshes). Applies to textures loaded afterwards."));
 
         QFormLayout *test = group(v, tr("Test in the game (File > Test in Rigs of Rods, Ctrl+T)"));
-        QLineEdit *args = new QLineEdit;
-        test->addRow(tr("Command line"), args);
-        Binds.append({ 1, [=]() { args->setText(appsett->value("ror_test_args", "-map %map% -truck %truck%").toString()); },
-                          [=]() { appsett->setValue("ror_test_args", args->text()); },
-                          [=]() { args->setText("-map %map% -truck %truck%"); } });
-        ui->lineEdit_6->setPlaceholderText(tr("empty: the open vehicle"));
-        ui->lineEdit_6->setToolTip(userTip);
-        ui->lineEdit_7->setToolTip(userTip);
-        test->addRow(tr("Vehicle (%truck%)"), ui->lineEdit_6);
-        test->addRow(tr("Map (%map%)"), ui->lineEdit_7);
+        test->addRow(tr("Command line"), text(1, "ror_test_args", "-map %map% -truck %truck%"));
+        QLineEdit *vehicle = text(1, "rorveh", QString()), *map = text(1, "rormap", QString());
+        vehicle->setPlaceholderText(tr("empty: the open vehicle"));
+        vehicle->setToolTip(userTip);
+        map->setToolTip(userTip);
+        test->addRow(tr("Vehicle (%truck%)"), vehicle);
+        test->addRow(tr("Map (%map%)"), map);
         check(test, 1, tr("Save the vehicle before starting"), "ror_test_save", true, QString());
         check(test, 1, tr("Copy the vehicle's folder into the mods folder first"), "ror_test_copy_mods", false,
               tr("Only when the vehicle is not in the RoR user folder already"));
         v->addStretch();
-        ui->groupBox_4->hide();   //its fields moved here
     }
 
     /* Editing */
     {
-        QVBoxLayout *v = page(3, tr("Editing"));
+        QVBoxLayout *v = page(2, tr("Editing"));
         QFormLayout *f = group(v, tr("Editing"));
-        spin(f, 3, tr("Undo steps"), "undo_steps", 100, 10, 1000, QString(), QString());
-        dspin(f, 3, tr("Move step with Ctrl"), "move_step", 0.1, 0.001, 10.0, 0.01, 3, " m");
-        check(f, 3, tr("Ask before deleting more than one node or beam"), "confirm_delete", true, QString());
+        spin(f, 2, tr("Undo steps"), "undo_steps", 100, 10, 1000, QString(), QString());
+        dspin(f, 2, tr("Move step with Ctrl"), "move_step", 0.1, 0.001, 10.0, 0.01, 3, " m");
+        check(f, 2, tr("Ask before deleting more than one node or beam"), "confirm_delete", true, QString());
         v->addStretch();
     }
 
     /* Saving */
     {
-        QVBoxLayout *v = page(4, tr("Saving"));
+        QVBoxLayout *v = page(3, tr("Saving"));
         QFormLayout *f = group(v, tr("Project"));
-        spin(f, 4, tr("Save automatically every"), "autosave_minutes", 0, 0, 120, tr(" min"), tr("off"));
+        spin(f, 3, tr("Save automatically every"), "autosave_minutes", 0, 0, 120, tr(" min"), tr("off"));
         note(f, tr("Only a RoR project that has a file (saved once with File > Save project)."));
         QFormLayout *veh = group(v, tr("Vehicle file"));
-        spin(veh, 4, tr("Backups before overwriting"), "backup_count", 1, 0, 9, QString(), tr("none"))
+        spin(veh, 3, tr("Backups before overwriting"), "backup_count", 1, 0, 9, QString(), tr("none"))
             ->setToolTip(tr("file.truck.bak is the newest, .bak2 ... the older ones"));
-        spin(veh, 4, tr("Decimals of new nodes"), "node_decimals", 4, 1, 6, QString(), QString());
-        combo(veh, 4, tr("Line endings"), "line_endings", 0,
+        spin(veh, 3, tr("Decimals of new nodes"), "node_decimals", 4, 1, 6, QString(), QString());
+        combo(veh, 3, tr("Line endings"), "line_endings", 0,
               Items{ { tr("as in the file"), 0 }, { tr("Windows (CRLF)"), 1 }, { tr("Unix (LF)"), 2 } });
-        check(veh, 4, tr("Comments \";added nodes (NodeBeam Editor)\" ..."), "editor_comments", true, QString());
+        check(veh, 3, tr("Comments \";added nodes (NodeBeam Editor)\" ..."), "editor_comments", true, QString());
         v->addStretch();
     }
 
     /* View */
     {
-        QVBoxLayout *v = page(5, tr("View"));
+        QVBoxLayout *v = page(4, tr("View"));
         QFormLayout *f = group(v, tr("Mouse"));
-        check(f, 5, tr("Right button rotates as well (the middle one always)"), "view_right_rotates", true, QString());
-        check(f, 5, tr("Invert the zoom of the wheel"), "view_zoom_invert", false, QString());
-        dspin(f, 5, tr("Zoom speed"), "view_zoom_speed", 1.0, 0.2, 5.0, 0.1, 1, " x");
+        check(f, 4, tr("Right button rotates as well (the middle one always)"), "view_right_rotates", true, QString());
+        check(f, 4, tr("Invert the zoom of the wheel"), "view_zoom_invert", false, QString());
+        dspin(f, 4, tr("Zoom speed"), "view_zoom_speed", 1.0, 0.2, 5.0, 0.1, 1, " x");
         QFormLayout *d = group(v, tr("3D view"));
-        check(d, 5, tr("Whole vehicle in view on load and Isometric"), "view_fit", true, QString());
-        combo(d, 5, tr("Antialiasing (after a restart)"), "view_antialiasing", 0,
+        check(d, 4, tr("Whole vehicle in view on load and Isometric"), "view_fit", true, QString());
+        combo(d, 4, tr("Antialiasing (after a restart)"), "view_antialiasing", 0,
               Items{ { tr("off"), 0 }, { "2x", 2 }, { "4x", 4 }, { "8x", 8 } });
         note(d, tr("Grid size and the other display options are in the Display tab."));
         v->addStretch();
     }
 
-    for(QLabel *l : ui->page_2->findChildren<QLabel*>()) if(l->text() == "Testing") l->setText("<b>BeamNG</b>");
-        /* buttons: defaults of the page, apply */
+    /* buttons: defaults of the page, apply */
     QPushButton *defaults = ui->buttonBox->addButton(tr("Defaults for this page"), QDialogButtonBox::ResetRole);
     connect(defaults, &QPushButton::clicked, this, [this]()
     {

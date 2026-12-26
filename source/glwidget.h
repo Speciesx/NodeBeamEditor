@@ -70,12 +70,8 @@ public:
     bool AddingNodes = false;
     int AddingBeamsSingle = 0;
     int AddingBeamsCont = 0;
-    int AddingWheels = 0;
 
     bool NodePicking = false;
-    bool TrianglePicking = false;
-    bool ShowArrows = false;
-    bool BeamSuggestion = false;
 
     float ZoomFactor = 0;
     int PickedNode1 = 0;
@@ -83,18 +79,13 @@ public:
     int BeamNode1 = 0;
     int BeamNode2 = 0;
     QString TextOverlay;
-    int CurrentBeamGroup = 0;
 
     bool ShowNodeNumbers = false;
     bool ShowNodeNumbers1 = false; //Shows actual ID's, for RoR
 
-    bool DrawTris = false;
-
     int MovingNodes = 0;
     int ScalingNodes = 0;
     int RotatingNodes = 0;
-
-    bool PrintPickedNodeName = false;
 
     double pii = 0;
 
@@ -135,16 +126,6 @@ public:
     QVector4D RectSel_4;
     bool Select_AddToSelection = false;
     bool ManipulateByStep = false;
-
-    //New system to add any JBEAM content type that depends of nodes
-    int AddingJbeam = 0;
-    int AddingJbeam_id = 0;
-    QVector <int> AddingJbeam_pickednoes;
-
-    bool AddingJbeam_Enable(QString keyword);
-    void AddingJbeam_Disable();
-    void DisableNodePicker();
-    void EnableNodePicker();
 
     int HighlightNode = 0;
     int HighlightBeam = 0;
@@ -215,14 +196,11 @@ signals:
     void yRotationChanged(int angle);
     void zRotationChanged(int angle);
     void NodeBeamUpdated();
-    void JBEAM_AddBeamO();
     void CinecamRectSelected(int index); //rect select caught a cinecam
     void RectSelectionDone();            //rect select finished: all views show the new selection
     void PhysicsGrabbed();                 //hand grabbed a node (simulation should run)
     void PhysicsNodePicked(int index);     //node of the simulation clicked (crane)
     void PhysicsContextMenu(int index, QPoint global); //right click: grey out / hide (index -1: nothing hit)
-    void JBEAM_AddArrayItem(int ListType_id);
-    void PrintNodePicked(int node_id);
     void Picked3D(int node, int beam, int kind, int index, int mode); //mode 0 = replace, 1 = add, 2 = toggle
     void SectionChanged();             //a section was moved with the handle
     void BlueprintChanged(bool done);  //a blueprint was dragged (done: mouse released)
@@ -235,7 +213,6 @@ signals:
 protected:
     void draw();
     void drawpicking();
-    void drawpicking_triangle();
     void RenderTextInScene(bool names);
     void initializeGL();
     void paintGL();
@@ -279,7 +256,6 @@ private:
     QPoint ScalingCenterScreen;
 
     void DrawAxisArrows();
-    void DrawWheel(float radius, float width, int rays);
     void Draw3DCursor();
     void renderText3D(double x, double y, double z, const QString &str, const QFont &font);
     void DrawRoRVisuals();
@@ -332,7 +308,6 @@ private:
     static QVector3D AxisVector(int axis);
 
     //Mesh loading
-    void LoadDae();
     bool LoadObj(QString filename, QVector <float> &vertices);
 
     //Buffer object for model

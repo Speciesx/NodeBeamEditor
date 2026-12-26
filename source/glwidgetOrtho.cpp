@@ -48,7 +48,6 @@
 #include "glwidgetOrtho.h"
 #include "EditorPrefs.h"
 #include "NodeBeam.h"
-#include <QInputDialog>
 
 /* glColor from the editor colors (Settings > UI) */
 static inline void EdGlColor(const char *key, float alpha = -1.0f)
@@ -78,8 +77,6 @@ GLWidgetOrtho::GLWidgetOrtho(QWidget *parent)
     RectSelect=0;
     GridSize=0.25;
     CurrentNodeGroup=0;
-    ShowArrows=1;
-    MeasuringDistance=0;
     ViewOffsetX = 0;
     ViewOffsetY = 0;
     ViewOffsetZ =-10000;
@@ -434,18 +431,7 @@ void GLWidgetOrtho::draw()
                       }
                       else
                       {
-                          if(NBPointer->Beams[i3].HasBeamDefs)
-                          {
-                              float beamred = NBPointer->BeamDefaults[NBPointer->Beams[i3].BeamDefsID].RGB_Color[0]/255.0f;
-                              float beamgre = NBPointer->BeamDefaults[NBPointer->Beams[i3].BeamDefsID].RGB_Color[1]/255.0f;
-                              float beamblu = NBPointer->BeamDefaults[NBPointer->Beams[i3].BeamDefsID].RGB_Color[2]/255.0f;
-                              glColor4f(beamred,beamgre,beamblu,1.0f);
-                          }
-                          else
-                          {
-                              glColor4f(cBeam.redF(), cBeam.greenF(), cBeam.blueF(), cBeam.alphaF());
-                          }
-
+                          glColor4f(cBeam.redF(), cBeam.greenF(), cBeam.blueF(), cBeam.alphaF());
 
                           int Bnode1 = NBPointer->Beams[i3].Node1GlobalID;
                           int Bnode2 = NBPointer->Beams[i3].Node2GlobalID;
@@ -468,23 +454,6 @@ void GLWidgetOrtho::draw()
       glEnd();
 
        glLineWidth(2);
-
-       /* Drawing hubwheels */
-       for(int i=0; i<NBPointer->Hubwheels.size(); i++)
-       {
-           NBPointer->CalcHubWheelRotation(i);
-           glPushMatrix();
-           glTranslatef(NBPointer->Nodes[NBPointer->Hubwheels[i].node1id].locX,NBPointer->Nodes[NBPointer->Hubwheels[i].node1id].locY,NBPointer->Nodes[NBPointer->Hubwheels[i].node1id].locZ);
-           glPushMatrix();
-           glRotatef(NBPointer->Hubwheels[i].RotationX, 1, 0, 0);
-           glRotatef(NBPointer->Hubwheels[i].RotationY, 0, 1, 0);
-           glRotatef(NBPointer->Hubwheels[i].RotationZ, 0, 0, 1);
-           DrawWheel(NBPointer->Hubwheels[i].radius, NBPointer->Hubwheels[i].width, 16);
-           glPopMatrix();
-           glPopMatrix();
-
-       }
-
 }
 
 void GLWidgetOrtho::initializeGL()
@@ -840,22 +809,6 @@ void GLWidgetOrtho::mousePressEvent(QMouseEvent *event)
         }
 
     }
-    else if(MeasuringDistance)
-    {
-        if(!GotFirstOne)
-        {
-            if (event->buttons() & Qt::LeftButton) {
-                double viewscalefactor = ViewHeight/yHeight;
-                Rx0 = 2*viewscalefactor*(event->pos().x()-(xWidth*0.5));
-                Ry0 = 2*viewscalefactor*(event->pos().y()-(yHeight*0.5));
-                qDebug() << Rx0 << " x0, y0 " << Ry0;
-                if(inverse_X) Rx0 = -Rx0;
-                if(inverse_Y) Ry0 = -Ry0;
-
-                GotFirstOne=1;
-            }
-        }
-    }
     else if(MovingNodes>0)
     {
         movement_x_calc=0;
@@ -997,64 +950,6 @@ void GLWidgetOrtho::mouseReleaseEvent(QMouseEvent *event)
         updateGL();
         emit RectSelectionDone();
     }
-    else if(MeasuringDistance)
-    {
-        double viewscalefactor = ViewHeight/yHeight;
-
-        Rx1 = 2*viewscalefactor*(event->pos().x()-(xWidth*0.5));
-        Ry1 = 2*viewscalefactor*(event->pos().y()-(yHeight*0.5));
-
-        if(inverse_X) Rx1 = -Rx1;
-        if(inverse_Y) Ry1 = -Ry1;
-
-        float depth = 0;
-        XPointer1 = &Rx0;
-        YPointer1 = &Ry0;
-        ZPointer1 = &depth;
-        distance_1.setX(**XPointer2);
-        distance_1.setY(**YPointer2);
-        distance_1.setZ(**ZPointer2);
-
-        XPointer1 = &Rx1;
-        YPointer1 = &Ry1;
-        distance_2.setX(**XPointer2);
-        distance_2.setY(**YPointer2);
-        distance_2.setZ(**ZPointer2);
-
-        GotFirstOne=0;
-
-        Rx0=0;
-        Ry0=0;
-        Rx1=0;
-        Ry1=0;
-
-        float distx = distance_1.x() - distance_2.x();
-        float disty = distance_1.y() - distance_2.y();
-        float distz = distance_1.z() - distance_2.z();
-        float distr = sqrt(distx*distx + disty*disty + distz+distz);
-        qDebug()<< "Distance is " << distr/(2*viewscalefactor);
-
-        if(SetScaleByDistance)
-        {
-            bool ok;
-            float realdist = QInputDialog::getDouble(this, tr("QInputDialog::getText()"),
-                                                     tr("Actual known distance:"), 1.0,
-                                                     0, 1000, 5,&ok);
-            if(ok)
-            {
-                //Scalefactor
-                float factor = realdist/distr;
-
-                blueprint_scale[textureid] = blueprint_scale[textureid]*factor;
-
-
-            }
-        }
-    }
-    else if(RotatingNodes>0)
-    {
-        emit JBEAM_UpdateO();
-    }
 }
 
 /* Mouse wheel zoom */
@@ -1160,7 +1055,6 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
                 NBPointer->Nodes[NBPointer->SelectedNodes[i5]].locZ += -viewscalefactor*(**ZPointer2);
             }
             updateGL();
-            NBPointer->TextBoxoutdated=1;
             emit NodeBeamUpdated();
         }
         else if(MovingNodes==2)
@@ -1182,7 +1076,6 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
                     NBPointer->Nodes[NBPointer->SelectedNodes[i5]].locX += -viewscalefactor*(**XPointer2);
             }
             updateGL();
-            NBPointer->TextBoxoutdated=1;
             emit NodeBeamUpdated();
         }
         else if(MovingNodes==3)
@@ -1204,7 +1097,6 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
                     NBPointer->Nodes[NBPointer->SelectedNodes[i5]].locY += -viewscalefactor*(**YPointer2);
             }
             updateGL();
-            NBPointer->TextBoxoutdated=1;
             emit NodeBeamUpdated();
         }
         else if(MovingNodes==4)
@@ -1226,7 +1118,6 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
                     NBPointer->Nodes[NBPointer->SelectedNodes[i5]].locZ += -viewscalefactor*(**ZPointer2);
             }
             updateGL();
-            NBPointer->TextBoxoutdated=1;
             emit NodeBeamUpdated();
         }
         else if(ScalingNodes==1)
@@ -1246,7 +1137,6 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
 
             }
             updateGL();
-            NBPointer->TextBoxoutdated=1;
             emit NodeBeamUpdated();
         }
         else if(ScalingNodes==2)
@@ -1264,7 +1154,6 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
 
             }
             updateGL();
-            NBPointer->TextBoxoutdated=1;
             emit NodeBeamUpdated();
         }
         else if(ScalingNodes==3)
@@ -1282,7 +1171,6 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
 
             }
             updateGL();
-            NBPointer->TextBoxoutdated=1;
             emit NodeBeamUpdated();
         }
         else if(ScalingNodes==4)
@@ -1300,7 +1188,6 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
 
             }
             updateGL();
-            NBPointer->TextBoxoutdated=1;
             emit NodeBeamUpdated();
         }
         else if(RotatingNodes==1)
@@ -1347,7 +1234,6 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
                 NBPointer->Nodes[NBPointer->SelectedNodes[i2]].locZ = a2*XCoordinate + b2*YCoordinate;
             }
             updateGL();
-            NBPointer->TextBoxoutdated=1;
             emit NodeBeamUpdated();
             QString Message = "Rotating X: ";
             Message.append(QString::number((angle*360.0f/(2*pii))));
@@ -1398,7 +1284,6 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
                 NBPointer->Nodes[NBPointer->SelectedNodes[i2]].locZ = a2*XCoordinate + b2*YCoordinate;
             }
             updateGL();
-            NBPointer->TextBoxoutdated=1;
             emit NodeBeamUpdated();
             QString Message = "Rotating Y: ";
             Message.append(QString::number((angle*360.0f/(2*pii))));
@@ -1452,7 +1337,6 @@ void GLWidgetOrtho::mouseMoveEvent(QMouseEvent *event)
                 NBPointer->Nodes[NBPointer->SelectedNodes[i2]].locY = a2*XCoordinate + b2*YCoordinate;
             }
             updateGL();
-            NBPointer->TextBoxoutdated=1;
             emit NodeBeamUpdated();
             QString Message = "Rotating Z: ";
             Message.append(QString::number((angle*360.0f/(2*pii))));
@@ -1762,32 +1646,6 @@ void GLWidgetOrtho::LoadBlueprint(QString fileName)
     //glEnable(GL_LIGHT0);
 }
 
-/* Draw hubwheel or wheel */
-void GLWidgetOrtho::DrawWheel(float radius, float width, int rays)
-{
-    float step = (2.0f*pii)/rays;
-    glPushMatrix();
-    glRotatef(90, 0, 0, 1);
-    glDisable(GL_LIGHTING);
-    glBegin(GL_LINES);
-
-    glColor3f(1.0, 1.0, 0.0);
-    for (int i = 0; i < rays; i++)
-    {
-        glVertex3d(width, (radius*qSin(i*step)),radius*(qCos(i*step)));
-        glVertex3d(width, (radius*qSin((i+1)*step)),radius*(qCos((i+1)*step)));
-
-        glVertex3d(0, (radius*qSin(i*step)),(radius*qCos(i*step)));
-        glVertex3d(0, (radius*qSin((i+1)*step)),(radius*qCos((i+1)*step)));
-
-        glVertex3d(width, (radius*qSin(i*step)),(radius*qCos(i*step)));
-        glVertex3d(0, (radius*qSin(i*step)),(radius*qCos(i*step)));
-    }
-    glEnd();
-    glEnable(GL_LIGHTING);
-    glPopMatrix();
-}
-
 /* These functions draws the buttons in left up corner */
 /* Mouse press event takes care of handling the mouse click events of these buttons */
 void GLWidgetOrtho::DrawUI()
@@ -1875,7 +1733,6 @@ void GLWidgetOrtho::AddViewNode()
     if(Planes && Planes->Work >= 0 && *ptr[Planes->Work] == &Zcoordinate) v[Planes->Work] = Planes->Offset[Planes->Work];
     const int id = NBPointer->AddNodeT(v[0], v[1], v[2], CurrentNodeGroup, NBPointer->CurrentNamePrefix);
     emit NodeBeamUpdated();
-    emit JBEAM_AddNodeO();
     if(Planes && Planes->Symmetric >= 0 && id >= 0 && id < NBPointer->Nodes.size())
     {
         const int a = Planes->Symmetric;
@@ -1883,7 +1740,6 @@ void GLWidgetOrtho::AddViewNode()
         {
             TextOverlay = QString("Node added with its mirror image (plane %1)").arg(WorkPlane::Name(a));
             emit NodeBeamUpdated();
-            emit JBEAM_AddNodeO();
         }
     }
 }

@@ -61,11 +61,9 @@
 #include "glwidget.h"
 #include "glwidgetOrtho.h"
 #include "NodeBeam.h"
-#include "newprojectdialog.h"
 #include "inputdialog.h"
 #include "settings.h"
 #include "blueprints.h"
-#include "processbar.h"
 
 /* ===== Top tabs to create RoR elements (see docs.rigsofrods.org/vehicle-creation) =====
    mode: S line in a section, O section only once, D directive line (e.g.
@@ -456,17 +454,7 @@ MainWindow::MainWindow(QWidget *parent) :
         PointerSelectButton->show();
         QObject::connect(PointerSelectButton, &QToolButton::clicked, this, [this]() { PointerSelectClicked(); });
     }
-    /* Rigs of Rods is the standard: only the BeamNG mode gets a marker in
-       front of the menus (the file name is in the window title) */
-    RoRModeChip = new QLabel(tr("BeamNG"));
-    RoRModeChip->setStyleSheet("QLabel { color: #8a4b00; background: #fcefdc; border: 1px solid #e8b46c; border-radius: 8px; padding: 0px 8px; margin: 3px 6px; font-weight: bold; }");
-    RoRModeChip->setToolTip(tr("BeamNG mode: menus and tabs for JBEAM vehicles"));
-    ui->menuBar->setCornerWidget(RoRModeChip, Qt::TopLeftCorner);
-    RoRModeChip->hide();
     BuildRoRWheelPanel();
-
-    BeamProperties = new BeamDefaultsDialog;
-    HubWheelProperties = new BeamDefaultsDialog;
 
     /* Create perspective views */
     GLWidget * widget1 = new GLWidget(this);   //antialiasing: Settings > View (default format, main.cpp)
@@ -529,10 +517,6 @@ MainWindow::MainWindow(QWidget *parent) :
 
     //Active working file
     CurrentNodeBeam = new NodeBeam;
-    QObject::connect(CurrentNodeBeam,SIGNAL(LUA_log(QString)),this,SLOT(LUA_message(QString)));
-    QObject::connect(CurrentNodeBeam,SIGNAL(LUA_getJbeamText()),this,SLOT(LUA_JBEAM_Get()));
-    QObject::connect(CurrentNodeBeam,SIGNAL(LUA_setJbeamText(QString)),this,SLOT(LUA_JBEAM_Set(QString)));
-    QObject::connect(CurrentNodeBeam,SIGNAL(LUA_HtmlInputDialog(QString)),this,SLOT(htmlinputdialog(QString)));
     QObject::connect(CurrentNodeBeam,SIGNAL(nodeCountChanged(int)),this,SLOT(nodeCountChanged(int)));
     QObject::connect(CurrentNodeBeam,SIGNAL(beamCountChanged(int)),this,SLOT(beamCountChanged(int)));
 
@@ -545,12 +529,6 @@ MainWindow::MainWindow(QWidget *parent) :
     {
         glWidgetOViews[i]->setNBPointer(CurrentNodeBeam);
     }
-
-    BeamProperties->setNBPointer(&CurrentNodeBeam->BeamDefaults);
-    BeamProperties->argumenttype = BeamProperties->BEAM_ARGUMENTS;
-
-    HubWheelProperties->setNBPointer(&CurrentNodeBeam->HWArguments);
-    HubWheelProperties->argumenttype = HubWheelProperties->HUBWHEEL_ARGUMENTS;
 
     EditorTitle = "NodeBEAM Editor";
     setWindowTitle(EditorTitle);
@@ -590,9 +568,6 @@ MainWindow::MainWindow(QWidget *parent) :
     {
         QObject::connect(glWidgetViews[i], SIGNAL(NodeBeamUpdated()), this, SLOT(MainNodeBeamUpdated()));
         QObject::connect(this, SIGNAL(ZoomChanged()), glWidgetViews[i], SLOT(setZoom()));
-        QObject::connect(glWidgetViews[i], SIGNAL(JBEAM_AddBeamO()), this, SLOT(JBEAM_AddBeam()));
-        QObject::connect(glWidgetViews[i], SIGNAL(JBEAM_AddArrayItem(int)), this, SLOT(JBEAM_AddArrayItem(int)));
-        QObject::connect(glWidgetViews[i], SIGNAL(PrintNodePicked(int)), this, SLOT(PrintNodePicked(int)));
         QObject::connect(glWidgetViews[i], SIGNAL(Picked3D(int,int,int,int,int)), this, SLOT(Picked3D(int,int,int,int,int)));
         QObject::connect(glWidgetViews[i], &GLWidget::RectSelectionDone, this, [this]()
         {
@@ -624,8 +599,6 @@ MainWindow::MainWindow(QWidget *parent) :
             CurrentNodeBeam->SelectedNodes2 = CurrentNodeBeam->SelectedNodes;
             RefreshGLViews();
         });
-        QObject::connect(glWidgetOViews[i], SIGNAL(JBEAM_AddNodeO()), this, SLOT(JBEAM_AddNode()));
-        QObject::connect(glWidgetOViews[i], SIGNAL(JBEAM_UpdateO()), this, SLOT(JBEAM_Update()));
         QObject::connect(glWidgetOViews[i], SIGNAL(AdjustBlueprint(int)), this, SLOT(AdjustBlueprint(int)));
     }
     for(int i=0; i<2; i++)
@@ -644,23 +617,11 @@ MainWindow::MainWindow(QWidget *parent) :
         QObject::connect(glWidgetOViews[i], SIGNAL(NodeBeamUpdated()), glWidgetOViews[i2[i+3]], SLOT(updateGL()));
     }
 
-    JBEAMtabwidget = new QTabWidget;
-    QObject::connect(JBEAMtabwidget, SIGNAL(currentChanged(int)), this, SLOT(JBEAMtabwidget_tabchanged(int)));
-
     LeftStackWidget = new QStackedWidget;
-    LeftStackWidget->addWidget(ui->JBEAM);
     LeftStackWidget->addWidget(ui->tabWidget);
     ui->verticalLayout_2->addWidget(LeftStackWidget);
 
-    //Create JBEAM textbox with linenumbers
-    NewJbeamTextWidget(tr(""));
-    JBEAMtextbox = JBEAMwidgets.at(0);
-
-    ui->verticalLayout_9->addWidget(JBEAMtabwidget);
-    ui->verticalLayout_9->addWidget(ui->widget); //Add widget containing buttons N, B and refresh
-
-
-    CurrentBeamGroupi=0;
+    CurrentNodeGroupi=0;
     RefreshLock=0;
 
     //Right click menu for beams list
@@ -680,9 +641,6 @@ MainWindow::MainWindow(QWidget *parent) :
     ui->comboBox_3_views->addItem("Right");
     ui->comboBox_3_views->addItem("Left");
 
-    //Draw triangles by default
-    ui->checkBox_2->setChecked(1);
-
     //Change glwidget cursors to crosscursor
     QCursor cursor;
     cursor.setShape(Qt::CrossCursor);
@@ -694,8 +652,6 @@ MainWindow::MainWindow(QWidget *parent) :
     {
         glWidgetOViews[i]->setCursor(cursor);
     }
-
-    autosave.start(); //Start timer for autosave
 
     ui->treeWidget->header()->resizeSection(0,75); //Make node ID colum narrower in nodes tree widget
 
@@ -712,10 +668,7 @@ MainWindow::MainWindow(QWidget *parent) :
     StatusBar_beamcount->setIndent(3);
     StatusBar_beamcount->setAlignment(Qt::AlignCenter);
 
-    StatusBar_mode = new QLabel();
-    StatusBar_mode->setToolTip("Coordinate system");
     StatusBar_info = new QLabel();
-    ui->statusBar->addWidget(StatusBar_mode);
     ui->statusBar->addWidget(StatusBar_nodecount);
     ui->statusBar->addWidget(StatusBar_beamcount);
     ui->statusBar->addWidget(StatusBar_info);
@@ -899,7 +852,7 @@ MainWindow::MainWindow(QWidget *parent) :
 
     UpdateRoRAll();
 
-    //View menu: show a page of the left tab widget (Beams/Script had no function)
+    //View menu: show a page of the left tab widget (Beams had no function)
     auto showLeftTab = [this](const QString &title)
     {
         if(LeftPanelOfTop(ui->EditorTab->currentWidget())) ui->EditorTab->setCurrentIndex(0);
@@ -908,7 +861,6 @@ MainWindow::MainWindow(QWidget *parent) :
             if(ui->tabWidget->tabText(i) == title) ui->tabWidget->setCurrentIndex(i);
     };
     QObject::connect(ui->actionBeams, &QAction::triggered, this, [showLeftTab]() { showLeftTab("Beams"); });
-    QObject::connect(ui->actionScript, &QAction::triggered, this, [showLeftTab]() { showLeftTab("Script"); });
     QAction *rorTreeAction = ui->menuView->addAction(tr("RoR components"));
     QObject::connect(rorTreeAction, &QAction::triggered, this, [this]() { if(LeftPanelOfTop(ui->EditorTab->currentWidget())) ui->EditorTab->setCurrentIndex(0); ShowRoRPage(0); });
     QAction *rorChecksAction = ui->menuView->addAction(tr("RoR checks"));
@@ -920,32 +872,16 @@ MainWindow::MainWindow(QWidget *parent) :
     for(QAction *a : ui->menuView->actions()) addAction(a);
     ui->menuView->menuAction()->setVisible(false);
 
-    //Swap editor axises for RoR if necessary
-    if(AppSettings->readsetting("editor_mode") != "1")   //Rigs of Rods axes unless BeamNG was chosen
-    {
-        EditorMode = 1;
-        CurrentNodeBeam->EditorMode = 1;
-        ui->lineEdit_3->move(80,90);
-        ui->lineEdit_4->move(80,50);
-        ui->lineEdit_5->move(80,70);
-        ui->lineEdit_movex->move(20,70);
-        ui->lineEdit_movey->move(20,30);
-        ui->lineEdit_movez->move(20,50);
-        ui->lineEdit_rotatex->move(20,70);
-        ui->lineEdit_rotatey->move(20,30);
-        ui->lineEdit_rotatez->move(20,50);
-        StatusBar_mode->setText(" ROR ");
-    }
-    else
-    {
-        EditorMode = 0;
-        CurrentNodeBeam->EditorMode = 0;
-        StatusBar_mode->setText(" BeamNG ");
-    }
-
-    //Update JBEAM textbox cursor locations
-    //JBEAM_UpdateCursors(JBEAMtextbox->toPlainText());
-    this->JBEAMtextbox->JBEAM_UpdateCursors();
+    //The fields X, Y, Z in the order of the Rigs of Rods axes
+    ui->lineEdit_3->move(80,90);
+    ui->lineEdit_4->move(80,50);
+    ui->lineEdit_5->move(80,70);
+    ui->lineEdit_movex->move(20,70);
+    ui->lineEdit_movey->move(20,30);
+    ui->lineEdit_movez->move(20,50);
+    ui->lineEdit_rotatex->move(20,70);
+    ui->lineEdit_rotatey->move(20,30);
+    ui->lineEdit_rotatez->move(20,50);
 
     //Change Quad view default views
     glWidgetOViews[1]->setViewFront();
@@ -954,24 +890,12 @@ MainWindow::MainWindow(QWidget *parent) :
     //Accept drops
     this->setAcceptDrops(true);
 
-    //Set font to script log
-    ui->textBrowser->setFont(QFont("Courier"));
-
     //Add splitter between the leftside tab view, and right
     //tab view where the OpenGL views are
     QSplitter *splitter3 = new QSplitter;
     splitter3->addWidget(ui->frame);
     splitter3->addWidget(ui->frame_11);
     ui->horizontalLayout_2->addWidget(splitter3);
-
-    //Load user defined tools on Editor tab's toolbox
-    for(int i=0; i<CurrentNodeBeam->ListTypes.size();i++)
-    {
-        ui->listWidget_2->addItem(CurrentNodeBeam->ListTypes.at(i).keyword);
-    }
-    ListType_id = -1;
-
-    this->TexboxOutdated = &CurrentNodeBeam->TextBoxoutdated;
 
     /* Colors of the user interface (light, as in the concept). Set again
        after the window is shown, the first set does not reach all widgets. */
@@ -1059,17 +983,10 @@ MainWindow::MainWindow(QWidget *parent) :
         test->setStatusTip(tr("Saves the vehicle and starts Rigs of Rods with it"));
         ui->menuFile->insertAction(ui->actionImport_OBJ, test);
         ui->menuFile->insertSeparator(ui->actionImport_OBJ);
-        QObject::connect(test, &QAction::triggered, this, [this]() { on_toolButton_27_clicked(); });
+        QObject::connect(test, &QAction::triggered, this, [this]() { TestInRoR(); });
     }
     ApplyEditorPrefs();
     BuildRoRRecentMenu();
-    LastVehicleMode = AppSettings->appsett->value("vehicle_mode", "ror").toString();
-    SetRoRMode(PreferRoR()); //Settings > General: start as RoR or BeamNG editor
-}
-
-bool MainWindow::PreferRoR() const
-{
-    return AppSettings->appsett->value("vehicle_mode", "ror").toString() != "beamng";   //Rigs of Rods is the standard
 }
 
 MainWindow::~MainWindow()
@@ -1086,7 +1003,6 @@ MainWindow::~MainWindow()
 
     delete AppSettings;
     delete CurrentNodeBeam;
-    delete BeamProperties;
     delete ui;
 
 }
@@ -1143,19 +1059,16 @@ void MainWindow::ShowContextMenu_Beams(const QPoint& position)
 //======================================
 //--- File menu
 //======================================
-/* New empty file */
+/* New vehicle: asks its kind and opens it */
 void MainWindow::on_actionNew_triggered()
 {
-    //File > New in RoR mode: ask what kind of vehicle (that opens a new vehicle file)
-    static bool asking = false;
-    if(!asking && sender() == ui->actionNew && PreferRoR())
-    {
-        asking = true;
-        AskVehicleType();
-        asking = false;
-        return;
-    }
-    if(sender() == ui->actionNew) QTimer::singleShot(0, this, [this]() { ShowStartPage(false); });
+    AskVehicleType();
+}
+
+/* Unload everything (nodes, beams, RoR elements, project) */
+void MainWindow::CloseVehicle()
+{
+    if(!RoRAddSection.isEmpty()) StopRoRAdd(QString());   //its picked nodes are gone
     //physics test of the old vehicle: stop it and leave the Physics tab
     if(Physics)
     {
@@ -1168,13 +1081,12 @@ void MainWindow::on_actionNew_triggered()
         if(LeftStackWidget && LeftStackWidget->currentWidget() == PhysicsLeftPage) LeftStackWidget->setCurrentWidget(ui->tabWidget);
         if(PhysicsRebuildParts) PhysicsRebuildParts();
     }
-    SetRoRMode(PreferRoR()); //vehicle type from Settings > General
+    ShowVehiclePanels();
     ProjectFile.clear();
     RefMeshPath.clear();
     QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
     CurrentNodeBeam->clear();
     CurrentNodeBeam->ClearRoRVisuals();
-    CurrentNodeBeam->JBEAM_temp.clear();
     CurrentNodeBeam->RoRGlowLine = -1;
     CurrentNodeBeam->RoRGlowNodes.clear();
     StopAnimPreview();
@@ -1205,10 +1117,6 @@ void MainWindow::on_actionNew_triggered()
     }
     ui->treeWidget->clear();
     ui->treeWidget_2->clear();
-    ui->actionReload->setEnabled(false);
-
-    JBEAMtextbox->ResetContents();
-    *TexboxOutdated = 0;
     CurrentNodeBeam->RoRSelectedKind = RoRNone;
     CurrentNodeBeam->RoRSelectedIndex = -1;
     nodeCountChanged(0);
@@ -1231,13 +1139,11 @@ void MainWindow::on_actionImport_Rigs_of_Rods_triggered()
 /* Open a RoR vehicle (text: from a project instead of the file) */
 void MainWindow::OpenRoRFile(const QString &fileName, const QString *text)
 {
-    CurrentNodeBeam->JBEAM_temp.clear();
     AppSettings->appsett->setValue("last_ror_import_dir", QFileInfo(fileName).absolutePath());
     if(!text) AddRecentFile(fileName);   //File > Open Rigs of Rods and the start page
     AppSettings->appsett->sync();
     //Open = start from an empty project (the old import mixed the file into the current one)
-    on_actionNew_triggered();
-    CurrentNodeBeam->JBEAM_temp.clear();
+    CloseVehicle();
     CurrentNodeBeam->RoRGlowLine = -1;
     CurrentNodeBeam->RoRGlowNodes.clear();
     CurrentNodeBeam->ImportNBFile(fileName, text);
@@ -1245,9 +1151,8 @@ void MainWindow::OpenRoRFile(const QString &fileName, const QString *text)
     LoadRoRMeshesUI();
 
     MainNodeBeamUpdated();
-    JBEAM_AddFromTemp();
     RunRoRChecksUI();
-    SetRoRMode(true);
+    ShowVehiclePanels();
     ShowStartPage(false);
     ShowRoRPage(0); //Components
     if(!CurrentNodeBeam->RoRExtra.Wheels.isEmpty()) FillRoRWheelPanel(0); //new wheels like the file's
@@ -1306,60 +1211,6 @@ void MainWindow::BuildRoRRecentMenu()
     RoRRecentMenu->setToolTipsVisible(true);
 }
 
-/* File menu / Save as BeamNG JBEAM triggered */
-void MainWindow::on_actionExport_to_BeamNG_triggered()
-{
-    QElapsedTimer Timer;
-
-    QString fileName = QFileDialog::getSaveFileName(this, "Export to JBeam",QDir::currentPath(),"BeamNG file (*.jbeam);;All files (*.*)",0,QFileDialog::DontUseNativeDialog);
-    if (!fileName.isEmpty())
-    {
-        JBEAM_UpdateAllNodes();
-        Timer.start();
-        QString why;
-        if(!CurrentNodeBeam->JBEAM_SaveAs(fileName,JBEAMtextbox->toPlainText(), why))
-        {
-            QMessageBox::warning(this, tr("Export to JBeam"), why);
-            return;
-        }
-        {
-            QStringList filepath = fileName.split('/');
-            QString title = filepath.last() + " - " + EditorTitle;
-            setWindowTitle(title);
-
-            //JBEAM_Filepath = fileName;
-            JBEAMtextbox->SetFilePath(fileName);
-            ui->actionReload->setEnabled(true);
-            JBEAMtabwidget->setTabText(JBEAMtabwidget->currentIndex(),JBEAMtextbox->FileName);
-        }
-
-        int result = Timer.elapsed();
-        QString resultt = "File exporting finished in ";
-        resultt.append(QString::number(result));
-        resultt.append(" ms.");
-        ui->statusBar->showMessage(resultt,10000);
-    }
-}
-
-/* File menu / BeamNG quick save */
-void MainWindow::on_actionSave_triggered()
-{
-    //QString fileName = JBEAM_Filepath;
-    QString fileName = JBEAMtextbox->FullFilePath;
-    if ((!fileName.isEmpty() && (ui->actionReload->isEnabled())))
-    {
-        JBEAM_UpdateAllNodes();
-        QString why;
-        if(!CurrentNodeBeam->JBEAM_SaveAs(fileName,JBEAMtextbox->toPlainText(), why)) QMessageBox::warning(this, tr("Save"), why);
-        else
-        {
-            QString resultt = "JBEAM saved ";
-            ui->statusBar->showMessage(resultt,10000);
-        }
-    }
-    else on_actionExport_to_BeamNG_triggered();
-}
-
 /* File dialog filters for the Rigs of Rods file types */
 QStringList MainWindow::RoRFileFilters(bool open)
 {
@@ -1377,16 +1228,15 @@ void MainWindow::on_actionExport_to_Rigs_of_Rods_triggered()
 {
     const QStringList filters = RoRFileFilters(false);
     const QString source = CurrentNodeBeam->RoRExtra.Info.SourceFile;
-    const bool haveSource = !CurrentNodeBeam->RoRExtra.Info.SourceText.isEmpty();
+    if(CurrentNodeBeam->RoRExtra.Info.SourceText.isEmpty())
+    {
+        ui->statusBar->showMessage(tr("No vehicle is open"), 6000);
+        return;
+    }
 
     //Start with the name and type of the opened file
-    QString start = AppSettings->appsett->value("last_ror_import_dir").toString();
-    QString suffix = "truck";
-    if(haveSource)
-    {
-        start = source;
-        suffix = QFileInfo(source).suffix().toLower();
-    }
+    const QString start = source;
+    const QString suffix = QFileInfo(source).suffix().toLower();
     QFileDialog dialog(this, tr("Save As Rigs of Rods file"));
     dialog.setAcceptMode(QFileDialog::AcceptSave);
     dialog.setFileMode(QFileDialog::AnyFile);
@@ -1419,17 +1269,6 @@ void MainWindow::on_actionExport_to_Rigs_of_Rods_triggered()
     AppSettings->appsett->setValue("last_ror_import_dir", QFileInfo(fileName).absolutePath());
     AppSettings->appsett->sync();
 
-    if(!haveSource)
-    {
-        //Nothing opened from RoR (e.g. a JBEAM project): only nodes and beams can be written
-        QMessageBox::information(this, tr("Save As Rigs of Rods"),
-            tr("No Rigs of Rods file is open, so only nodes and beams are written\n"
-               "(with default globals, cameras and cinecam)."));
-        QString why;
-        if(!CurrentNodeBeam->ExportRoR(fileName, why)) { QMessageBox::warning(this, tr("Save As Rigs of Rods"), why); return; }
-        ui->statusBar->showMessage(tr("Saved %1 (nodes and beams only)").arg(QFileInfo(fileName).fileName()), 8000);
-        return;
-    }
     QString summary;
     BackupFile(fileName);   //file.truck.bak before it is overwritten (Settings > Saving)
     if(!CurrentNodeBeam->SaveRoRAs(fileName, summary))
@@ -1462,8 +1301,7 @@ void MainWindow::on_treeWidget_itemSelectionChanged()
             if(CurrentNodeBeam->Nodes.size()>ui->treeWidget->currentItem()->text(0).toInt())
             {
                 int TempNodeID = ui->treeWidget->currentItem()->text(0).toInt();
-                ui->lineEdit_2->setText(RoRMode ? CurrentNodeBeam->RoRNodeOptions(CurrentNodeBeam->Nodes[TempNodeID].NodeName)
-                                                : CurrentNodeBeam->Nodes[TempNodeID].Properties);
+                ui->lineEdit_2->setText(CurrentNodeBeam->RoRNodeOptions(CurrentNodeBeam->Nodes[TempNodeID].NodeName));
                 ui->lineEdit_3->setText(QString::number(CurrentNodeBeam->Nodes[TempNodeID].locX));
                 ui->lineEdit_4->setText(QString::number(CurrentNodeBeam->Nodes[TempNodeID].locY));
                 ui->lineEdit_5->setText(QString::number(CurrentNodeBeam->Nodes[TempNodeID].locZ));
@@ -1519,7 +1357,7 @@ void MainWindow::on_treeWidget_2_itemSelectionChanged()
         ui->lineEdit_7->setText(CurrentNodeBeam->Beams[ui->treeWidget_2->currentItem()->text(4).toInt()].Node2Name);
         {
             const int bi = ui->treeWidget_2->currentItem()->text(4).toInt();
-            const RoRBeamAttr *ra = RoRMode ? CurrentNodeBeam->RoRAttrOf(bi) : nullptr;   //RoR: options, limit
+            const RoRBeamAttr *ra = CurrentNodeBeam->RoRAttrOf(bi);   //RoR: options, limit
             ui->lineEdit_8->setText(ra ? ra->Props : CurrentNodeBeam->Beams[bi].Properties);
         }
         CurrentNodeBeam->ActiveBeam = ui->treeWidget_2->currentItem()->text(4).toInt();
@@ -1582,16 +1420,6 @@ void MainWindow::on_treeWidget_2_itemSelectionChanged()
             }
         }
     }
-    if(CurrentNodeBeam->ActiveBeam < CurrentNodeBeam->Beams.size())
-    {
-        if(CurrentNodeBeam->Beams[CurrentNodeBeam->ActiveBeam].HasBeamDefs)
-        {
-            QString message = "Beam arguments are : ";
-            message.append(CurrentNodeBeam->BeamDefaults[CurrentNodeBeam->Beams[CurrentNodeBeam->ActiveBeam].BeamDefsID].Name);
-            ui->statusBar->showMessage(message,10000);
-        }
-    }
-
     }
 
 }
@@ -1617,7 +1445,7 @@ void MainWindow::on_pushButton_5_clicked()
     }
     const QString old = nb->Nodes.at(TempNodeID).NodeName, name = ui->lineEdit_nodename->text().trimmed();
     QString why;
-    if(RoRMode && !nb->SetRoRNodeOptions(old, ui->lineEdit_2->text().trimmed(), why))
+    if(!nb->SetRoRNodeOptions(old, ui->lineEdit_2->text().trimmed(), why))
     {
         QMessageBox::warning(this, tr("Node"), tr("Options: %1").arg(why));
         return;
@@ -1627,22 +1455,11 @@ void MainWindow::on_pushButton_5_clicked()
         QMessageBox::warning(this, tr("Node"), tr("Name: %1").arg(why));
         return;
     }
-    if(name != old)
-    {
-        //the text of the views knows the nodes by their names
-        for(JBEAM_TextBox *box : JBEAMwidgets)
-        {
-            QString text = box->toPlainText();
-            const QString now = text.replace("\"" + old + "\"", "\"" + name + "\"");
-            if(now != box->toPlainText()) { box->setPlainText(now); }
-        }
-        UpdateRoRAll();
-    }
+    if(name != old) UpdateRoRAll();
     nb->Nodes[TempNodeID].locX = xyz[0];
     nb->Nodes[TempNodeID].locY = xyz[1];
     nb->Nodes[TempNodeID].locZ = xyz[2];
     nb->Nodes[TempNodeID].Properties = ui->lineEdit_2->text().trimmed();
-    *TexboxOutdated = 1;
     for(int i=0; i<2; i++)
     {
         glWidgetViews[i]->updateGL();
@@ -1691,7 +1508,7 @@ void MainWindow::MainNodeBeamUpdated()
 
     /* Refresh beams tree widget */
     i3=0;
-    const QVector<const RoRBeamAttr*> rorAttrs = RoRMode ? CurrentNodeBeam->RoRAttrList() : QVector<const RoRBeamAttr*>();
+    const QVector<const RoRBeamAttr*> rorAttrs = CurrentNodeBeam->RoRAttrList();
     ui->treeWidget_2->clear();
     for(int i2=0; i2<CurrentNodeBeam->BeamGroups.size(); i2++)
     {
@@ -1738,26 +1555,8 @@ void MainWindow::MainNodeBeamUpdated()
     {
         ui->comboBox_2->addItem(CurrentNodeBeam->NodeGroups[i].NodeGroupName);
     }
+    if(CurrentNodeGroupi >= CurrentNodeBeam->NodeGroups.size()) CurrentNodeGroupi = 0;
     ui->comboBox_2->setCurrentIndex(CurrentNodeGroupi);
-
-    /* Update beam groups in Add beams box */
-    ui->comboBox->clear();
-    for(int i=0; i<CurrentNodeBeam->BeamGroups.size(); i++)
-    {
-        ui->comboBox->addItem(CurrentNodeBeam->BeamGroups[i].BeamGroupName);
-    }
-    ui->comboBox->setCurrentIndex(CurrentBeamGroupi);
-
-    /*
-     * Auto save disabled
-    if(autosave.elapsed()>60000)
-    {
-        CurrentNodeBeam->SaveAs("autosave.beamproj");
-        ui->statusBar->showMessage("Autosave: vehicle saved", 1000);
-        autosave.restart();
-    }
-    */
-
 }
 
 /* Create new node group */
@@ -1965,23 +1764,6 @@ void MainWindow::on_spinBox_valueChanged(int arg1)
 
 }
 
-/* Change beam group */
-void MainWindow::on_comboBox_currentIndexChanged(int)
-{
-    ui->toolButton_12->setEnabled(1);
-}
-
-void MainWindow::on_toolButton_12_clicked()
-{
-    CurrentBeamGroupi=ui->comboBox->currentIndex();
-    for(int i=0; i<2; i++)
-    {
-        glWidgetViews[i]->CurrentBeamGroup=ui->comboBox->currentIndex();
-    }
-    ui->toolButton_12->setEnabled(0);
-}
-
-
 /* Enable node group apply button, when combobox index has changed */
 void MainWindow::on_comboBox_2_currentIndexChanged(int)
 {
@@ -2088,176 +1870,16 @@ void MainWindow::on_checkBox_3_clicked()
 }
 
 
-/* Import BeamNG file triggered / Open Jbeam */
-void MainWindow::on_actionImport_BeamNG_triggered()
-{
-    SetRoRMode(false); //BeamNG/JBEAM or empty project
-    QFileDialog filedialog(this);
-    QStringList fileNames = filedialog.getOpenFileNames();
-    OpenJbeams(fileNames);
-}
-
-void MainWindow::OpenJbeams(QStringList fileNames)
-{
-    if(!fileNames.isEmpty()) ShowStartPage(false);
-    QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
-    QElapsedTimer timer;
-
-    processBar * infobar = new processBar(this);
-    infobar->show();
-
-    float step = (float)100/fileNames.size();
-
-    for(int i=0; i<fileNames.size(); i++)
-    {
-        QString fileName = fileNames.at(i);
-        NewJbeamTextWidget(fileName);
-
-        //Update processbar
-        QStringList filepath = fileName.split('/');
-        QString info = "Loading file: " + filepath.last();
-        infobar->setLabel(info);
-        infobar->setBarValue((i+1)*step);
-        qApp->processEvents();
-
-        if (!fileName.isEmpty())
-        {
-            /*New JBEAM input system trough textbox */
-
-            QFile file(fileName);
-            if (!file.open(QFile::ReadOnly | QFile::Text)) {
-                QMessageBox msgBox;
-                msgBox.setText("Error opening file.");
-                msgBox.exec();
-            }
-            else
-            {
-
-                QTextStream in(&file);
-
-                #ifndef QT_NO_CURSOR
-                    QApplication::setOverrideCursor(Qt::WaitCursor);
-                #endif
-
-                QString FileContents = in.readAll();
-
-                #ifndef QT_NO_CURSOR
-                    QApplication::restoreOverrideCursor();
-                #endif
-                file.close();
-
-                //Put file contents in JBEAM TextBox
-                JBEAMtextbox->setPlainText(FileContents);
-
-                QString title = filepath.last() + " - " + EditorTitle;
-                setWindowTitle(title);
-
-                JBEAM_Filepath = fileName;
-                ui->actionReload->setEnabled(true);
-            }
-        }
-    }
-    JBEAM_ParseTextEdit();
-    MainNodeBeamUpdated();
-
-    infobar->close();
-    delete infobar;
-}
-
-//Reload JBEAM currently under construction
-void MainWindow::on_actionReload_triggered()
-{
-    QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
-    if (!JBEAMtextbox->FullFilePath.isEmpty())
-    {
-        QFile file(JBEAMtextbox->FullFilePath);
-        if (!file.open(QFile::ReadOnly | QFile::Text)) {
-            QMessageBox msgBox;
-            msgBox.setText("Error opening file.");
-            msgBox.exec();
-        }
-        else
-        {
-            QTextStream in(&file);
-
-            #ifndef QT_NO_CURSOR
-                QApplication::setOverrideCursor(Qt::WaitCursor);
-            #endif
-
-            QString FileContents = in.readAll();
-
-
-            #ifndef QT_NO_CURSOR
-                QApplication::restoreOverrideCursor();
-            #endif
-            file.close();
-
-            //Put file contents in JBEAM TextBox
-            JBEAMtextbox->setPlainText(FileContents);
-            JBEAM_ParseTextEdit();
-        }
-    }
-    MainNodeBeamUpdated();
-}
-
-/* Open file that was passed as command line argument */
-void MainWindow::OpenJBEAM_cmdargument(QString fileName)
-{
-    SetRoRMode(false); //BeamNG/JBEAM or empty project
-    QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
-    CurrentNodeBeam->ClearRoRVisuals();
-    UpdateRoRAll();
-    if (!fileName.isEmpty())
-    {
-        QFile file(fileName);
-        if (!file.open(QFile::ReadOnly | QFile::Text)) {
-            QMessageBox msgBox;
-            msgBox.setText("Error opening file.");
-            msgBox.exec();
-        }
-        else
-        {
-            QTextStream in(&file);
-
-            #ifndef QT_NO_CURSOR
-                QApplication::setOverrideCursor(Qt::WaitCursor);
-            #endif
-
-            QString FileContents = in.readAll();
-
-
-            #ifndef QT_NO_CURSOR
-                QApplication::restoreOverrideCursor();
-            #endif
-            file.close();
-
-            //Put file contents in JBEAM TextBox
-            JBEAMtextbox->setPlainText(FileContents);
-            JBEAM_ParseTextEdit();
-
-            QStringList filepath = fileName.split('\\');
-            QString title = filepath.last() + " - " + EditorTitle;
-            setWindowTitle(title);
-            JBEAMtabwidget->setTabText(JBEAMtabwidget->currentIndex(),filepath.last());
-
-            JBEAM_Filepath = fileName;
-            ui->actionReload->setEnabled(true);
-
-        }
-    }
-    MainNodeBeamUpdated();
-}
-
 /* Nodes and beams of an OBJ file into the open vehicle, the same way as
    nodes and beams drawn in the views (names, options, beam defaults) */
 void MainWindow::ImportOBJ(const QString &fileName)
 {
     NodeBeam *nb = CurrentNodeBeam;
+    if(nb->RoRExtra.Info.SourceText.isEmpty()) { ui->statusBar->showMessage(tr("Open or create a vehicle first, then import the OBJ file"), 8000); return; }
     if(!nb->ImportWavefrontOBJ(fileName)) { return; }
     if(nb->TempNodes.isEmpty()) { ui->statusBar->showMessage(tr("No points in %1").arg(QFileInfo(fileName).fileName()), 8000); return; }
     const QVector<Node> points = nb->TempNodes;
     const QVector<Beam> edges = nb->TempBeams;
-    nb->JBEAM_temp.clear();
     QStringList names;       //indices change while nodes are added
     for(const Node &p : points)
     {
@@ -2268,14 +1890,8 @@ void MainWindow::ImportOBJ(const QString &fileName)
     }
     QHash<QString, int> index;
     for(int i=0; i<nb->Nodes.size(); i++) { index.insert(nb->Nodes.at(i).NodeName, i); }
-    const int beamGroup = qMax(0, nb->BeamGroups.size() - 1);
     for(const Beam &e : edges)
-    {
-        nb->TempBeam.BeamGroupID = beamGroup;
-        nb->AddBeam(index.value(names.at(e.Node1GlobalID)), index.value(names.at(e.Node2GlobalID)), beamGroup, true);
-    }
-    JBEAM_AddFromTemp();
-    JBEAM_ParseTextEdit(); //Visualize JBEAM widget
+        nb->AddBeam(index.value(names.at(e.Node1GlobalID)), index.value(names.at(e.Node2GlobalID)));
     MainNodeBeamUpdated();
     UndoCheckpoint();
     ui->statusBar->showMessage(tr("Imported %1 nodes and %2 beams").arg(points.size()).arg(edges.size()), 8000);
@@ -2315,20 +1931,14 @@ void MainWindow::on_pushButton_14_clicked()
         }
     }
     if(NodeGroupID < 0) return; //cancelled or no group chosen
-    int newindex;
-    for(int i=0; i<CurrentNodeBeam->SelectedNodes.size();i++)
-    {
-        newindex = CurrentNodeBeam->MoveToGroup(CurrentNodeBeam->SelectedNodes[i],NodeGroupID);
-        qDebug() << "Moving node " << CurrentNodeBeam->SelectedNodes[i] << " to group " << NodeGroupID;
-        for(int i2=0; i2<CurrentNodeBeam->SelectedNodes.size();i2++)
-        {
-            if(newindex >= CurrentNodeBeam->SelectedNodes[i2])
-            {
-                CurrentNodeBeam->SelectedNodes[i2]--;
-            }
-        }
-
-    }
+    //by name: the indices change with every move
+    NodeBeam *nb = CurrentNodeBeam;
+    QStringList names;
+    for(int i : nb->SelectedNodes) names << nb->Nodes.at(i).NodeName;
+    for(const QString &name : names) nb->MoveToGroup(WorkPlane::FindName(*nb, name), NodeGroupID);
+    nb->SelectedNodes.clear();
+    for(const QString &name : names) nb->SelectedNodes << WorkPlane::FindName(*nb, name);
+    nb->SelectedNodes2 = nb->SelectedNodes;
     MainNodeBeamUpdated();
 }
 
@@ -2338,102 +1948,36 @@ void MainWindow::on_actionExit_triggered()
     QApplication::quit();
 }
 
-/* Choose arguments for selected beams */
-void MainWindow::on_pushButton_21_clicked()
-{
-    if(BeamProperties->firstload == 0)
-    {
-        BeamProperties->LoadAll();
-        BeamProperties->firstload = 1;
-    }
-
-    bool ok;
-    QStringList items;
-    for(int i=0; i<CurrentNodeBeam->BeamDefaults.size();i++)
-    {
-        items.append(CurrentNodeBeam->BeamDefaults[i].Name);
-    }
-    QString item = QInputDialog::getItem(this, tr("Choose arguments for selected beams"),
-                                         tr("Arguments:"), items, 0, false, &ok);
-    int index = 0;
-    if (ok && !item.isEmpty())
-    {
-        for(int i=0; i<CurrentNodeBeam->BeamDefaults.size();i++)
-        {
-            if(item == CurrentNodeBeam->BeamDefaults[i].Name)
-            {
-                index = i;
-                break;
-            }
-        }
-        for(int i=0; i<CurrentNodeBeam->SelectedBeams.size();i++)
-        {
-            CurrentNodeBeam->Beams[CurrentNodeBeam->SelectedBeams[i]].HasBeamDefs = 1;
-            CurrentNodeBeam->Beams[CurrentNodeBeam->SelectedBeams[i]].BeamDefsID = index;
-        }
-    }
-}
-
-/* Open an editor project: RoR project (.rorproj: vehicle text, sections,
-   reference model) or the old XML project (.beamproj) */
+/* Open an editor project (.rorproj: vehicle text, sections, reference model) */
 void MainWindow::on_actionOpen_triggered()
 {
     const QString fileName = QFileDialog::getOpenFileName(this, tr("Open project"), AppSettings->appsett->value("last_project_dir").toString(),
-        tr("Editor projects (*.rorproj *.beamproj);;RoR project (*.rorproj);;BeamNG project (*.beamproj);;All files (*.*)"));
+        tr("RoR project (*.rorproj);;All files (*.*)"));
     if(fileName.isEmpty()) return;
     AppSettings->appsett->setValue("last_project_dir", QFileInfo(fileName).absolutePath());
-    if(fileName.endsWith(".rorproj", Qt::CaseInsensitive)) { OpenRoRProject(fileName); return; }
-
-    SetRoRMode(false); //BeamNG/JBEAM project
-    QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
-    CurrentNodeBeam->ClearRoRVisuals();
-    UpdateRoRAll();
-    CurrentNodeBeam->OpenProject(fileName);
-    ProjectFile = fileName;
-    ShowStartPage(false);
-    MainNodeBeamUpdated();
+    OpenRoRProject(fileName);
 }
 
 /* File > Save project: everything incl. the construction aids */
 void MainWindow::SaveProject()
 {
-    if(ProjectFile.isEmpty()) { on_actionSave_As_triggered(); return; }
-    if(ProjectFile.endsWith(".rorproj", Qt::CaseInsensitive)) SaveRoRProject(ProjectFile);
-    else
-    {
-        QString why;
-        if(!CurrentNodeBeam->SaveAs(ProjectFile, why)) { QMessageBox::warning(this, tr("Save project"), why); return; }
-        ui->statusBar->showMessage(tr("Project saved: %1").arg(QFileInfo(ProjectFile).fileName()), 10000);
-    }
+    if(ProjectFile.isEmpty()) on_actionSave_As_triggered();
+    else SaveRoRProject(ProjectFile);
 }
 
-/* File > Save project as: RoR project when a RoR vehicle is open */
+/* File > Save project as */
 void MainWindow::on_actionSave_As_triggered()
 {
-    const bool ror = !CurrentNodeBeam->RoRExtra.Info.SourceText.isEmpty();
-    //the folder of the loaded project, else of the loaded vehicle, else the last one
-    QString start = AppSettings->appsett->value("last_project_dir").toString();
-    if(!ProjectFile.isEmpty()) start = QFileInfo(ProjectFile).absolutePath();
-    else if(ror && !CurrentNodeBeam->RoRExtra.Info.SourceFile.isEmpty()) start = QFileInfo(CurrentNodeBeam->RoRExtra.Info.SourceFile).absolutePath();
-    if(!ProjectFile.isEmpty()) start += "/" + QFileInfo(ProjectFile).fileName();
-    else if(ror && !CurrentNodeBeam->RoRExtra.Info.SourceFile.isEmpty())
-        start += "/" + QFileInfo(CurrentNodeBeam->RoRExtra.Info.SourceFile).completeBaseName() + ".rorproj";
-    QString fileName = QFileDialog::getSaveFileName(this, tr("Save project as"), start,
-        ror ? tr("RoR project (*.rorproj)") : tr("Editor file (*.beamproj);;All files (*.*)"));
+    const RoRInfo &info = CurrentNodeBeam->RoRExtra.Info;
+    if(info.SourceText.isEmpty()) { ui->statusBar->showMessage(tr("No vehicle is open"), 6000); return; }
+    //the folder of the loaded project, else of the loaded vehicle
+    const QFileInfo vehicle(info.SourceFile);
+    const QString start = !ProjectFile.isEmpty() ? ProjectFile : vehicle.absolutePath() + "/" + vehicle.completeBaseName() + ".rorproj";
+    QString fileName = QFileDialog::getSaveFileName(this, tr("Save project as"), start, tr("RoR project (*.rorproj)"));
     if(fileName.isEmpty()) return;
     AppSettings->appsett->setValue("last_project_dir", QFileInfo(fileName).absolutePath());
-    if(ror)
-    {
-        if(!fileName.endsWith(".rorproj", Qt::CaseInsensitive)) fileName += ".rorproj";
-        if(SaveRoRProject(fileName)) ProjectFile = fileName;
-    }
-    else
-    {
-        QString why;
-        if(!CurrentNodeBeam->SaveAs(fileName, why)) { QMessageBox::warning(this, tr("Save project"), why); return; }
-        ProjectFile = fileName.endsWith(".beamproj", Qt::CaseInsensitive) ? fileName : fileName + ".beamproj";
-        ui->statusBar->showMessage(tr("Project saved: %1").arg(QFileInfo(ProjectFile).fileName()), 10000);
-    }
+    if(!fileName.endsWith(".rorproj", Qt::CaseInsensitive)) fileName += ".rorproj";
+    if(SaveRoRProject(fileName)) ProjectFile = fileName;
 }
 
 /* RoR project (JSON): the vehicle as it is in the editor (like Save As
@@ -2441,7 +1985,6 @@ void MainWindow::on_actionSave_As_triggered()
    reference model. The RoR file itself is not touched. */
 bool MainWindow::SaveRoRProject(const QString &fileName)
 {
-    if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
     QString text, summary;
     if(!CurrentNodeBeam->SaveRoRAs(QString(), summary, &text))
     {
@@ -2632,7 +2175,6 @@ void MainWindow::on_toolButton_21_clicked()
         }
     }
     this->RefreshGLViews();
-    *TexboxOutdated = 1;
 }
 
 /* Move - reset values in text boxes */
@@ -2679,7 +2221,6 @@ void MainWindow::on_toolButton_28_clicked()
         }
     }
     this->RefreshGLViews();
-    *TexboxOutdated = 1;
 }
 
 
@@ -2864,7 +2405,6 @@ void MainWindow::on_toolButton_26_clicked()
         }
     }
     this->RefreshGLViews();
-    *TexboxOutdated = 1;
 
 }
 //Rotate - clear text boxes
@@ -2997,74 +2537,31 @@ void MainWindow::keyPressEvent(QKeyEvent * eventti)
     {
         if(glWidgetOViews[0]->ScalingNodes>0)
         {
-            if(EditorMode == 1)
+            for(int i=0; i<4 ;i++)
             {
-                //RoR axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->ScalingNodes=3;
-                }
-                ui->statusBar->showMessage("Scaling X",10000);
+                glWidgetOViews[i]->ScalingNodes=3;
             }
-            else
-            {
-                //BeamNG axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->ScalingNodes=2;
-                }
-                ui->statusBar->showMessage("Scaling X",10000);
-            }
+            ui->statusBar->showMessage("Scaling X",10000);
         }
         else if(glWidgetOViews[0]->MovingNodes>0)
         {
-            if(EditorMode == 1)
+            for(int i=0; i<4 ;i++)
             {
-                //RoR axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->MovingNodes=3;
-                }
-                for(int i=0; i<2; i++)
-                {
-                    glWidgetViews[i]->MovingNodes=3;
-                }
-                ui->statusBar->showMessage("Moving X",10000);
+                glWidgetOViews[i]->MovingNodes=3;
             }
-            else
+            for(int i=0; i<2; i++)
             {
-                //BeamNG axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->MovingNodes=2;
-                }
-                for(int i=0; i<2; i++)
-                {
-                    glWidgetViews[i]->MovingNodes=2;
-                }
-                ui->statusBar->showMessage("Moving X",10000);
+                glWidgetViews[i]->MovingNodes=3;
             }
+            ui->statusBar->showMessage("Moving X",10000);
         }
         else if(glWidgetOViews[0]->RotatingNodes>0)
         {
-            if(EditorMode == 1)
+            for(int i=0; i<4 ;i++)
             {
-                //RoR axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->RotatingNodes=2;
-                }
-                ui->statusBar->showMessage("Rotating X",10000);
+                glWidgetOViews[i]->RotatingNodes=2;
             }
-            else
-            {
-                //BeamNG axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->RotatingNodes=1;
-                }
-                ui->statusBar->showMessage("Rotating X",10000);
-            }
+            ui->statusBar->showMessage("Rotating X",10000);
         }
     }
     /* Choose Y-axis */
@@ -3072,74 +2569,31 @@ void MainWindow::keyPressEvent(QKeyEvent * eventti)
     {
         if(glWidgetOViews[0]->ScalingNodes>0)
         {
-            if(EditorMode == 1)
+            for(int i=0; i<4 ;i++)
             {
-                //RoR axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->ScalingNodes=4;
-                }
-                ui->statusBar->showMessage("Scaling Y");
+                glWidgetOViews[i]->ScalingNodes=4;
             }
-            else
-            {
-                //BeamNG axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->ScalingNodes=3;
-                }
-                ui->statusBar->showMessage("Scaling Y");
-            }
+            ui->statusBar->showMessage("Scaling Y");
         }
         else if(glWidgetOViews[0]->MovingNodes>0)
         {
-            if(EditorMode == 1)
+            for(int i=0; i<4 ;i++)
             {
-                //RoR axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->MovingNodes=4;
-                }
-                for(int i=0; i<2; i++)
-                {
-                    glWidgetViews[i]->MovingNodes=4;
-                }
-                ui->statusBar->showMessage("Moving Y");
+                glWidgetOViews[i]->MovingNodes=4;
             }
-            else
+            for(int i=0; i<2; i++)
             {
-                //BeamNG axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->MovingNodes=3;
-                }
-                for(int i=0; i<2; i++)
-                {
-                    glWidgetViews[i]->MovingNodes=3;
-                }
-                ui->statusBar->showMessage("Moving Y");
+                glWidgetViews[i]->MovingNodes=4;
             }
+            ui->statusBar->showMessage("Moving Y");
         }
         else if(glWidgetOViews[0]->RotatingNodes>0)
         {
-            if(EditorMode == 1)
+            for(int i=0; i<4 ;i++)
             {
-                //RoR axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->RotatingNodes=3;
-                }
-                ui->statusBar->showMessage("Rotating Y");
+                glWidgetOViews[i]->RotatingNodes=3;
             }
-            else
-            {
-                //BeamNG axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->RotatingNodes=2;
-                }
-                ui->statusBar->showMessage("Rotating Y");
-            }
+            ui->statusBar->showMessage("Rotating Y");
         }
     }
     /* Choose Z-axis */
@@ -3147,74 +2601,31 @@ void MainWindow::keyPressEvent(QKeyEvent * eventti)
     {
         if(glWidgetOViews[0]->ScalingNodes>0)
         {
-            if(EditorMode == 1)
+            for(int i=0; i<4 ;i++)
             {
-                //RoR axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->ScalingNodes=2;
-                }
-                ui->statusBar->showMessage("Scaling Z");
+                glWidgetOViews[i]->ScalingNodes=2;
             }
-            else
-            {
-                //BeamNG axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->ScalingNodes=4;
-                }
-                ui->statusBar->showMessage("Scaling Z");
-            }
+            ui->statusBar->showMessage("Scaling Z");
         }
         else if(glWidgetOViews[0]->MovingNodes>0)
         {
-            if(EditorMode == 1)
+            for(int i=0; i<4 ;i++)
             {
-                //RoR axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->MovingNodes=2;
-                }
-                for(int i=0; i<2; i++)
-                {
-                    glWidgetViews[i]->MovingNodes=2;
-                }
-                ui->statusBar->showMessage("Moving Z");
+                glWidgetOViews[i]->MovingNodes=2;
             }
-            else
+            for(int i=0; i<2; i++)
             {
-                //BeamNG axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->MovingNodes=4;
-                }
-                for(int i=0; i<2; i++)
-                {
-                    glWidgetViews[i]->MovingNodes=4;
-                }
-                ui->statusBar->showMessage("Moving Z");
+                glWidgetViews[i]->MovingNodes=2;
             }
+            ui->statusBar->showMessage("Moving Z");
         }
         else if(glWidgetOViews[0]->RotatingNodes>0)
         {
-            if(EditorMode == 1)
+            for(int i=0; i<4 ;i++)
             {
-                //RoR axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->RotatingNodes=1;
-                }
-                ui->statusBar->showMessage("Rotating Z");
+                glWidgetOViews[i]->RotatingNodes=1;
             }
-            else
-            {
-                //BeamNG axises
-                for(int i=0; i<4 ;i++)
-                {
-                    glWidgetOViews[i]->RotatingNodes=3;
-                }
-                ui->statusBar->showMessage("Rotating Z");
-            }
+            ui->statusBar->showMessage("Rotating Z");
         }
     }
     /* Add to rectangle selection */
@@ -3253,24 +2664,7 @@ void MainWindow::on_toolButton_7_clicked()
     const int count = CurrentNodeBeam->SelectedNodes.size();
     if(Prefs().ConfirmDelete && count > 1
        && QMessageBox::question(this, tr("Delete"), tr("Delete %1 nodes with their beams?").arg(count)) != QMessageBox::Yes) return;
-    for(int i=0; i<CurrentNodeBeam->SelectedNodes.size(); i++)
-    {
-        qDebug() << "Deleting Node " << CurrentNodeBeam->SelectedNodes[i];
-        CurrentNodeBeam->DeleteNode(CurrentNodeBeam->SelectedNodes[i]);
-        for(int i2=i; i2<CurrentNodeBeam->SelectedNodes.size(); i2++)
-        {
-            CurrentNodeBeam->SelectedNodes[i2] = CurrentNodeBeam->SelectedNodes[i2]-1;
-        }
-    }
-    CurrentNodeBeam->SelectedNodes.clear();
-    JBEAM_DeleteNodes();
-    JBEAM_DeleteBeams();
-    CurrentNodeBeam->JBEAM_temp.clear();
-    /*
-    if(ui->treeWidget->currentItem()->text(2) == "Group")
-    {
-        CurrentNodeBeam->DeleteNodeGroup(ui->treeWidget->currentItem()->text(3).toInt());
-    }*/
+    while(!CurrentNodeBeam->SelectedNodes.isEmpty()) CurrentNodeBeam->DeleteNode(CurrentNodeBeam->SelectedNodes.last());
     MainNodeBeamUpdated();
     this->RefreshGLViews();
 }
@@ -3384,15 +2778,6 @@ void MainWindow::ButtsUp(int buttoni)
             glWidgetViews[i]->RectSelect=0;
         }
     }
-    if(buttoni != 6)
-    {
-        ui->toolButton_19->setChecked(0);
-        for(int i=0; i<2; i++)
-        {
-            glWidgetViews[i]->AddingWheels=0;
-        }
-    }
-
 }
 
 /* Select tool button */
@@ -3635,34 +3020,12 @@ void MainWindow::UpdateSelection()
 /* Duplicate nodes */
 void MainWindow::on_toolButton_5_clicked()
 {
-    CurrentNodeBeam->JBEAM_temp.clear();
-
     CurrentNodeBeam->DuplicateNodes();
     MainNodeBeamUpdated();
     UpdateSelection();
-
-    JBEAM_AddFromTemp();
-
-    /*
-    for(int i=0; i< CurrentNodeBeam->SelectedNodes2.size();i++)
-    {
-        CurrentNodeBeam->TempNode = CurrentNodeBeam->Nodes[CurrentNodeBeam->SelectedNodes2[i]];
-        JBEAM_AddNode();
-    }
-    for(int i=0; i< CurrentNodeBeam->TempBeams.size();i++)
-    {
-        CurrentNodeBeam->TempBeam = CurrentNodeBeam->TempBeams[i];
-        JBEAM_AddBeam();
-    }
-    */
 }
 
 
-
-void MainWindow::on_pushButton_17_clicked()
-{
-
-}
 
 /* Add single beam */
 void MainWindow::on_toolButton_8_clicked()
@@ -3724,70 +3087,22 @@ void MainWindow::on_toolButton_9_clicked()
     }
 }
 
-/* Open beam arguments editor */
-void MainWindow::on_toolButton_11_clicked()
-{
-    if(BeamProperties->firstload == 0)
-    {
-        BeamProperties->LoadAll();
-        BeamProperties->firstload = 1;
-    }
-    BeamProperties->exec();
-}
-
 /* Delete beams */
 void MainWindow::on_toolButton_10_clicked()
 {
     const int count = CurrentNodeBeam->SelectedBeams.size();
     if(Prefs().ConfirmDelete && count > 1
        && QMessageBox::question(this, tr("Delete"), tr("Delete %1 beams?").arg(count)) != QMessageBox::Yes) return;
-    CurrentNodeBeam->JBEAM_temp.clear();
-    for(int i=0; i<CurrentNodeBeam->SelectedBeams.size(); i++)
-    {
-        qDebug() << "Deleting Beam " << CurrentNodeBeam->SelectedBeams[i];
-        CurrentNodeBeam->DeleteBeam(CurrentNodeBeam->SelectedBeams[i]);
-        for(int i2=i; i2<CurrentNodeBeam->SelectedBeams.size(); i2++)
-        {
-            CurrentNodeBeam->SelectedBeams[i2] = CurrentNodeBeam->SelectedBeams[i2]-1;
-        }
-    }
-    JBEAM_DeleteBeams();
+    while(!CurrentNodeBeam->SelectedBeams.isEmpty()) CurrentNodeBeam->DeleteBeam(CurrentNodeBeam->SelectedBeams.last());
     MainNodeBeamUpdated();
 }
 
 /* Extrude node beam from selected nodes */
 void MainWindow::on_toolButton_14_clicked()
 {
-    CurrentNodeBeam->JBEAM_temp.clear();
-
     CurrentNodeBeam->ExtrudeNodes();
     MainNodeBeamUpdated();
     UpdateSelection();
-    JBEAM_AddFromTemp();
-    /*
-    for(int i=0; i< CurrentNodeBeam->SelectedNodes2.size();i++)
-    {
-        CurrentNodeBeam->TempNode = CurrentNodeBeam->Nodes[CurrentNodeBeam->SelectedNodes2[i]];
-        JBEAM_AddNode();
-    }
-
-    for(int i2=0; i2< CurrentNodeBeam->TempBeamsL.size(); i2++)
-    {
-        for(int i=0; i< CurrentNodeBeam->TempBeamsL.at(i2).size();i++)
-        {
-            CurrentNodeBeam->TempBeam = CurrentNodeBeam->TempBeamsL[i2][i];
-            JBEAM_AddBeam();
-        }
-    }
-    */
-
-
-
-}
-
-void MainWindow::on_lineEdit_editingFinished()
-{
-
 }
 
 void MainWindow::on_lineEdit_textChanged(const QString &)
@@ -3841,78 +3156,10 @@ void MainWindow::on_comboBox_3_views_activated(int index)
 
 }
 
-/* show arrows */
-void MainWindow::on_checkBox_2_clicked()
-{
-    if(ui->checkBox_2->isChecked())
-    {
-        for(int i=0; i<2; i++)
-        {
-            glWidgetViews[i]->DrawTris = 1;
-        }
-        for(int i=0; i<4 ;i++)
-        {
-            glWidgetOViews[i]->ShowArrows=1;
-        }
-    }
-    else
-    {
-        for(int i=0; i<2; i++)
-        {
-            glWidgetViews[i]->DrawTris = 0;
-        }
-        for(int i=0; i<4 ;i++)
-        {
-            glWidgetOViews[i]->ShowArrows=0;
-        }
-    }
-}
-
-//Launch beamng
-void MainWindow::on_toolButton_18_clicked()
-{
-    QString program = AppSettings->readsetting("beamnglocation");
-    QProcess *myProcess = new QProcess(this);
-    QString arguments = "-level ";
-    arguments.append(AppSettings->readsetting("currentlevel"));
-    arguments.append(" -vehicle ");
-    arguments.append(AppSettings->readsetting("currentvehicle"));
-#ifdef Q_OS_WIN
-    myProcess->setNativeArguments(arguments);
-#endif
-    myProcess->start(program, QStringList());   //the path as it is (blanks), arguments native
-
-}
-
 void MainWindow::on_actionSettings_triggered()
 {
     AppSettings->exec();
 }
-
-/* Add hubwheels */
-void MainWindow::on_toolButton_19_clicked()
-{
-    ButtsUp(6);
-    if(ui->toolButton_19->isChecked())
-    {
-        if(OpenGLViews->currentIndex()!=0) OpenGLViews->setCurrentIndex(0);
-        for(int i=0; i<2; i++)
-        {
-            glWidgetViews[i]->AddingWheels=1;
-            glWidgetViews[i]->NodePicking=1;
-        }
-    }
-    else
-    {
-        for(int i=0; i<2; i++)
-        {
-            glWidgetViews[i]->AddingWheels=0;
-            glWidgetViews[i]->NodePicking=0;
-            glWidgetViews[i]->TextOverlay.clear();
-        }
-    }
-}
-
 
 void MainWindow::SettingsUpdated()
 {
@@ -3920,12 +3167,6 @@ void MainWindow::SettingsUpdated()
     //Settings > Rigs of Rods: textures on/off (also in the Display tab)
     CurrentNodeBeam->RoRView.Textures = AppSettings->appsett->value("ror_view/Textures", CurrentNodeBeam->RoRView.Textures).toBool();
     for(auto &f : RoRDisplayRefresh) f();
-    //Settings > General: vehicle type changed -> RoR or BeamNG menus and tabs
-    if(AppSettings->appsett->value("vehicle_mode", "ror").toString() != LastVehicleMode)
-    {
-        LastVehicleMode = AppSettings->appsett->value("vehicle_mode", "ror").toString();
-        SetRoRMode(PreferRoR());
-    }
     LoadEditorColors(AppSettings->appsett);
     QVector <float> backgroundcolor;
     backgroundcolor.append((AppSettings->readsetting("bg_color_r").toInt())/255.0f);
@@ -3949,40 +3190,7 @@ void MainWindow::SettingsUpdated()
         glWidgetOViews[i]->backgroundcolor = backgroundcolor;
         glWidgetOViews[i]->gridcolor = gridcolor;
     }
-    CurrentNodeBeam->VehicleAuthors[0] = AppSettings->readsetting("author");
     RefreshGLViews();
-}
-
-/* Reference mesh opacity adjust */
-void MainWindow::on_horizontalSlider_sliderMoved(int position)
-{
-    for(int i=0; i<2; i++)
-    {
-        glWidgetViews[i]->MeshOpacity = (float)position/100;
-        glWidgetViews[i]->updateGL();
-    }
-}
-
-//Set scale by measuring distance
-void MainWindow::on_toolButton_20_clicked()
-{
-    if(ui->toolButton_20->isChecked())
-    {
-        for(int i=0; i<4; i++)
-        {
-            glWidgetOViews[i]->MeasuringDistance=1;
-            glWidgetOViews[i]->SetScaleByDistance=1;
-        }
-    }
-    else
-    {
-        for(int i=0; i<4; i++)
-        {
-            glWidgetOViews[i]->MeasuringDistance=0;
-            glWidgetOViews[i]->SetScaleByDistance=0;
-        }
-    }
-
 }
 
 void MainWindow::on_actionAbout_triggered()
@@ -4032,7 +3240,7 @@ void MainWindow::on_toolButton_16_clicked()
 
 
 /* Launch Rigs of Rods with command line parameters */
-void MainWindow::on_toolButton_27_clicked()
+void MainWindow::TestInRoR()
 {
     EditorSettings *ini = AppSettings->appsett;
     const QString program = ini->value("rorlocation").toString();
@@ -4128,206 +3336,6 @@ void MainWindow::on_actionRigs_of_Rods_Wiki_triggered()
     QDesktopServices::openUrl(QUrl(wiki));
 }
 
-void MainWindow::on_actionBeamNG_Wiki_triggered()
-{
-    QString wiki = "http://wiki.beamng.com/";
-    QDesktopServices::openUrl(QUrl(wiki));
-}
-
-
-/* === Lua script === */
-// Run Lua script
-void MainWindow::on_actionRun_triggered()
-{
-    QDir luafolder;
-    luafolder.current();
-    luafolder.cd(tr("lua"));
-
-    CurrentNodeBeam->JBEAM_temp.clear();   
-    QString fileName = QFileDialog::getOpenFileName(this, tr("Run Lua script"),
-                                              luafolder.path(),
-                                              tr("Lua script (*.lua *.*)"));
-    if (!fileName.isEmpty())
-    {
-        CurrentNodeBeam->RunLUAScript(fileName);
-        LastScript=fileName;
-    }
-    JBEAM_AddFromTemp();
-    MainNodeBeamUpdated();
-    JBEAM_ParseTextEdit();
-}
-//Run Lua script again
-void MainWindow::on_actionRun_again_triggered()
-{
-    if(LastScript.size()>0)
-    {
-        CurrentNodeBeam->JBEAM_temp.clear();
-        CurrentNodeBeam->RunLUAScript(LastScript);
-        JBEAM_AddFromTemp();
-        MainNodeBeamUpdated();
-        JBEAM_ParseTextEdit();
-    }
-}
-//Lua message to script log
-void MainWindow::LUA_message(QString msg)
-{
-    ui->textBrowser->append(msg);
-}
-
-
-/* === JBEAM Text Edits ===*/
-
-/* Parse JBEAM widget refresh button clicked */
-void MainWindow::on_pushButton_3_clicked()
-{
-    if(*TexboxOutdated) JBEAM_UpdateAllNodes();
-    JBEAM_ParseTextEdit();
-    this->RefreshGLViews();
-    *TexboxOutdated = 0;
-}
-
-/* Parse JBEAM widget */
-void MainWindow::JBEAM_ParseTextEdit()
-{
-    CurrentNodeBeam->clear();
-    bool ParsingFailed=0;
-    CurrentNodeBeam->JbeamParsingTemp.clear();
-    StatusBar_info->clear();
-
-    QJsonParseError ParseError;
-    for(int i=0; i<JBEAMwidgets.size();i++)
-    {
-        ParseError = CurrentNodeBeam->ParseJBEAM_TextEditP1(JBEAMwidgets.at(i)->toPlainText());
-
-        if(ParseError.offset>0)
-        {
-            //Error message
-            QString errormsg = "JBEAM read error: ";
-            errormsg+= ParseError.errorString();
-            errormsg+= ", on line: " + QString::number(CurrentNodeBeam->JbeamErrorLine);
-            StatusBar_info->setText(errormsg);
-
-            //Move cursor near error position
-            QTextCursor cursor = JBEAMtextbox->textCursor();
-            cursor.setPosition(ParseError.offset);
-            JBEAMwidgets.at(i)->setTextCursor(cursor);
-
-            JBEAMtabwidget->setCurrentIndex(i);
-            ParsingFailed=1;
-            break;
-        }
-    }
-    if(!ParsingFailed)
-    {
-        CurrentNodeBeam->ParseJBEAM_TextEditP2();
-        CurrentNodeBeam->JbeamParsingTemp.clear();
-    }
-
-    MainNodeBeamUpdated();
-}
-
-/* Add node in JBEAM edit widget at text cursor position */
-void MainWindow::JBEAM_AddNode()
-{
-    this->JBEAMtextbox->JBEAM_AddNode();
-}
-
-/* Add beam, in JBEAM edit widget at text cursor position */
-void MainWindow::JBEAM_AddBeam()
-{
-    this->JBEAMtextbox->JBEAM_AddBeam();
-}
-
-void MainWindow::JBEAM_AddArrayItem(int ListType_id)
-{
-    this->JBEAMtextbox->JBEAM_AddArrayItem(ListType_id);
-}
-
-/* Add beams and nodes from temp */
-void MainWindow::JBEAM_AddFromTemp()
-{
-    this->JBEAMtextbox->JBEAM_AddFromTemp();
-}
-
-//Write picked node in JBEAM widget
-void MainWindow::PrintNodePicked(int node_id)
-{
-    this->JBEAMtextbox->PrintNodePicked(node_id);
-}
-
-int MainWindow::JBEAM_AddComment(int CursorPos, QString Comment)
-{
-    return this->JBEAMtextbox->JBEAM_AddComment(CursorPos, Comment);
-}
-
-/* Update selected nodes in JBEAM edit widget */
-void MainWindow::JBEAM_UpdateSelectedNodes()
-{
-    for(int i=0; i<JBEAMwidgets.size();i++)
-    {
-        JBEAMwidgets.at(i)->JBEAM_UpdateSelectedNodes();
-    }
-}
-
-/* Update all nodes */
-void MainWindow::JBEAM_UpdateAllNodes()
-{
-    QVector<bool> updated(CurrentNodeBeam->Nodes.size(), false);
-
-    for(int i=0; i<JBEAMwidgets.size();i++)
-    {
-        JBEAMwidgets.at(i)->JBEAM_UpdateAllNodes(updated.data());
-    }
-}
-
-void MainWindow::JBEAM_DeleteNodes()
-{
-    for(int i=0; i<JBEAMwidgets.size();i++)
-    {
-        JBEAMwidgets.at(i)->JBEAM_DeleteNodes();
-    }
-}
-
-//Delete beams
-void MainWindow::JBEAM_DeleteBeams()
-{
-    for(int i=0; i<JBEAMwidgets.size();i++)
-    {
-        JBEAMwidgets.at(i)->JBEAM_DeleteBeams();
-    }
-}
-
-/* Place new nodes at current text cursor location */
-void MainWindow::on_pushButton_SetNodeCursor_clicked()
-{
-    this->JBEAMtextbox->PlaceNodeCursor();
-
-}
-/* Place new beams at current text cursor location */
-void MainWindow::on_pushButton_SetBeamCursor_clicked()
-{
-    this->JBEAMtextbox->PlaceBeamCursor();
-}
-
-/*
-bool MainWindow::FindListTypeContainer(QString JBEAM_box, QString beam, int &Begin, int &End, bool FindComma,int &RealEnd)
-{
-
-}
-*/
-
-
-
-/* Signal from OpenGL view to update JBEAM */
-void MainWindow::JBEAM_Update()
-{
-    /*
-    QVector <int> tempselected = CurrentNodeBeam->SelectedNodes;
-    JBEAM_ParseTextEdit();
-    CurrentNodeBeam->SelectedNodes = tempselected;
-    */
-}
-
 /* Open blueprint adjustment widget for ortographic view */
 void MainWindow::AdjustBlueprint(int WidgetID)
 {
@@ -4335,142 +3343,34 @@ void MainWindow::AdjustBlueprint(int WidgetID)
     OpenBlueprintsTab(WorkPlanes.PrintSelected);   //everything about blueprints is in the tab
 }
 
-/* Open files dragged and dropped on the window */
-void MainWindow::dropEvent(QDropEvent * dropevent)
+/* Open a file given by its name: a project, an OBJ file (nodes and beams
+   into the open vehicle) or a Rigs of Rods vehicle. Used for files dropped on
+   the window and for the command line. */
+bool MainWindow::CanOpen(const QString &fileName)
 {
-    QStringList jbeams;
+    static const QStringList types = {"truck", "car", "boat", "airplane", "trailer", "train", "load", "fixed", "rorproj", "obj"};
+    return types.contains(QFileInfo(fileName).suffix().toLower());
+}
 
-    qDebug() << "File dropped on window " << dropevent->mimeData()->urls();
-    QList <QUrl> urls = dropevent->mimeData()->urls();
-    for(int i=0; i<urls.size(); i++)
-    {
-        QString url = urls.at(i).url();
-        QString fileName = url;
-        fileName.replace("file:///","");
+void MainWindow::OpenAnyFile(const QString &fileName)
+{
+    if(!CanOpen(fileName)) { ui->statusBar->showMessage(tr("The editor cannot open %1").arg(QFileInfo(fileName).fileName()), 8000); return; }
+    if(!QFileInfo::exists(fileName)) { QMessageBox::warning(this, tr("Open"), tr("%1 does not exist.").arg(fileName)); return; }
+    const QString type = QFileInfo(fileName).suffix().toLower();
+    if(type == "rorproj") OpenRoRProject(fileName);
+    else if(type == "obj") ImportOBJ(fileName);
+    else OpenRoRFile(fileName);
+}
 
-        QStringList suffix = url.split(".");
-        QString suf = "jbeam";
-        QString suf2 = "lua";
-        const QString ext = QFileInfo(urls.at(i).toLocalFile()).suffix().toLower();
-        static const QStringList rorExt = {"truck", "car", "boat", "airplane", "trailer", "train", "load", "fixed"};
-        if(rorExt.contains(ext)) { OpenRoRFile(urls.at(i).toLocalFile()); continue; }
-        if(ext == "rorproj") { OpenRoRProject(urls.at(i).toLocalFile()); continue; }
-        if(suf.compare(suffix.last(),Qt::CaseInsensitive) == 0)
-        {
-            jbeams.append(fileName);
-        }
-        else if(suf2.compare(suffix.last(),Qt::CaseInsensitive) == 0)
-        {
-            //Run Lua script
-            CurrentNodeBeam->JBEAM_temp.clear();
-            if (!fileName.isEmpty())
-            {
-                CurrentNodeBeam->RunLUAScript(fileName);
-                LastScript=fileName;
-            }
-            JBEAM_AddFromTemp();
-            MainNodeBeamUpdated();
-            JBEAM_ParseTextEdit();
-        }
-    }
-    OpenJbeams(jbeams);
+void MainWindow::dropEvent(QDropEvent *dropevent)
+{
+    for(const QUrl &url : dropevent->mimeData()->urls()) if(url.isLocalFile()) OpenAnyFile(url.toLocalFile());
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent *event)
 {
-    //User drags a file on the widget
-    QList <QUrl> urls = event->mimeData()->urls();
-    if(urls.size()>0)
-    {
-        QString url = urls.at(0).url();
-        QStringList suffix = url.split(".");
-        QString suf = "jbeam";
-        QString suf2 = "lua";
-        if(suf.compare(suffix.last(),Qt::CaseInsensitive) == 0)
-        {
-            event->acceptProposedAction();
-        }
-        else if(suf2.compare(suffix.last(),Qt::CaseInsensitive) == 0)
-        {
-            event->acceptProposedAction();
-        }
-    }
-}
-
-
-//Add collision triangles
-void MainWindow::on_toolButton_17_clicked()
-{
-    if(ui->toolButton_17->isChecked())
-    {
-        if(glWidgetViews[0]->AddingJbeam_Enable("triangles"));
-        else ui->toolButton_17->setChecked(0);
-    }
-    else glWidgetViews[0]->AddingJbeam_Disable();
-}
-//Flip collision triangles
-void MainWindow::on_toolButton_35_clicked()
-{
-    if(ui->toolButton_35->isChecked())
-    {
-
-    }
-    else
-    {
-
-    }
-}
-
-//User has selected tool from custom toolbox
-void MainWindow::on_listWidget_2_itemActivated(QListWidgetItem *)
-{
-
-}
-
-void MainWindow::on_toolButton_30_clicked()
-{
-    if(ui->toolButton_30->isChecked())
-    {
-        if((ListType_id>-1) && (ListType_id<CurrentNodeBeam->ListTypes.size()))
-        {
-            if(glWidgetViews[0]->AddingJbeam_Enable(CurrentNodeBeam->ListTypes.at(ListType_id).keyword));
-            else ui->toolButton_17->setChecked(0);
-        }
-    }
-    else glWidgetViews[0]->AddingJbeam_Disable();
-}
-
-void MainWindow::on_listWidget_2_currentItemChanged(QListWidgetItem *current, QListWidgetItem *)
-{
-    ListType_id = -1;
-    for(int i=0; i< CurrentNodeBeam->ListTypes.size();i++)
-    {
-        if(CurrentNodeBeam->ListTypes.at(i).keyword == current->text())
-        {
-            ListType_id = i;
-        }
-    }
-    if((ui->toolButton_30->isChecked()) && (ListType_id>-1))
-    {
-        if(glWidgetViews[0]->AddingJbeam_id != ListType_id)
-        {
-            glWidgetViews[0]->AddingJbeam_Disable();
-            if(glWidgetViews[0]->AddingJbeam_Enable(current->text()))
-            {
-                ui->label_21->setText(current->text());
-            }
-            else ui->toolButton_17->setChecked(0);
-        }
-    }
-}
-
-void MainWindow::on_toolButton_31_clicked()
-{
-    if(ui->toolButton_31->isChecked())
-    {
-        glWidgetViews[0]->EnableNodePicker();
-    }
-    else glWidgetViews[0]->DisableNodePicker();
+    for(const QUrl &url : event->mimeData()->urls())
+        if(url.isLocalFile() && CanOpen(url.toLocalFile())) { event->acceptProposedAction(); return; }
 }
 
 /* Enable Mirror tool */
@@ -4507,7 +3407,6 @@ void MainWindow::on_toolButton_32_clicked()
         CurrentNodeBeam->MirrorNodes(2);
     }
     this->RefreshGLViews();
-    *TexboxOutdated = 1;
 }
 
 /* Refresh all open gl views */
@@ -4762,40 +3661,21 @@ void MainWindow::ShowRoRPage(int page)
     LeftStackWidget->setCurrentWidget(panel ? panel : ui->tabWidget);
 }
 
-/* The RoR tabs are only shown while RoR data is loaded */
-void MainWindow::UpdateRoRTabsVisible()
+/* Only the tabs that fit the type of the vehicle (.truck, .boat, .airplane, ...) */
+void MainWindow::UpdateVehicleTabs()
 {
-    const RoRExtras &e = CurrentNodeBeam->RoRExtra;
-    bool ror = RoRMode || !e.Info.NodeOrder.isEmpty() || !CurrentNodeBeam->RoRCab.isEmpty() || !e.Wheels.isEmpty();
-    QWidget *left[] = { RoRTree, RoRChecksPage, RoRInfoView, RoRVehicleView };
-    bool show[] = { ror, ror, ror, ror };
-    for(int i=0; i<4; i++)
-    {
-        int index = ui->tabWidget->indexOf(left[i]);
-        if(index < 0) continue;
-        if(!show[i] && ui->tabWidget->currentIndex() == index) ui->tabWidget->setCurrentIndex(0);
-        ui->tabWidget->setTabVisible(index, show[i]);
-    }
-    //tabs of the vehicle type (.truck, .boat, .airplane, ...)
     for(QWidget *page : RoRCreatePages)
     {
         const int t = ui->EditorTab->indexOf(page);
         if(t < 0) continue;
-        const bool show = RoRMode && RoRVehicleTabMode(page->property("rorTab").toString()) > 0;
+        const bool show = RoRVehicleTabMode(page->property("rorTab").toString()) > 0;
         if(!show && ui->EditorTab->currentIndex() == t) ui->EditorTab->setCurrentIndex(0);
         ui->EditorTab->setTabVisible(t, show);
-    }
-    for(QWidget *w : { RoRDisplayTab, PhysicsTopPage, ChecksTopPage, VehicleTopPage })
-    {
-        int top = w ? ui->EditorTab->indexOf(w) : -1;
-        if(top < 0) continue;
-        if(!ror && ui->EditorTab->currentIndex() == top) ui->EditorTab->setCurrentIndex(0);
-        ui->EditorTab->setTabVisible(top, ror);
     }
     //Wheels: not for a boat or a fixed object unless the file has wheels
     {
         const int t = ui->EditorTab->indexOf(ui->tab_4);
-        const bool show = !RoRMode || RoRVehicleTabMode("Wheels") > 0;
+        const bool show = RoRVehicleTabMode("Wheels") > 0;
         if(t >= 0)
         {
             if(!show && ui->EditorTab->currentIndex() == t) ui->EditorTab->setCurrentIndex(0);
@@ -4828,7 +3708,7 @@ void MainWindow::SelectRoRNodes(const QStringList &names)
 
 void MainWindow::UpdateRoRAll()
 {
-    UpdateRoRTabsVisible();
+    UpdateVehicleTabs();
     UpdateRoRTree();
     UpdateRoRIssues();
     UpdateRoRInfo();
@@ -4846,7 +3726,6 @@ static void RoRValueIssues(const NodeBeam *nb, QVector<RoRIssue> &issues);
 
 void MainWindow::RunRoRChecksUI()
 {
-    if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
     CurrentNodeBeam->RoRIssues = CurrentNodeBeam->RunRoRChecks();
     RoRValueIssues(CurrentNodeBeam, CurrentNodeBeam->RoRIssues);
     CurrentNodeBeam->RoRIssues += CurrentNodeBeam->RoRStructureIssues();
@@ -6433,74 +5312,12 @@ void MainWindow::SetViewsOverlay(const QString &text)
     }
 }
 
-/* RoR mode: a RoR file is open. Hides what only applies to BeamNG/JBEAM. */
-void MainWindow::SetRoRMode(bool on)
+/* Tabs and panels for the vehicle that is open now */
+void MainWindow::ShowVehiclePanels()
 {
-    RoRMode = on;
-    const bool beamng = !on;
-    ui->toolButton_19->setVisible(beamng);                 //hubwheels
-    for(QWidget *w : BeamNGBeamTools) w->setVisible(beamng);   //group, arguments, organize (JBEAM)
-    for(QWidget *w : RoRBeamTools) w->setVisible(on);          //beam options, set_beam_defaults
-    if(on) UpdateRoRBeamTools(true);
-    if(RoRWheelPanel) RoRWheelPanel->setVisible(on);
-    if(LeftStackWidget && RoRWheelsView && ui->EditorTab->currentWidget() == ui->tab_4)
-    {
-        LeftStackWidget->setCurrentWidget(on ? static_cast<QWidget*>(RoRWheelsView) : static_cast<QWidget*>(ui->tabWidget));
-        if(on) UpdateWheelsPanel();
-    }
-    int t = ui->EditorTab->indexOf(ui->tab_5);             //Triangles
-    if(t >= 0) ui->EditorTab->setTabVisible(t, beamng);
-    t = ui->tabWidget->indexOf(ui->tab_5_lua);             //Script (Lua)
-    if(t >= 0) ui->tabWidget->setTabVisible(t, beamng);
-    ui->menuGenerate->menuAction()->setVisible(beamng);   //Scripts menu
-    QAction *jbeam[] = { ui->actionNew_JBEAM, ui->actionImport_BeamNG, ui->actionReload, ui->actionSave, ui->actionExport_to_BeamNG };
-    for(QAction *a : jbeam) a->setVisible(beamng);
-    ui->toolButton_18->setVisible(beamng);                 //Test in BeamNG
-    t = ui->EditorTab->indexOf(ui->tab_3);                 //Editor (JBEAM text settings)
-    if(t >= 0) ui->EditorTab->setTabVisible(t, beamng);
-    for(QWidget *page : RoRCreatePages)                     //Drivetrain, Hydraulics, ... (create)
-    {
-        t = ui->EditorTab->indexOf(page);
-        if(t >= 0) ui->EditorTab->setTabVisible(t, on && RoRVehicleTabMode(page->property("rorTab").toString()) > 0);
-    }
-    t = ui->EditorTab->indexOf(ui->tab_4);                  //Wheels: not for a boat without wheels
-    if(t >= 0)
-    {
-        const bool show = !on || RoRVehicleTabMode("Wheels") > 0;
-        if(!show && ui->EditorTab->currentIndex() == t) ui->EditorTab->setCurrentIndex(0);
-        ui->EditorTab->setTabVisible(t, show);
-    }
-    //Beams tab: what the letters of the beam options mean in RoR
-    if(!RoRBeamLegend)
-    {
-        RoRBeamLegend = new QLabel(ui->groupBox);
-        RoRBeamLegend->setTextFormat(Qt::RichText);
-        RoRBeamLegend->setText("<small><b>" + tr("Beam options (RoR)") + "</b><br>"
-            "<b>v</b> " + tr("visible (default)") + "<br>"
-            "<b>i</b> " + tr("invisible") + "<br>"
-            "<b>r</b> " + tr("rope (pulls only)") + "<br>"
-            "<b>s</b> " + tr("support (pushes only)") + "<br>"
-            "<b>n</b> " + tr("not valid (warning)") + "</small>");
-        RoRBeamLegend->setToolTip(tr("Options of a beam, e.g. \"i\" or \"is\".\n"
-                                     "s: a 4th value sets the length at which the support beam breaks (1 = never)."));
-        RoRBeamLegend->setWordWrap(true);
-        RoRBeamLegend->setFixedWidth(135);
-        RoRBeamLegend->move(308, 18);
-        RoRBeamLegend->adjustSize();
-    }
-    RoRBeamLegend->setVisible(on);
-    if(RoRModeChip) RoRModeChip->setVisible(!on && !StartPageShown);   //marker only for BeamNG
-    //JBEAM text only for BeamNG; RoR mode shows its own tabs on the left
-    ui->actionJBEAM->setVisible(beamng);                   //View > JBEAM
-    if(RoRTree) UpdateRoRTabsVisible();
-    if(LeftStackWidget)
-    {
-        if(on) LeftStackWidget->setCurrentWidget(ui->tabWidget);
-        else if(CurrentNodeBeam->RoRExtra.Info.WorkText.isEmpty()) LeftStackWidget->setCurrentWidget(ui->JBEAM);
-    }
-    ui->menuBar->adjustSize();
-    ui->menuBar->update();
-    if(!on && !RoRAddSection.isEmpty()) StopRoRAdd(QString());
+    UpdateRoRBeamTools(true);
+    UpdateVehicleTabs();
+    LeftStackWidget->setCurrentWidget(ui->tabWidget);
 }
 
 /* Wheels tab: buttons to add RoR wheels/axles and the values for new wheels */
@@ -6630,8 +5447,7 @@ void MainWindow::BuildRoRWheelPanel()
     RoRWheelPropulsion->setCurrentIndex(1);
     RoRWheelSide = new QComboBox(values); RoRWheelSide->addItems({"l - left", "r - right"});
 
-    RoRWheelPanel->setGeometry(0, 0, 1250, qMax(100, ui->toolButton_19->height() + 6));
-    RoRWheelPanel->hide();
+    RoRWheelPanel->setGeometry(0, 0, 1250, 100);
 }
 
 /* Values of the selected wheel into the panel, so the next wheel is alike */
@@ -6657,7 +5473,6 @@ void MainWindow::FillRoRWheelPanel(int index)
 void MainWindow::StartRoRAdd(const QString &section)
 {
     if(RoRAddSection == section) { StopRoRAdd(tr("Cancelled")); return; }
-    if(!RoRMode) return;
     if(!RoRAddSection.isEmpty()) StopRoRAdd(QString());
     ButtsUp(99); //other tools off
     RoRAddPointerWas = false;
@@ -6919,8 +5734,6 @@ static QIcon RoRCreateIcon(const QString &name)
         {"bprot", "p 26 11 21 7 14 7 9 12 8 20 12 27 20 29 27 24 28 18;p 26 5 26 12 19 12"},
         {"bdefs", "r 4 4 24 26;l 9 11 23 11;l 9 17 23 17;l 9 23 17 23;c 27 26 6;l 27 22 27 30;l 23 26 31 26"},
         {"chigh", "c 18 18 5;l 18 3 18 9;l 18 27 18 33;l 3 18 9 18;l 27 18 33 18;l 8 8 12 12;l 28 28 24 24;l 28 8 24 12;l 8 28 12 24"},
-        {"spicker", "c 15 15 9;l 22 22 31 31;c 15 15 2"},
-        {"sorg", "c 7 8 2;c 7 18 2;c 7 28 2;l 12 8 30 8;l 12 18 26 18;l 12 28 30 28"},
         {"peye", "p 2 18 10 10 18 7 26 10 34 18 26 26 18 29 10 26 2 18;c 18 18 5"},
         {"phand", "p 11 30 8 20 9 17 12 19 13 22 13 8 15 6 17 8 17 18 17 5 19 3 21 5 21 18 21 7 23 5 25 7 25 19 25 10 27 9 29 11 28 24 24 30 11 30"},
     };
@@ -6982,7 +5795,7 @@ void MainWindow::BuildRoRCreateTabs()
             title.replace("&", "&&");   //"Lights & Sounds": no shortcut letter
             ui->EditorTab->insertTab(at < 0 ? ui->EditorTab->count() : at, top, title);
             RoRCreatePages.append(top);
-            ui->EditorTab->setTabVisible(ui->EditorTab->indexOf(top), RoRMode && RoRVehicleTabMode(tab) > 0);
+            ui->EditorTab->setTabVisible(ui->EditorTab->indexOf(top), RoRVehicleTabMode(tab) > 0);
             continue;
         }
         QWidget *page = new QWidget;
@@ -7136,7 +5949,6 @@ void MainWindow::BuildRoRCreateTabs()
         const int at = ui->EditorTab->indexOf(RoRDisplayTab);
         ui->EditorTab->insertTab(at < 0 ? ui->EditorTab->count() : at, page, tr(tab.toUtf8().constData()).replace("&", "&&"));
         RoRCreatePages.append(page);
-        ui->EditorTab->setTabVisible(ui->EditorTab->indexOf(page), RoRMode);
     }
 }
 
@@ -7145,7 +5957,6 @@ void MainWindow::StartRoRCreate(int spec)
     const QVector<RoRCreateSpec> &specs = RoRCreateSpecs();
     if(spec < 0 || spec >= specs.size()) return;
     if(!RoRAddSection.isEmpty() && RoRAddSpec == spec) { StopRoRAdd(tr("Cancelled")); return; }
-    if(!RoRMode) return;
     if(!RoRAddSection.isEmpty()) StopRoRAdd(QString());
     if(CurrentNodeBeam->RoRExtra.Info.WorkText.isEmpty())
     {
@@ -7174,7 +5985,6 @@ void MainWindow::FinishRoRCreate()
 {
     NodeBeam *nb = CurrentNodeBeam;
     const RoRCreateSpec s = RoRCreateSpecs().value(RoRAddSpec);
-    if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
     QStringList sel;
     for(int i=0; i<nb->SelectedNodes.size(); i++)
         if(nb->SelectedNodes.at(i) >= 0 && nb->SelectedNodes.at(i) < nb->Nodes.size()) sel << nb->Nodes.at(nb->SelectedNodes.at(i)).NodeName;
@@ -7238,7 +6048,7 @@ void MainWindow::FinishRoRCreate()
             dist.append(qMakePair((QVector3D(nb->Nodes.at(i).locX, nb->Nodes.at(i).locY, nb->Nodes.at(i).locZ) - c).lengthSquared(), i));
         std::sort(dist.begin(), dist.end());
         //file axes (see ParseRoRInfo)
-        const QVector3D f = nb->RoRExtra.Info.SourceEditorMode == 1 ? QVector3D(c.y(), c.z(), c.x()) : c;
+        const QVector3D f = RoRFilePos(c);
         QStringList t;
         for(int k=0; k<3; k++) t << QString::number(f[k], 'f', 3);
         for(int k=0; k<8; k++) t << nb->Nodes.at(dist.at(k).second).NodeName;
@@ -7336,8 +6146,6 @@ void MainWindow::BuildStructureTab()
     //Select
     place(PointerSelectButton, tr("Select"));
     place(ui->toolButton_6, tr("Rect. Sel."), tr("Rectangle select"), 74);   //wider: the text was cut while checked
-    place(ui->toolButton_31, tr("Picker"), tr("Node picker: pick nodes by name or number"));
-    ui->toolButton_31->setIcon(RoRCreateIcon("spicker"));
     endGroup(tr("Select"));
     //Nodes
     place(ui->toolButton, tr("Add"), tr("Add nodes"));
@@ -7349,30 +6157,8 @@ void MainWindow::BuildStructureTab()
     place(ui->toolButton_8, tr("Single"), tr("Add single beams: click two nodes"));
     place(ui->toolButton_9, tr("Chain"), tr("Add beams in a chain: each click connects to the last node"));
     place(ui->toolButton_10, tr("Delete"), tr("Delete the selected beams"));
-    const int beamToolsX = x;
     {
-        QLabel *gl = new QLabel(tr("Group"), tab);
-        BeamNGBeamTools << gl << ui->comboBox << ui->toolButton_12 << ui->toolButton_11 << ui->toolButton_36;
-        gl->setStyleSheet("color: #555;");
-        gl->setGeometry(x, 0, 120, 18);
-        gl->show();
-        ui->comboBox->setParent(tab);
-        ui->comboBox->setGeometry(x, 20, 120, 24);
-        ui->comboBox->setToolTip(tr("Beam group of new beams"));
-        ui->comboBox->show();
-        ui->toolButton_12->setParent(tab);
-        ui->toolButton_12->setGeometry(x, 48, 120, 26);
-        ui->toolButton_12->setText(tr("Assign group"));
-        ui->toolButton_12->setToolTip(tr("Put the selected beams into this group"));
-        ui->toolButton_12->setToolButtonStyle(Qt::ToolButtonTextOnly);
-        ui->toolButton_12->show();
-        x += 120 + gap;
-    }
-    place(ui->toolButton_11, tr("Options"), tr("Options (arguments) of the selected beams"));
-    const int beamngEnd = x;
-    {
-        //RoR mode: options of the selected beams and their set_beam_defaults block
-        x = beamToolsX;
+        //options of the selected beams and their set_beam_defaults block
         QFrame *opt = new QFrame(tab);
         opt->setObjectName("rorBeamOpt");
         opt->setStyleSheet("QFrame#rorBeamOpt { border: 1px solid #d0a060; border-radius: 4px; background: #fffaf2; }");
@@ -7505,8 +6291,6 @@ void MainWindow::BuildStructureTab()
         defsButton->setIcon(RoRCreateIcon("bdefs"));
         place(defsButton, tr("Defaults"), tr("The set_beam_defaults of the vehicle: values, new, delete"));
         QObject::connect(defsButton, &QToolButton::clicked, this, [this]() { RoRBeamDefaultsDialog(); });
-        RoRBeamTools << opt << defs << det << defsButton;
-        x = qMax(x, beamngEnd);
         QTimer *poll = new QTimer(this);   //the selection changes in the views: counts follow
         QObject::connect(poll, &QTimer::timeout, this, [this]() { UpdateRoRBeamTools(); });
         poll->start(400);
@@ -7516,9 +6300,22 @@ void MainWindow::BuildStructureTab()
     place(ui->toolButton_2, tr("Move"));
     place(ui->toolButton_3, tr("Scale"));
     place(ui->toolButton_4, tr("Rotate"));
-    place(ui->toolButton_36, tr("Organize"), tr("Organize nodes"));
-    ui->toolButton_36->setIcon(RoRCreateIcon("sorg"));
     endGroup(tr("Transform"));
+    //left tab "Beams": what the letters of the beam options mean
+    QLabel *legend = new QLabel(ui->groupBox);
+    legend->setTextFormat(Qt::RichText);
+    legend->setText("<small><b>" + tr("Beam options") + "</b><br>"
+        "<b>v</b> " + tr("visible (default)") + "<br>"
+        "<b>i</b> " + tr("invisible") + "<br>"
+        "<b>r</b> " + tr("rope (pulls only)") + "<br>"
+        "<b>s</b> " + tr("support (pushes only)") + "<br>"
+        "<b>n</b> " + tr("not valid (warning)") + "</small>");
+    legend->setToolTip(tr("Options of a beam, e.g. \"i\" or \"is\".\n"
+                          "s: a 4th value sets the length at which the support beam breaks (1 = never)."));
+    legend->setWordWrap(true);
+    legend->setFixedWidth(135);
+    legend->move(308, 18);
+    legend->adjustSize();
     //options of the active tool (Move values, Array, Mirror, ...); the align tools
     //and the display options follow (BuildAlignPanel places them after it)
     ui->stackedWidget->move(x, -1);
@@ -7526,9 +6323,6 @@ void MainWindow::BuildStructureTab()
     //one tool at a time: a beam tool ends the node tools and the other way round
     for(QToolButton *bt : { ui->toolButton_8, ui->toolButton_9 })
         QObject::connect(bt, &QToolButton::clicked, this, [this](bool on) { if(on) { ButtsUp(50); ui->stackedWidget->setCurrentWidget(ui->page_3); } });
-    //the Beams tab is empty now
-    const int b = ui->EditorTab->indexOf(ui->tab_2);
-    if(b >= 0) ui->EditorTab->removeTab(b);
     const int n = ui->EditorTab->indexOf(ui->tab);
     if(n >= 0)
     {
@@ -7543,7 +6337,7 @@ void MainWindow::BuildStructureTab()
 void MainWindow::BuildAlignPanel()
 {
     AlignBox = new QGroupBox(tr("Align (2D view)"), ui->tab);
-    /* After all tools of the tab (Grid size, Organize nodes, ...), the snap
+    /* After all tools of the tab (Grid size, ...), the snap
        options move right if needed: nothing is covered, whatever the font size */
     const int w = 4*30 + 10;
     int right = 0;
@@ -7597,7 +6391,6 @@ void MainWindow::BuildAlignPanel()
 void MainWindow::AlignNodes(const QString &op)
 {
     NodeBeam *nb = CurrentNodeBeam;
-    if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
     QVector3D h, v;
     glWidgetOViews[qBound(0, LastOrthoView, 3)]->ViewAxes(h, v);
     h.normalize(); v.normalize();
@@ -7692,7 +6485,6 @@ void MainWindow::AlignNodes(const QString &op)
         }
     }
     if(!changed) return;
-    nb->TextBoxoutdated = 1;
     MainNodeBeamUpdated();
     UndoCheckpoint();
     RefreshGLViews();
@@ -8286,7 +7078,7 @@ void MainWindow::BuildVehicleTopPage()
 /* Order of the tabs on top: the vehicle, its structure, then the parts
    from the ground up (wheels, drive, hydraulics, aircraft/boat parts,
    hooks, lights, cameras, meshes), then the tools (section, physics,
-   checks, display). Tabs not named here (BeamNG) keep their order after. */
+   checks, display) */
 void MainWindow::SortTopTabs()
 {
     QList<QWidget*> order;
@@ -8675,7 +7467,7 @@ void MainWindow::RoRElementMoved(int kind, int index)
     if(line < 0) return;
     const QVector3D p = nb->RoRExtra.Cinecams.at(index).Position;
     //back to file axes (see ParseRoRInfo)
-    const QVector3D f = nb->RoRExtra.Info.SourceEditorMode == 1 ? QVector3D(p.y(), p.z(), p.x()) : p;
+    const QVector3D f = RoRFilePos(p);
     RoRTokenLine t = RoRTokenize(nb->RoRLine(line));
     for(int k=0; k<3; k++) RoRSetToken(t, k, RoRNumber(f[k], k < t.tok.size() ? t.tok.at(k) : QString()));
     nb->RoRReplaceLine(line, RoRJoin(t));
@@ -9168,20 +7960,9 @@ void MainWindow::OpenRoRElementDialog(int kind, int index)
 }
 
 /* ===== Undo / redo =====
-   The JBEAM text is the source of the vehicle data (the node/beam model is
-   rebuilt from it), so a snapshot of all JBEAM text widgets is one undo
-   step. A checkpoint is taken shortly after each mouse/key release or menu
-   command; it only creates a step if the text actually changed. */
-
-QStringList MainWindow::UndoTakeSnapshot()
-{
-    QStringList snapshot;
-    for(int i=0; i<JBEAMwidgets.size(); i++) snapshot.append(JBEAMwidgets.at(i)->toPlainText());
-    //the RoR text (edited RoR elements) as last entry
-    snapshot.append(QString("\x01RoR\x01") + CurrentNodeBeam->RoRExtra.Info.WorkText
-                    + QString("\x01RoRBeams\x01") + CurrentNodeBeam->RoRBeamStateText());
-    return snapshot;
-}
+   One step is the state of the vehicle (NodeBeamState). A checkpoint is taken
+   shortly after each mouse/key release or menu command; it only creates a
+   step if the vehicle actually changed. */
 
 void MainWindow::UndoUpdateActions()
 {
@@ -9192,26 +7973,16 @@ void MainWindow::UndoUpdateActions()
 /* Start a new history, e.g. after New/Open */
 void MainWindow::UndoReset()
 {
-    if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
     UndoStack.clear();
     RedoStack.clear();
-    UndoCurrent = UndoTakeSnapshot();
+    UndoCurrent = CurrentNodeBeam->State();
     UndoUpdateActions();
 }
 
 void MainWindow::UndoCheckpoint()
 {
     if(UndoRestoring) return;
-    //Write node positions changed in the 3D views into the text first
-    if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
-
-    QStringList snapshot = UndoTakeSnapshot();
-    if(snapshot.size() != UndoCurrent.size())
-    {
-        //JBEAM tabs were added/removed: start a new history
-        UndoReset();
-        return;
-    }
+    const NodeBeamState snapshot = CurrentNodeBeam->State();
     if(snapshot == UndoCurrent) return;
 
     UndoStack.append(UndoCurrent);
@@ -9221,34 +7992,15 @@ void MainWindow::UndoCheckpoint()
     UndoUpdateActions();
 }
 
-void MainWindow::UndoRestore(const QStringList &snapshot)
+void MainWindow::UndoRestore(const NodeBeamState &snapshot)
 {
     UndoRestoring = true;
     UndoTimer->stop();
-    for(int i=0; i<JBEAMwidgets.size() && i<snapshot.size(); i++)
-    {
-        if(JBEAMwidgets.at(i)->toPlainText() != snapshot.at(i))
-            JBEAMwidgets.at(i)->setPlainText(snapshot.at(i));
-    }
+    const bool elements = snapshot.File.WorkText != CurrentNodeBeam->RoRExtra.Info.WorkText;
+    CurrentNodeBeam->SetState(snapshot);
     UndoCurrent = snapshot;
-    if(!snapshot.isEmpty() && snapshot.last().startsWith(QString("\x01RoR\x01")))
-    {
-        QString work = snapshot.last().mid(5);
-        const int beams = work.indexOf(QString("\x01RoRBeams\x01"));
-        if(beams >= 0)
-        {
-            CurrentNodeBeam->SetRoRBeamStateText(work.mid(beams + 10));   //beam options, beam defaults
-            work.truncate(beams);
-        }
-        if(work != CurrentNodeBeam->RoRExtra.Info.WorkText)
-        {
-            CurrentNodeBeam->RoRExtra.Info.WorkText = work;
-            CurrentNodeBeam->ReparseRoRElements();
-            UpdateRoRAll();
-        }
-    }
-    JBEAM_ParseTextEdit();
-    *TexboxOutdated = 0;
+    MainNodeBeamUpdated();
+    if(elements) UpdateRoRAll();
     RefreshGLViews();
     UndoRestoring = false;
     UndoUpdateActions();
@@ -9316,20 +8068,6 @@ void MainWindow::RefreshGLViews()
     }
 }
 
-/* Load reference mesh from OBJ file */
-void MainWindow::on_toolButton_33_clicked()
-{
-    QString fileName = QFileDialog::getOpenFileName(this);
-    if (!fileName.isEmpty())
-    {
-        qDebug() << fileName;
-        for(int i=0; i<1; i++)
-        {
-            glWidgetViews[i]->LoadRefMesh(fileName);
-            glWidgetViews[i]->updateGL();
-        }
-    }
-}
 void MainWindow::on_actionImport_reference_model_from_OBJ_triggered()
 {
     QString fileName = QFileDialog::getOpenFileName(this);
@@ -9344,80 +8082,17 @@ void MainWindow::on_actionImport_reference_model_from_OBJ_triggered()
     }
 }
 
-//Send jbeamtextbox contents to lua
-void MainWindow::LUA_JBEAM_Get()
-{
-    QString jbeamtext = this->JBEAMtextbox->toPlainText();
-    CurrentNodeBeam->Lua_Jbeamtext = jbeamtext;
-}
-
-//Set jbeamtextbox contents from lua
-void MainWindow::LUA_JBEAM_Set(QString text)
-{
-    this->JBEAMtextbox->setPlainText(text);
-}
-
-/* A script asks for a form (HTML page). The editor has no browser for it:
-   the script gets no values */
-void MainWindow::htmlinputdialog(QString html)
-{
-    CurrentNodeBeam->Lua_InputDialogResult.clear();
-    QMessageBox::information(this, tr("Script"), tr("The script wants to show the form %1.\nThis version of the editor cannot show HTML forms, the script goes on without values.").arg(html));
-}
-
-/* Left stacked widget change to JBEAM page */
-void MainWindow::on_actionJBEAM_triggered()
-{
-    LeftStackWidget->setCurrentIndex(0);
-}
-
 void MainWindow::on_actionNode_triggered()
 {
     LeftStackWidget->setCurrentWidget(ui->tabWidget);
 }
 
 
-void MainWindow::NewJbeamTextWidget(QString filename)
-{
-    QTimer::singleShot(0, this, [this]() { UndoReset(); }); //new undo history
-    JBEAM_TextBox *temp = new JBEAM_TextBox(this, CurrentNodeBeam);
-    JBEAMwidgets.append(temp);
-    if(filename.length()>0) temp->SetFilePath(filename);
-    JBEAMtabwidget->addTab(temp, temp->FileName);
-    JBEAMtabwidget->setCurrentWidget(JBEAMwidgets.at(JBEAMwidgets.size()-1));
-}
-
-void MainWindow::on_actionNew_JBEAM_triggered()
-{
-    SetRoRMode(false); //BeamNG/JBEAM or empty project
-    NewJbeamTextWidget(tr(""));
-    ShowStartPage(false);
-}
-
-//JBEAM tab changed
-void MainWindow::JBEAMtabwidget_tabchanged(int current_tab)
-{
-    JBEAMtextbox = JBEAMwidgets.at(current_tab);
-    QString title = JBEAMtextbox->FileName + " - " + EditorTitle;
-    setWindowTitle(title);
-}
-
-//Close current jbeam
+/* File > Close: back to the start page */
 void MainWindow::on_actionClose_triggered()
 {
-    if(JBEAMwidgets.size() <= 1 || RoRMode)
-    {
-        //Last file: unload everything (nodes, beams, RoR elements) and back to the start page
-        on_actionNew_triggered();
-        ShowStartPage(true);
-        return;
-    }
-    int id = JBEAMtabwidget->currentIndex();
-    JBEAMwidgets.removeAt(id);
-    JBEAMtabwidget->removeTab(id);
-    //The loaded nodes belonged to the closed tab: don't write them into the next one
-    *TexboxOutdated = 0;
-    on_pushButton_3_clicked();
+    CloseVehicle();
+    ShowStartPage(true);
 }
 
 void MainWindow::nodeCountChanged(int count)
@@ -9429,39 +8104,12 @@ void MainWindow::beamCountChanged(int count)
     StatusBar_beamcount->setText(tr("Beams: ") + QString::number(count));
 }
 
-//Organize nodes button clicked
-void MainWindow::on_toolButton_36_clicked()
-{
-    CurrentNodeBeam->JBEAM_temp.clear();
-    CurrentNodeBeam->cutNodes();
-
-    QStringList nodelines;
-
-    //Cut nodes
-    for(int i=0; i<JBEAMwidgets.size(); ++i)
-    {
-        QStringList temp = JBEAMwidgets.at(i)->JBEAM_CutNodeLines();
-        for(int i2=0; i2<temp.size(); ++i2)
-        {
-            nodelines.append(temp.at(i2));
-        }
-    }
-    CurrentNodeBeam->JBEAM_temp.clear();
-
-    //Paste at textcursor position
-    for(int i=0; i<nodelines.size(); ++i)
-    {
-        JBEAMtextbox->JBEAM_PasteNodeLine(nodelines.at(i));
-    }
-}
-
 /* ---------------- Tab "Physics": test after the RoR physics ---------------- */
 
 /* (Re)build the simulation from the vehicle as it would be saved now */
 bool MainWindow::PhysicsBuild()
 {
     if(!Physics) Physics = new RoRPhysicsSim;
-    if(*TexboxOutdated) { JBEAM_UpdateAllNodes(); *TexboxOutdated = 0; }
     QString text, summary;
     const RoRPhysicsSim keep = *Physics;
     QHash<QString, QString> names;      //node names of the text -> editor names
@@ -10047,7 +8695,6 @@ void MainWindow::BuildPhysicsTabs()
             e.locX = p.x(); e.locY = p.y(); e.locZ = p.z();
             moved++;
         }
-        nb->TextBoxoutdated = 1;
         nb->Editing3D_CalculateSelectionCenter();
         UndoCheckpoint();
         PhysicsBuild();
@@ -10646,10 +9293,8 @@ void MainWindow::ShowPlaneMenu(int a, const QPoint &global)
     }
     else if(chosen == mirror)
     {
-        nb->JBEAM_temp.clear();
         int added = 0, beams = 0;
         const QStringList images = WorkPlane::MirrorSelection(*nb, a, offset, added, beams);
-        JBEAM_AddFromTemp();
         //select the mirror images
         nb->SelectedNodes.clear();
         for(const QString &n : images) { const int i = WorkPlane::FindName(*nb, n); if(i >= 0 && !nb->SelectedNodes.contains(i)) nb->SelectedNodes << i; }
@@ -10995,7 +9640,7 @@ QWidget *MainWindow::LeftPanelOfTop(QWidget *top) const
     if(top == BlueprintsTopPage) return BlueprintsLeftPage;
     if(top == ChecksTopPage) return RoRChecksPage;
     if(top == VehicleTopPage) return RoRVehicleView;
-    if(top == ui->tab_4 && RoRMode) return RoRWheelsView;   //Wheels in RoR mode
+    if(top == ui->tab_4) return RoRWheelsView;
     const int list = ListIndexOfTop(top);
     if(list >= 0) return ListViews[list];
     return nullptr;
@@ -12797,10 +11442,7 @@ void MainWindow::BuildStartPage()
         }
     });
     QObject::connect(newVehicle, &QPushButton::clicked, this, [this]()
-    {
-        if(PreferRoR()) AskVehicleType();
-        else { on_actionNew_triggered(); ShowStartPage(false); }
-    });
+    { AskVehicleType(); });
     QObject::connect(openRoR, &QPushButton::clicked, this, [this]() { on_actionImport_Rigs_of_Rods_triggered(); });
     QObject::connect(openProject, &QPushButton::clicked, this, [this]() { on_actionOpen_triggered(); });
 
@@ -12839,9 +11481,8 @@ void MainWindow::ShowStartPage(bool on)
     if(!on && StartPageShown) ui->EditorTab->setCurrentIndex(0);   //a new / opened vehicle starts on Nodes
     StartPage->setVisible(on);
     StartPageShown = on;
-    //nothing open: no Edit menu (nothing to work on), no mode marker
+    //nothing open: no Edit menu (nothing to work on)
     ui->menuEdit->menuAction()->setVisible(!on);
-    if(RoRModeChip) RoRModeChip->setVisible(!on && !RoRMode);   //BeamNG marker
     if(!on) StartPageLeft = true;
     if(!on)
     {
@@ -13472,7 +12113,7 @@ static QString RoRBeamDefsShort(const QString &args)
 /* Counts of the options in the selection, the blocks in the list */
 void MainWindow::UpdateRoRBeamTools(bool force)
 {
-    if(!RoRMode || !RoRBeamOptTitle || RoRBeamTools.isEmpty()) return;
+    if(!RoRBeamOptTitle) return;
     if(!force && ui->EditorTab->currentWidget() != ui->tab) return;
     NodeBeam *nb = CurrentNodeBeam;
     const QVector<const RoRBeamAttr*> attrs = nb->RoRAttrList();

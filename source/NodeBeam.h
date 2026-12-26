@@ -4,8 +4,6 @@
 #include <QStringList>
 #include <QVector>
 #include <QObject>
-#include <QXmlStreamReader>
-#include <QJsonDocument>
 #include <QVector3D>
 #include <QVector4D>
 #include <QColor>
@@ -14,40 +12,8 @@
 #include <QHash>
 #include <functional>
 
-/*LUA*/
-extern "C"
-{
-    #include "lua.h"
-    #include "lualib.h"
-    #include "lauxlib.h"
-}
-#ifdef _MSC_VER
-    #pragma warning(push)
-    #pragma warning(disable: 4100 4244 4267)   //not our code
-#endif
-#include "LuaBridge/LuaBridge.h"
-#ifdef _MSC_VER
-    #pragma warning(pop)
-#endif
-
 /**Node Beam Editor **/
 
-
-class Comments
-{
-public:
-    Comments();
-    ~Comments();
-    bool AddComment(QString Comment);
-    bool RemoveComment(int id);
-    QString ReadComment(int id);
-    int size();
-    void clear();
-    QStringList JBEAM_Comments;
-
-private:
-
-};
 
 struct Node
 {
@@ -68,17 +34,10 @@ struct Node
     int green = 0;
     int blue = 0;
 
-    //Comments for JBEAM file, comment will be in file
-    //before this node
-    Comments comments;
-
     //Totally unique ID, should be only calculated at node creation
     float UID = 0;
     void CalcUID();
     void clear();
-
-    //For Lua scripting, a way to mark a node during script.
-    std::string tag;
 };
 
 struct NodeGroup
@@ -99,21 +58,15 @@ struct Beam
     QString Node2Name;
     QString Properties;
     int BeamGroupID = 0;
-    int BeamDefsID = 0;
-    bool HasBeamDefs = false;
     bool draw = false;
     int RoRBlock = -1;      //set_beam_defaults block for AddBeamT (-1: the one for new beams)
     int RoRDetacher = 0;    //detacher_group
-
-    //Comments for JBEAM file, comment will be in file
-    //before this node
-    Comments comments;
 
     void clear();
 };
 
 /* Triangle of a Rigs of Rods cab/submesh (outer skin), view only.
-   Stored by node name so it survives re-parsing of the JBEAM text. */
+   Stored by node name so it survives added and deleted nodes. */
 struct RoRCabTriangle
 {
     QString Node[3];
@@ -241,15 +194,16 @@ struct RoRBeamDefaults
 {
     QString Args, OrigArgs;              //values as written (OrigArgs: as in the file, empty: new)
     bool Deleted = false;
+    bool operator==(const RoRBeamDefaults &o) const { return Args == o.Args && OrigArgs == o.OrigArgs && Deleted == o.Deleted; }
 };
 
-/* What RoR knows of a beam besides its nodes. Kept apart from the beams
-   (they are read again from the JBEAM text), by the beam's nodes. */
+/* What RoR knows of a beam besides its nodes, by the beam's nodes */
 struct RoRBeamAttr
 {
     QString Props;                       //fields after the nodes: options, extension break limit
     int Block = 0;                       //set_beam_defaults block (RoRInfo::BeamDefaults)
     int Detacher = 0;                    //detacher_group: beams that break together (0: none)
+    bool operator==(const RoRBeamAttr &o) const { return Props == o.Props && Block == o.Block && Detacher == o.Detacher; }
 };
 inline QString RoRBeamKey(const QString &a, const QString &b) { return a < b ? a + "\n" + b : b + "\n" + a; }
 
@@ -277,7 +231,6 @@ struct RoRFileState
     QString SourceFile;                  //imported file (meshes are searched next to it)
     QString SourceText;                  //its text, the base for Save As
     bool SourceUtf8 = true;              //false: old file in Latin-1
-    int SourceEditorMode = 0;            //axis setting used for the import
     QString WorkText;                    //the file as edited (RoR elements), base for Save As
 };
 
@@ -362,27 +315,6 @@ struct RoRViewOptions
     bool Connections = true;     //shocks, hydros, commands, ropes, ...
 };
 
-struct KeyValue
-{
-    QString name;
-    QString value;
-};
-
-struct BeamDefs
-{
-    //Several values only for editor use
-    //Unigue ID for this set of beam defaults
-    int ID_BeamDefs = 0;
-    QString Name;
-    //Color for GUI
-    QVector <int> RGB_Color;
-
-    //BeamNG Defaults;
-    QVector <int> ValueTypes;
-    QVector <KeyValue> KeyValuePairs;
-
-};
-
 struct BeamGroup
 {
     int BeamGroupID = 0;
@@ -392,91 +324,21 @@ struct BeamGroup
     bool draw = false;
 };
 
-struct Hubwheel
+/* The axes of a Rigs of Rods file (x: length, y: height, z: width) and those of the editor */
+inline QVector3D RoRFilePos(const QVector3D &editor) { return QVector3D(editor.y(), editor.z(), editor.x()); }
+inline QVector3D RoREditorPos(const QVector3D &file) { return QVector3D(file.z(), file.x(), file.y()); }
+
+/* Everything that undo brings back (NodeBeam::State) */
+struct NodeBeamState
 {
-    QString name;
-    QString group;
-    int node1id = 0;
-    QString node1;
-    int node2id = 0;
-    QString node2;
-    int nodeSid = 0;
-    QString nodeS;
-    int nodeArmid = 0;
-    QString nodeArm;
-    int wheelDir = 0;
-
-    int arguments = 0; //id of arguments
-
-    //for glWidget only
-    float RotationX = 0;
-    float RotationZ = 0;
-    float RotationY = 0;
-    float width = 0;
-    float radius = 0;
-};
-
-/* Temp container for nodes and beams that
- * should be added or removed from JBEAM */
-
-class JBEAM_Temp
-{
-public:
-    JBEAM_Temp();
-    ~JBEAM_Temp();
-
-    //New nodes and beams
-    QVector < QVector <Node> > nodes;
-    QVector < QVector <Beam> > beams;
-
-    //Nodes and beams to be removed
-    QVector < Node > delete_nodes;
-    QVector < Beam > delete_beams;
-
-    bool NodesToAdd;
-    bool BeamsToAdd;
-
-    void clear();
-    void AddNode(Node node);
-    void AddBeam(Beam beam);
-    void NewNodeGroup();
-    void NewBeamGroup();
-    void DeleteNode(Node node);
-    void DeleteBeam(Beam beam);
-};
-
-/* Any JBEAM content type based on a list, that depends of nodes
- * for example; hubwheels, wheels, coltris, hydros, thrusters
- */
-class JBEAM_ListType
-{
-public:
-
-    JBEAM_ListType();
-    ~JBEAM_ListType();
-    QString keyword; //Keyword in JBEAM
-    int nodeamount; //Amount of nodes in one instance
-    QStringList nodenames; //Option name for each node, for example wheelnode 1, wheelnode 2
-    enum drawtypes {NONE, BEAM, WHEEL, TRIANGLE};
-    int drawtype;
-    QString JBEAM_template; //template where node numbers are added
-    QString JBEAM_tableheader;
-    QVector <int> node_positions; //Position of each node in the template
-    QVector <int> draworder; //Which nodes are drawn and in which order
-
-    //Fucntions
-    bool Add(QVector <int> item);
-    //bool Remove();
-    //void Clear();
-    //int Count();
-    void NodeRemoved(int nodeid);
-
-    //Container
-    QVector < QVector < int > > contaier;
-
-private:
-
-
+    QVector<Node> Nodes;
+    QVector<Beam> Beams;
+    QVector<NodeGroup> NodeGroups;
+    QVector<BeamGroup> BeamGroups;
+    RoRFileState File;
+    int NewBeamBlock = 0;
+    QString VehicleName;
+    bool operator==(const NodeBeamState &o) const;
 };
 
 class NodeBeam : public QObject
@@ -484,8 +346,6 @@ class NodeBeam : public QObject
    Q_OBJECT
 
 public:
-    bool EditorMode; //BeamNG <==> ROR axises
-
     /* Cab triangles from the last Rigs of Rods import (outer skin) */
     QVector <RoRCabTriangle> RoRCab;
     /* Wheels, aerodynamics, mesh markers and flares from the last RoR import */
@@ -517,25 +377,17 @@ public:
     bool RoRGeneratedNodePos(const QString &name, const std::function<bool(const QString&, QVector3D&)> &pos, QVector3D &out) const;
     /* Short summary of the imported RoR elements */
     QString RoRVisualSummary() const;
-    bool TextBoxoutdated;
 
     QVector<Node> Nodes;
     QVector<Beam> Beams;
-    QVector<JBEAM_ListType> ListTypes;
-    QVector<Hubwheel> Hubwheels;
     QVector<NodeGroup> NodeGroups;
     QVector<BeamGroup> BeamGroups;
-    QVector<BeamDefs> NodeArguments; //Node arguments
-    QVector<BeamDefs> BeamDefaults; //Beam arguments
-    QVector<BeamDefs> HWArguments; //Hubwheel arguments
 
     NodeBeam(QObject *parent  = 0);
     ~NodeBeam(void);
 
     int ActiveNode;
     int ActiveBeam;
-    int ActiveNodeGroup;
-    int ActiveBeamGroup;
 
     /* Clear nodebeam, deletes all contents */
     void clear();
@@ -555,8 +407,8 @@ public:
     int RoRBeamBlock(int block) const;   //a block that exists (deleted ones: the one before)
     RoRBeamAttr *RoRAttrOf(int beam, bool create = false);   //RoR fields of a beam (nullptr: none, e.g. typed in the text)
     QVector<const RoRBeamAttr*> RoRAttrList() const;          //the same for all beams at once
-    QString RoRBeamStateText() const;    //blocks and fields (undo)
-    void SetRoRBeamStateText(const QString &text);
+    NodeBeamState State() const;         //for undo
+    void SetState(const NodeBeamState &state);
 
     /* Editing the RoR text: each element knows its line in WorkText.
        After a change the RoR elements are parsed again. */
@@ -611,8 +463,6 @@ public:
         return r;
     }
 
-    /* File export to RoR */
-    bool ExportRoR(const QString &fileName, QString &why);
     static bool WriteFile(const QString &fileName, const QByteArray &data, QString &why);
 
     /* The only ways to change the name or the RoR options of a node; false
@@ -631,29 +481,10 @@ public:
     bool SaveRoRAs(const QString &fileName, QString &summary, QString *textOnly = nullptr,
                    QHash<QString, QString> *fileNames = nullptr);
 
-    /*File import from BeamNG
-     * old and outdated     */
-    void ImportBeamNG(const QString &fileName);
-    void ImportBeamNG_NumberValue(QString TempStr, int ParsingMode);
-    void ReadJBeamTree(QString fileName);
-    void WriteInJBeamTree(QString slotname);
-    void ImportJSON(const QString &fileName);
-
     /* File import Wavefront OBJ, places new nodes and beams in temp containers */
     bool ImportWavefrontOBJ(const QString &fileName);
 
-    /* Open and Save current vehicle project to Editors own file format*/
-    void OpenProject(const QString &fileName);
-    bool SaveAs(const QString &fileName, QString &why);
-
     QString VehicleName;
-    QString VehicleInGameName;
-    QVector<QString> VehicleAuthors;
-
-    float GlobalMass;
-    float minimass;
-    float loadmass;
-
     //For color picking, the color counters
     //Couners are incremented when new nodes are added
     //Every node must have individual color
@@ -663,21 +494,11 @@ public:
     //Temprorary values can be saved in these
     Beam TempBeam;
     QVector <Beam> TempBeams;
-    QList < QVector <Beam> > TempBeamsL;
 
     Node TempNode;
     QVector <Node> TempNodes;
-    Hubwheel TempHubwheel;
     NodeGroup TempNodeGroup;
     BeamGroup TempBeamGroup;
-    BeamDefs TempBeamDefaults;
-
-    //JBEAM temp containers, for new nodes
-    //and beams going to JBEAM
-    JBEAM_Temp JBEAM_temp;
-
-    //The line where JBEAM parse error occured
-    int JbeamErrorLine;
 
     //Currently selected nodes, by GlobalID
     QVector <int> SelectedNodes;
@@ -695,27 +516,19 @@ public:
     /* Delete node */
     void DeleteNode(int NodeGlobalID);
 
-    //Put selected nodes in delete queue, but don't delete
-    void cutNodes();
-
     /* Beam functions */
-    void AddBeam(int Node1ID, int Node2ID, int BeamGroup, bool jbeamAdd);
-    void AddBeamT(bool jbeamAdd);
+    void AddBeam(int Node1ID, int Node2ID);
+    void AddBeamT();
     void DeleteBeam(int BeamIndex);
 
     /* Group functions */
     int NewBeamGroup(QString groupname); //Make new beam group
     int MoveToGroup(int NodeGlobalID, int GroupID); //Move node to group
-    void MoveToGroupBeam(); //Move beam to group
     void DeleteNodeGroup(int NodeGroupID); //Delete node group
 
     /* Duplicate nodes */
     Beam BeamCopy(int original, int node1, int node2);
     void DuplicateNodes();
-
-    /* Merge nodes */
-    void MergeSelectedNodes(float distance);
-    float CalcDistance(Node node1, Node node2);
 
     /* Select nodes */
     void SelectNodesLoc(float x0, float y0, float z0, float x1, float y1, float z1); //2D Rectangle selection
@@ -726,62 +539,17 @@ public:
     /* Mirror selected nodes */
     void MirrorNodes(int axis);
 
-    /* Make new set of Beam arguments */
-    void NewBeamArguments();
-    void AddBeamArgument(QString key, QString value);
-    void NewBeamArgumentsFromPrevious();
-    void ModifyBeamArgument(QString key, QString value, int BeamdefsSet);
-
-    /* Find node by name */
-    int FindNodeByName(QString *nodename);
-    int FindBeamNodeByName(QString nodename);
-
     /* New name system */
     QVector <QString> NodeNamePrefixes;
     QVector <int> NodeNameCalculators;
-    int DefaultPrefixCalculator;
     QString CurrentNamePrefix;
 
-    void NewNodeNamePrefix();
     void NewNodeNamePrefix(QString prefix);
 
     QString NewNodeName(QString prefix);
 
     bool CheckDoubles(QString NameSuggestion);
     int CheckPrefixExistance(QString prefix);
-
-    /* Hubwheels */
-    void AddHubWheel(); //put values in temphubwheel before calling this
-    void CalcHubWheelRotation(int wheelid);
-    double calculate_length(double x, double y);
-
-    /* LUA Script */
-    void RunLUAScript(QString filename);
-    //Lua state
-    lua_State* L;
-
-    //Functions for LUA
-    void LuaLog(const std::string msg);
-    void LuaAddNode(const std::string name, float locx, float locy, float locz);
-    void LuaAddNodeTag(const std::string name, float locx, float locy, float locz, const std::string tag);
-    void LuaAddBeam(const std::string node1, const std::string node2);
-    void LuaAddComment(const std::string comment);
-    luabridge::LuaRef LuaGetNode(const std::string node);
-    luabridge::LuaRef LuaGetNodei(int i);
-    luabridge::LuaRef LuaGetAllNodes();
-    int LuaGetNodeCount();
-    luabridge::LuaRef LuaGetJbeamtext();
-    void LuaSetJbeamtext(const std::string text);
-    luabridge::LuaRef LuaInputValue(const std::string htmlfile);
-
-    //Result of html input dialog will be returned here for lua
-    QList <QStringList> Lua_InputDialogResult;
-
-    //Comments that are added to JBEAM from Lua script.
-    Comments LuaComments;
-    bool LuaComment;
-
-    QString Lua_Jbeamtext;
 
     /* 3D Editing */
     //Calculate the middle point of selected nodes
@@ -790,45 +558,9 @@ public:
     //Center point of nodes in Selected nodes
     QVector3D SelectionCenterPos;
 
-    /* JBEAM TextEdit parsing functions */
-    QJsonParseError ParseJBEAM_TextEdit(QString JbeamTextStr);
-    QJsonParseError ParseJBEAM_TextEditP1(QString JbeamTextStr);
-    void ParseJBEAM_TextEditP2();
-
-    /* JBEAM Save As */
-    bool JBEAM_SaveAs(const QString &fileName, QString JBEAM_Text, QString &why);
-
-    //Temp container when parsing multiple files
-    QList < QList <QJsonObject> > JbeamParsingTemp;
-
 signals:
-    //Write a message to scipts tab's logging textbox from LUA script.
-    void LUA_log(QString msg);
-    void LUA_getJbeamText();
-    void LUA_setJbeamText(QString text);
-    void LUA_HtmlInputDialog(QString htmlfile);
-
     void nodeCountChanged(int count);
     void beamCountChanged(int count);
-
-private:
-
-    /*When parsing a line from a file, in grid_index
-    is the current position, for example in nodes section */
-    int grid_index;
-
-    /* JBEAM TextEdit parsing functions */
-    void JBEAM_FixCommas_NextChar(QString &sample, QChar &nextchar, int &nextchar_i);
-    void JBEAM_FixCommas_PrevChar(QString &sample, QChar &prevchar, int &prevchar_i);
-    QByteArray JBEAM_FixCommas(QByteArray JbeamText);
-    bool JBEAM_ParseNodesArray(QJsonArray JbeamNodesArray);
-    bool JBEAM_ParseBeamsArray(QJsonArray *JbeamBeamsArray);
-    bool JBEAM_ParseOtherArray(QJsonArray JbeamArray, int ListType_id);
-    QByteArray JBEAM_RemoveComments(QByteArray JbeamText);
-    void JBEAM_ParseComment(QString comment);
-
-    //Load jbeam content types from json files
-    void Load_ListTypes();
 
 };
 
@@ -905,7 +637,7 @@ inline const QVector<EditorColorDef> &EditorColorDefs()
         {"node",          "Nodes",                       "#ff666666"},
         {"node_selected", "Selected nodes",              "#ffffff00"},
         {"node_active",   "Active node",                 "#ffff0000"},
-        {"beam",          "Beams (no beam color)",       "#ff006699"},
+        {"beam",          "Beams",                       "#ff006699"},
         {"selected",      "Selected beams / elements",   "#ffff8c00"},
         {"hover",         "Under the mouse",             "#ffffff00"},
         {"rect_fill",     "Selection rectangle fill",    "#2e3380ff"},

@@ -250,7 +250,7 @@ inline bool AddMirrorBeam(NodeBeam &nb, int n1, int n2, int a, float offset, int
     if(original < 0 || FindBeam(nb, m1, m2) >= 0) return false;
     nb.TempBeam = nb.BeamCopy(original, m1, m2);   //options and beam defaults like the original
     nb.TempBeam.BeamGroupID = qMax(0, group);
-    nb.AddBeamT(true);
+    nb.AddBeamT();
     return true;
 }
 

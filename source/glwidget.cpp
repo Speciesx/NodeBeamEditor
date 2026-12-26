@@ -70,14 +70,9 @@ GLWidget::GLWidget(QWidget *parent)
     PickedNode1=9999;
     AddingBeamsSingle=0;
     AddingBeamsCont=0;
-    AddingJbeam = -1;
-    AddingWheels=0;
-    CurrentBeamGroup=0;
     ZoomFactor = 1.0;
     ShowNodeNumbers = 0;
     ShowNodeNumbers1 = 0;
-    BeamSuggestion = 0;
-    PrintPickedNodeName = 0;
 
     qtGreen = QColor::fromCmykF(0.40f, 0.0, 1.0, 0.0);
     qtPurple = QColor::fromCmykF(0.39f, 0.39f, 0.0, 0.0);
@@ -88,9 +83,6 @@ GLWidget::GLWidget(QWidget *parent)
 
     setAutoFillBackground(false);
     setMouseTracking(true);
-
-    ShowArrows = 1;
-    DrawTris = 1;
 
     pii = 2*qAsin(1);
 
@@ -132,7 +124,6 @@ GLWidget::GLWidget(QWidget *parent)
     ScalingNodes=0;
     RotatingNodes=0;
 
-    TrianglePicking=0;
 
 
 }
@@ -318,56 +309,6 @@ void GLWidget::draw()
     glColor4f(0.4f,0.4f,0.4f,1.0f);
     glEnd();
 
-    for(int i2=0; i2<NBPointer->ListTypes.size();i2++)
-    {
-        //Draw triangles
-        if((NBPointer->ListTypes.at(i2).drawtype == 3) && DrawTris)
-        {
-            glEnable(GL_DEPTH_TEST);
-            glBegin(GL_TRIANGLES);
-            glColor3f(0.0, 1.0, 0.0);
-
-            for(int i=0; i<NBPointer->ListTypes.at(i2).contaier.size();i++)
-            {
-                int nodeid = NBPointer->ListTypes.at(i2).contaier.at(i).at(NBPointer->ListTypes.at(i2).draworder.at(0));
-                int nodeid1 = NBPointer->ListTypes.at(i2).contaier.at(i).at(NBPointer->ListTypes.at(i2).draworder.at(1));
-                int nodeid2 = NBPointer->ListTypes.at(i2).contaier.at(i).at(NBPointer->ListTypes.at(i2).draworder.at(2));
-                glVertex3f(NBPointer->Nodes.at(nodeid).locX,NBPointer->Nodes.at(nodeid).locY,NBPointer->Nodes.at(nodeid).locZ);
-                glVertex3f(NBPointer->Nodes.at(nodeid1).locX,NBPointer->Nodes.at(nodeid1).locY,NBPointer->Nodes.at(nodeid1).locZ);
-                glVertex3f(NBPointer->Nodes.at(nodeid2).locX,NBPointer->Nodes.at(nodeid2).locY,NBPointer->Nodes.at(nodeid2).locZ);
-            }
-
-            glColor3f(1.0, 0.0, 0.0);
-
-            for(int i=0; i<NBPointer->ListTypes.at(i2).contaier.size();i++)
-            {
-                int nodeid = NBPointer->ListTypes.at(i2).contaier.at(i).at(NBPointer->ListTypes.at(i2).draworder.at(0));
-                int nodeid1 = NBPointer->ListTypes.at(i2).contaier.at(i).at(NBPointer->ListTypes.at(i2).draworder.at(1));
-                int nodeid2 = NBPointer->ListTypes.at(i2).contaier.at(i).at(NBPointer->ListTypes.at(i2).draworder.at(2));
-                glVertex3f(NBPointer->Nodes.at(nodeid).locX,NBPointer->Nodes.at(nodeid).locY,NBPointer->Nodes.at(nodeid).locZ);
-                glVertex3f(NBPointer->Nodes.at(nodeid2).locX,NBPointer->Nodes.at(nodeid2).locY,NBPointer->Nodes.at(nodeid2).locZ);
-                glVertex3f(NBPointer->Nodes.at(nodeid1).locX,NBPointer->Nodes.at(nodeid1).locY,NBPointer->Nodes.at(nodeid1).locZ);
-            }
-
-            glEnd();
-        }
-        else if(NBPointer->ListTypes.at(i2).drawtype == 1)
-        {
-            glLineWidth(2);
-            glBegin(GL_LINES);
-            glColor3f(1.0, 0.0, 0.0);
-            for(int i=0; i<NBPointer->ListTypes.at(i2).contaier.size();i++)
-            {
-                int nodeid = NBPointer->ListTypes.at(i2).contaier.at(i).at(NBPointer->ListTypes.at(i2).draworder.at(0));
-                int nodeid1 = NBPointer->ListTypes.at(i2).contaier.at(i).at(NBPointer->ListTypes.at(i2).draworder.at(1));
-                glVertex3f(NBPointer->Nodes.at(nodeid).locX,NBPointer->Nodes.at(nodeid).locY,NBPointer->Nodes.at(nodeid).locZ);
-                glVertex3f(NBPointer->Nodes.at(nodeid1).locX,NBPointer->Nodes.at(nodeid1).locY,NBPointer->Nodes.at(nodeid1).locZ);
-            }
-            glEnd();
-        }
-    }
-
-
     /* Drawing the imported Rigs of Rods elements: skin, wheels, wings,
        propellers, mesh markers, flares (see the RoR display options) */
     DrawRoRVisuals();
@@ -414,18 +355,7 @@ void GLWidget::draw()
                     }
                     else
                     {
-                        if(NBPointer->Beams[i3].HasBeamDefs)
-                        {
-                            float beamred = NBPointer->BeamDefaults[NBPointer->Beams[i3].BeamDefsID].RGB_Color[0]/255.0f;
-                            float beamgre = NBPointer->BeamDefaults[NBPointer->Beams[i3].BeamDefsID].RGB_Color[1]/255.0f;
-                            float beamblu = NBPointer->BeamDefaults[NBPointer->Beams[i3].BeamDefsID].RGB_Color[2]/255.0f;
-                            glColor4f(beamred,beamgre,beamblu,1.0f);
-                        }
-                        else
-                        {
-                            glColor4f(cBeam.redF(), cBeam.greenF(), cBeam.blueF(), cBeam.alphaF());
-                        }
-
+                        glColor4f(cBeam.redF(), cBeam.greenF(), cBeam.blueF(), cBeam.alphaF());
 
                         int Bnode1 = NBPointer->Beams[i3].Node1GlobalID;
                         int Bnode2 = NBPointer->Beams[i3].Node2GlobalID;
@@ -472,7 +402,7 @@ void GLWidget::draw()
     glLineWidth(5);
     glBegin(GL_LINES);
     //Suggesting beam to be placed, when node detected
-    if((AddingBeamsSingle==2) || (AddingBeamsCont==2) || (BeamSuggestion))
+    if((AddingBeamsSingle==2) || (AddingBeamsCont==2))
     {
         if((BeamNode1 != PickedNode1) && (PickedNode1!=9999))
         {
@@ -485,23 +415,6 @@ void GLWidget::draw()
     }
     glEnd();
     glLineWidth(2);
-
-    /* Drawing hubwheels */
-    for(int i=0; i<NBPointer->Hubwheels.size(); i++)
-    {
-        NBPointer->CalcHubWheelRotation(i);
-        glPushMatrix();
-        glTranslatef(NBPointer->Nodes[NBPointer->Hubwheels[i].node1id].locX,NBPointer->Nodes[NBPointer->Hubwheels[i].node1id].locY,NBPointer->Nodes[NBPointer->Hubwheels[i].node1id].locZ);
-        glPushMatrix();
-        glRotatef(NBPointer->Hubwheels[i].RotationX, 1, 0, 0);
-        glRotatef(NBPointer->Hubwheels[i].RotationY, 0, 1, 0);
-        glRotatef(NBPointer->Hubwheels[i].RotationZ, 0, 0, 1);
-        DrawWheel(NBPointer->Hubwheels[i].radius, NBPointer->Hubwheels[i].width, 16);
-        glPopMatrix();
-        glPopMatrix();
-
-    }
-
 }
 
 void GLWidget::drawpicking()
@@ -574,77 +487,6 @@ void GLWidget::drawpicking()
     glEnable(GL_MULTISAMPLE);
 
     // Turn on texturing
-    glEnable(GL_TEXTURE_2D);
-
-}
-
-void GLWidget::drawpicking_triangle()
-{
-    glDisable(GL_LIGHTING);
-    glDisable (GL_BLEND);
-    glDisable(GL_MULTISAMPLE);
-    glDisable(GL_TEXTURE_2D);
-
-    for(int i2=0; i2<NBPointer->ListTypes.size();i2++)
-    {
-        //Draw triangles
-        if((NBPointer->ListTypes.at(i2).drawtype == 3) && DrawTris)
-        {
-            glEnable(GL_DEPTH_TEST);
-            glBegin(GL_TRIANGLES);
-
-            float conv = 1.0f/255.0f;
-
-            for(int i=0; i<NBPointer->ListTypes.at(i2).contaier.size();++i)
-            {
-                //Draw each triangle with unique color
-                int red = (i & 0x0000ff);
-                int green = (i & 0x00ff00) >> 8;
-                //qDebug() << "varit ovat " << red << ", " << green;
-                glColor3f(conv*red, conv*green, conv*i2);
-
-                int nodeid = NBPointer->ListTypes.at(i2).contaier.at(i).at(NBPointer->ListTypes.at(i2).draworder.at(0));
-                int nodeid1 = NBPointer->ListTypes.at(i2).contaier.at(i).at(NBPointer->ListTypes.at(i2).draworder.at(1));
-                int nodeid2 = NBPointer->ListTypes.at(i2).contaier.at(i).at(NBPointer->ListTypes.at(i2).draworder.at(2));
-
-                glVertex3f(NBPointer->Nodes.at(nodeid).locX,NBPointer->Nodes.at(nodeid).locY,NBPointer->Nodes.at(nodeid).locZ);
-                glVertex3f(NBPointer->Nodes.at(nodeid1).locX,NBPointer->Nodes.at(nodeid1).locY,NBPointer->Nodes.at(nodeid1).locZ);
-                glVertex3f(NBPointer->Nodes.at(nodeid2).locX,NBPointer->Nodes.at(nodeid2).locY,NBPointer->Nodes.at(nodeid2).locZ);
-
-                glVertex3f(NBPointer->Nodes.at(nodeid).locX,NBPointer->Nodes.at(nodeid).locY,NBPointer->Nodes.at(nodeid).locZ);
-                glVertex3f(NBPointer->Nodes.at(nodeid2).locX,NBPointer->Nodes.at(nodeid2).locY,NBPointer->Nodes.at(nodeid2).locZ);
-                glVertex3f(NBPointer->Nodes.at(nodeid1).locX,NBPointer->Nodes.at(nodeid1).locY,NBPointer->Nodes.at(nodeid1).locZ);
-            }
-            glEnd();
-        }
-    }
-
-
-    GLubyte pixel[3];
-    GLint viewport[4];
-    glGetIntegerv(GL_VIEWPORT,viewport);
-
-    //glReadPixels(cursorX,viewport[3]-cursorY,1,1,GL_RGB,GL_UNSIGNED_BYTE,(void *)pixel);
-    // Mouse position is logical, the framebuffer is in device pixels (High-DPI)
-    glReadPixels(qRound(lastPos.x()*devicePixelRatioF()), viewport[3]-qRound(lastPos.y()*devicePixelRatioF()), 1, 1, GL_RGB, GL_UNSIGNED_BYTE, (void *) pixel);
-    //qDebug() << pixel[0] << ", " << pixel[1] << "," << pixel[2];
-
-    if(pixel[2]<NBPointer->ListTypes.size())
-    {
-        int green = pixel[1];
-        green = green << 8;
-        int color = green + pixel[0];
-
-        if(color<NBPointer->ListTypes.at(pixel[2]).contaier.size())
-        {
-            qDebug() << "Selection is " << color;
-        }
-
-    }
-
-    glEnable(GL_LIGHTING);
-    glEnable (GL_BLEND);
-    glEnable(GL_MULTISAMPLE);
     glEnable(GL_TEXTURE_2D);
 
 }
@@ -925,7 +767,7 @@ void GLWidget::paintGL()
     glClearColor(backgroundcolor.at(0), backgroundcolor.at(1), backgroundcolor.at(2), backgroundcolor.at(3));
 
     /* Render picking colors in buffer and check what should be picked */
-    if(NodePicking || TrianglePicking || (MovingNodes > 0) || (ScalingNodes > 0) || (RotatingNodes > 0))
+    if(NodePicking || (MovingNodes > 0) || (ScalingNodes > 0) || (RotatingNodes > 0))
     {
         //antialiasing: the view's buffer blends the colours and cannot be read; pick in a plain one
         const bool ownBuffer = BufferSamples() > 0;
@@ -946,9 +788,8 @@ void GLWidget::paintGL()
         glRotatef(zRot / 16.0, 0.0, 0.0, 1.0);
         //glRotatef(yRot / 16.0, 0.0, 1.0, 0.0);
         glTranslatef(ViewOffsetX, ViewOffsetY, ViewOffsetZ); //Move 3D view around
-        SectionClip(NodePicking || TrianglePicking);
+        SectionClip(NodePicking);
         if(NodePicking) drawpicking(); //Draw nodes in buffer, each with individual color
-        else if(TrianglePicking) drawpicking_triangle();
         else if(MovingNodes >0) Draw3DCursor_Picking(0); //Draw move 3D cursor in buffer and check
         else if(ScalingNodes >0) Draw3DCursor_Picking(1); //Draw scale 3D cursor in buffer and check
         else if(RotatingNodes > 0) Draw3DCursor_Picking(2); //Draw rotate 3D cursor in buffer and check
@@ -1142,8 +983,7 @@ static QVector3D RoRFlareColor(QChar type)
 }
 
 /* Draw everything imported from a Rigs of Rods file (view only). Nodes are
-   looked up by name because the node list is rebuilt whenever the JBEAM
-   text is parsed. */
+   looked up by name because their indices change with every added or deleted node. */
 void GLWidget::DrawRoRVisuals()
 {
     const RoRViewOptions &o = NBPointer->RoRView;
@@ -1655,23 +1495,20 @@ void GLWidget::DrawRoRVisuals()
                ordered by the z value in the file, the first wheel node lies at
                Ogre's Vector3::perpendicular() of the axis. Editor axes are a
                rotation of the file axes, so cross products stay valid. */
-            const bool rorAxes = NBPointer->RoRExtra.Info.SourceEditorMode == 1;
-            auto toFile = [rorAxes](const QVector3D &p) { return rorAxes ? QVector3D(p.y(), p.z(), p.x()) : p; };
-            auto fromFile = [rorAxes](const QVector3D &f) { return rorAxes ? QVector3D(f.z(), f.x(), f.y()) : f; };
             for(int i=0; i<e.Wheels.size(); i++)
             {
                 const RoRWheel &w = e.Wheels.at(i);
                 if(w.RimMesh.isEmpty() && w.TireMesh.isEmpty()) continue;
                 QVector3D n0, n1;
                 if(!pos(w.Node1, n0) || !pos(w.Node2, n1)) continue;
-                if(toFile(n0).z() > toFile(n1).z()) qSwap(n0, n1);
+                if(RoRFilePos(n0).z() > RoRFilePos(n1).z()) qSwap(n0, n1);
                 QVector3D axis = n1 - n0;
                 if(axis.lengthSquared() < 1e-8f) continue;
                 axis.normalize();
-                QVector3D fa = toFile(axis);
+                QVector3D fa = RoRFilePos(axis);
                 QVector3D perp = QVector3D::crossProduct(fa, QVector3D(1, 0, 0));
                 if(perp.lengthSquared() < 1e-12f) perp = QVector3D::crossProduct(fa, QVector3D(0, 1, 0));
-                perp = fromFile(perp.normalized());
+                perp = RoREditorPos(perp.normalized());
 
                 //rim: mesh X along the axis (reversed unless right side), centered
                 QVector3D rx = (n0 - n1).normalized();
@@ -2011,8 +1848,6 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
 
         if(PickedNode1!=9999)
         {
-            //qDebug() << "JBEAM_Adding: " << AddingJbeam;
-            //qDebug() << "JBEAM_count: " << NBPointer->ListTypes.at(AddingJbeam_id).nodeamount;
             if(AddingBeamsSingle==1)
             {
                 BeamNode1=PickedNode1;
@@ -2027,7 +1862,7 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
                     BeamNode2=PickedNode1;
                     PickedNode1=9999;
 
-                    NBPointer->AddBeam(BeamNode1, BeamNode2, CurrentBeamGroup,1);
+                    NBPointer->AddBeam(BeamNode1, BeamNode2);
 
                     TextOverlay = "Beam added between nodes ";
                     TextOverlay.append(NBPointer->Nodes[BeamNode1].NodeName);
@@ -2038,14 +1873,12 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
                     PickedNode1=9999;
                     qDebug() << "Beam added";
                     emit NodeBeamUpdated();
-                    emit JBEAM_AddBeamO();
                     //symmetric: the mirror image too (when both mirrored nodes exist)
                     if(Planes && Planes->Symmetric >= 0
                        && WorkPlane::AddMirrorBeam(*NBPointer, BeamNode1, BeamNode2, Planes->Symmetric, Planes->Offset[Planes->Symmetric], NBPointer->TempBeam.BeamGroupID))
                     {
                         TextOverlay.append(" + mirror image");
                         emit NodeBeamUpdated();
-                        emit JBEAM_AddBeamO();
                         updateGL();
                     }
                 }
@@ -2068,7 +1901,7 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
                     BeamNode2=PickedNode1;
                     PickedNode1=9999;
 
-                    NBPointer->AddBeam(BeamNode1, BeamNode2, CurrentBeamGroup,1);
+                    NBPointer->AddBeam(BeamNode1, BeamNode2);
                     const int added1 = BeamNode1, added2 = BeamNode2;
 
                     TextOverlay = "Beam added between nodes ";
@@ -2081,13 +1914,11 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
                     BeamNode1=BeamNode2;
                     qDebug() << "Beam added";
                     emit NodeBeamUpdated();
-                    emit JBEAM_AddBeamO();
                     if(Planes && Planes->Symmetric >= 0
                        && WorkPlane::AddMirrorBeam(*NBPointer, added1, added2, Planes->Symmetric, Planes->Offset[Planes->Symmetric], NBPointer->TempBeam.BeamGroupID))
                     {
                         TextOverlay.append(" + mirror image");
                         emit NodeBeamUpdated();
-                        emit JBEAM_AddBeamO();
                         updateGL();
                     }
                 }
@@ -2095,94 +1926,6 @@ void GLWidget::mousePressEvent(QMouseEvent *event)
                 {
                     PickedNode1=9999;
                 }
-            }
-            else if(AddingWheels==1)
-            {
-                NBPointer->TempHubwheel.node1id = PickedNode1;
-                AddingWheels++;
-                PickedNode1=9999;
-                qDebug() << "wheel node 1";
-                TextOverlay = "Choose 2nd wheelnode";
-            }
-            else if(AddingWheels==2)
-            {
-                NBPointer->TempHubwheel.node2id = PickedNode1;
-                AddingWheels++;
-                PickedNode1=9999;
-                qDebug() << "wheel node 2";
-                TextOverlay = "Choose arm node";
-            }
-            else if(AddingWheels==3)
-            {
-                NBPointer->TempHubwheel.nodeArmid = PickedNode1;
-                AddingWheels++;
-                PickedNode1=9999;
-                qDebug() << "wheel node 3";
-                TextOverlay = "Choose S node";
-            }
-            else if(AddingWheels==4)
-            {
-                NBPointer->TempHubwheel.nodeSid = PickedNode1;
-                AddingWheels=1;
-                PickedNode1=9999;
-                NBPointer->AddHubWheel();
-                emit NodeBeamUpdated();
-                qDebug() << "wheel node 4";
-
-            }
-            else if(AddingJbeam>=0)
-            {
-                if(AddingJbeam == 0)
-                {
-                    AddingJbeam_pickednoes.clear();
-                    AddingJbeam_pickednoes.append(PickedNode1);
-                    BeamNode1=PickedNode1;
-
-                    if(NBPointer->ListTypes.at(AddingJbeam_id).drawtype == NBPointer->ListTypes.at(AddingJbeam_id).BEAM)
-                    {
-                        BeamSuggestion = 1;
-                    }
-
-                    PickedNode1=9999;
-                    TextOverlay = NBPointer->ListTypes.at(AddingJbeam_id).nodenames.at(1);
-                    AddingJbeam++;
-                }
-                else if(AddingJbeam < (NBPointer->ListTypes.at(AddingJbeam_id).nodeamount-1))
-                {
-                    AddingJbeam_pickednoes.append(PickedNode1);
-                    TextOverlay = NBPointer->ListTypes.at(AddingJbeam_id).nodenames.at(AddingJbeam+1);
-                    PickedNode1=9999;
-                    BeamSuggestion = 0;
-                    AddingJbeam++;
-                }
-                else if(AddingJbeam == (NBPointer->ListTypes.at(AddingJbeam_id).nodeamount-1))
-                {
-                    AddingJbeam_pickednoes.append(PickedNode1);
-                    QString test = "[";
-                    test+= NBPointer->ListTypes.at(AddingJbeam_id).JBEAM_template;
-                    for(int i4=0; i4<NBPointer->ListTypes.at(AddingJbeam_id).nodeamount;i4++)
-                    {
-                        test = test.arg(NBPointer->Nodes.at(AddingJbeam_pickednoes.at(i4)).NodeName);
-                    }
-                    test+="]";
-                    qDebug() << test;
-
-                    NBPointer->ListTypes[AddingJbeam_id].Add(AddingJbeam_pickednoes);
-                    emit JBEAM_AddArrayItem(AddingJbeam_id);
-
-                    AddingJbeam = 0;
-                    PickedNode1=9999;
-                    TextOverlay = NBPointer->ListTypes.at(AddingJbeam_id).nodenames.at(0);
-                    AddingJbeam_pickednoes.clear();
-                    BeamSuggestion = 0;
-                    //emit JBEAM_AddItem;
-
-                }
-            }
-            else if(PrintPickedNodeName)
-            {
-                emit PrintNodePicked(PickedNode1);
-                PickedNode1=9999;
             }
         }
         PressPos = event->pos();
@@ -2470,12 +2213,6 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
     {
         updateGL();
     }
-    else if(AddingJbeam>-1) updateGL();
-    else if(PrintPickedNodeName) updateGL();
-    else if(AddingWheels==1)
-    {
-        TextOverlay = "Choose 1st wheel node";
-    }
     int dx = event->pos().x() - lastPos.x();
     int dy = event->pos().y() - lastPos.y();
 
@@ -2526,7 +2263,6 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
                 NBPointer->Editing3D_CalculateSelectionCenter();
                 const char *names[] = {"", "X", "Y", "Z"};
                 TextOverlay = QString("Move %1: %2%3 m").arg(names[MoveAxis]).arg(delta >= 0.0f ? "+" : "").arg(delta, 0, 'f', 3);
-                NBPointer->TextBoxoutdated=1;
             }
             updateGL();
         }
@@ -2540,7 +2276,6 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
 
             }
             updateGL();
-            NBPointer->TextBoxoutdated=1;
         }
         else if(MovingNodes==3)
         {
@@ -2563,7 +2298,6 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
 
             }
             updateGL();
-            NBPointer->TextBoxoutdated=1;
         }
         else if(MovingNodes>0)
         {
@@ -2604,7 +2338,6 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
                 NBPointer->Editing3D_CalculateSelectionCenter();
                 updateGL();
             }
-            NBPointer->TextBoxoutdated=1;
         }
         else if(ScalingNodes>0)
         {
@@ -2649,7 +2382,6 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
                 }
                 updateGL();
             }
-            NBPointer->TextBoxoutdated=1;
         }
         else if(RotatingNodes>0)
         {
@@ -2773,7 +2505,6 @@ void GLWidget::mouseMoveEvent(QMouseEvent *event)
 
             }
             updateGL();
-            NBPointer->TextBoxoutdated=1;
         }
         else if(RectSelect > 0)
         {
@@ -3041,32 +2772,6 @@ void GLWidget::MovingNodes_CalculateMove(QMouseEvent *event)
 void GLWidget::setNBPointer(NodeBeam* NBPointer1)
 {
     NBPointer = NBPointer1;
-}
-
-/* Draw hubwheel or wheel */
-void GLWidget::DrawWheel(float radius, float width, int rays)
-{
-    float step = (2.0f*pii)/rays;
-    glPushMatrix();
-    glRotatef(90, 0, 0, 1);
-    glDisable(GL_LIGHTING);
-    glBegin(GL_LINES);
-
-    glColor3f(1.0, 1.0, 0.0);
-    for (int i = 0; i < rays; i++)
-    {
-        glVertex3d(width, (radius*qSin(i*step)),radius*(qCos(i*step)));
-        glVertex3d(width, (radius*qSin((i+1)*step)),radius*(qCos((i+1)*step)));
-
-        glVertex3d(0, (radius*qSin(i*step)),(radius*qCos(i*step)));
-        glVertex3d(0, (radius*qSin((i+1)*step)),(radius*qCos((i+1)*step)));
-
-        glVertex3d(width, (radius*qSin(i*step)),(radius*qCos(i*step)));
-        glVertex3d(0, (radius*qSin(i*step)),(radius*qCos(i*step)));
-    }
-    glEnd();
-    glEnable(GL_LIGHTING);
-    glPopMatrix();
 }
 
 /* Axis look like Creo: normal, under the mouse (lit up lightly) or being
@@ -4264,57 +3969,6 @@ bool GLWidget::AxisParamAt(const QPoint &pos, int axis, float &param)
     if(denom < 1e-4f) return false;
     param = (b*e - c*d)/denom;
     return true;
-}
-
-void GLWidget::LoadDae()
-{
-
-}
-
-bool GLWidget::AddingJbeam_Enable(QString keyword)
-{
-    bool ok=0;
-    for(int i=0;i<NBPointer->ListTypes.size();i++)
-    {
-        if(NBPointer->ListTypes.at(i).keyword == keyword)
-        {
-            if(NBPointer->ListTypes.at(i).nodeamount>0)
-            {
-                AddingJbeam_id = i;
-                AddingJbeam = 0;
-                NodePicking = 1;
-                TextOverlay = NBPointer->ListTypes.at(i).nodenames.at(0);
-                ok=1;
-            }
-        }
-    }
-    if(!ok)
-    {
-        AddingJbeam = 0;
-
-        return false;
-    }
-    else return true;
-}
-
-void GLWidget::AddingJbeam_Disable()
-{
-    AddingJbeam = -1;
-    NodePicking = 0;
-    BeamSuggestion = 0;
-    TextOverlay.clear();
-}
-
-void GLWidget::EnableNodePicker()
-{
-    NodePicking = 1;
-    PrintPickedNodeName = 1;
-}
-
-void GLWidget::DisableNodePicker()
-{
-    NodePicking = 0;
-    PrintPickedNodeName = 0;
 }
 
 /* Reference model loading, create buffer object and vertex array object */

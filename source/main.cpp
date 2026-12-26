@@ -31,9 +31,9 @@ int main(int argc, char *argv[])
     w.show();
     splash.finish(&w);
 
-    if(argc>1)
+    if(a.arguments().size() > 1)
     {
-        w.OpenJBEAM_cmdargument(QString::fromLatin1(argv[1]));
+        w.OpenAnyFile(a.arguments().at(1));
     }
 
     return a.exec();

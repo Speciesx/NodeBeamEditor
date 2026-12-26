@@ -31,9 +31,7 @@
 #include <QDialog>
 
 #include "NodeBeam.h"
-#include "beamdefaultsdialog.h"
 #include "settings.h"
-#include "jbeamtextbox.h"
 
 namespace Ui {
 class MainWindow;
@@ -55,13 +53,12 @@ public:
 //    NodeBeam *ActiveNodeBeams;
     settings * AppSettings;
     QLabel * StatusBar_info;
-    QLabel * StatusBar_mode;
     QLabel * StatusBar_nodecount;
     QLabel * StatusBar_beamcount;
 
-    bool *TexboxOutdated;
-
-    void OpenJBEAM_cmdargument(QString fileName);
+    /* Vehicle, project or OBJ file by its name (dropped file, command line) */
+    static bool CanOpen(const QString &fileName);
+    void OpenAnyFile(const QString &fileName);
 
 public slots:
     void MainNodeBeamUpdated();
@@ -74,20 +71,7 @@ public slots:
     void PointerSelectClicked();
     QStringList RoRFileFilters(bool open);
     void ShowContextMenu_Beams(const QPoint &position);
-    void JBEAM_AddNode();
-    void JBEAM_AddBeam();
-    void JBEAM_AddArrayItem(int ListType_id);
-    int JBEAM_AddComment(int CursorPos, QString Comment);
-    void JBEAM_UpdateSelectedNodes();
-    void JBEAM_UpdateAllNodes();
-    void JBEAM_Update();
     void AdjustBlueprint(int WidgetID);
-    void LUA_message(QString msg);
-    void PrintNodePicked(int node_id);
-    void LUA_JBEAM_Get(); //Returns jbeam textbox contents
-    void LUA_JBEAM_Set(QString text);
-    void htmlinputdialog(QString html);
-
     void nodeCountChanged(int count);
     void beamCountChanged(int count);
 
@@ -110,23 +94,18 @@ private slots:
     void on_treeWidget_itemExpanded(QTreeWidgetItem *item);
     void on_treeWidget_2_itemCollapsed(QTreeWidgetItem *item);
     void on_treeWidget_2_itemExpanded(QTreeWidgetItem *item);
-    void on_actionExport_to_BeamNG_triggered();
     void on_treeWidget_2_itemSelectionChanged();
     void on_spinBox_valueChanged(int arg1);
     void on_pushButton_16_clicked();
-    void on_comboBox_currentIndexChanged(int index);
     void on_comboBox_2_currentIndexChanged(int index);
     void on_pushButton_20_clicked();
     void on_pushButton_21_hidebeams_clicked();
-    void on_actionImport_BeamNG_triggered();
     void on_actionImport_OBJ_triggered();
     void ImportOBJ(const QString &fileName);
     void on_actionImport_Rigs_of_Rods_triggered();
-    void on_pushButton_3_clicked();
     void on_actionExit_triggered();
 
 
-    void on_pushButton_21_clicked();
     void on_actionExport_to_Rigs_of_Rods_triggered();
     void on_actionSave_As_triggered();
     void on_pushButton_14_clicked();
@@ -137,16 +116,12 @@ private slots:
     void on_toolButton_7_clicked();
     void on_toolButton_6_clicked();
     void on_toolButton_5_clicked();
-    void on_pushButton_17_clicked();
     void on_toolButton_8_clicked();
     void on_toolButton_9_clicked();
-    void on_toolButton_11_clicked();
-    void on_toolButton_12_clicked();
     void on_toolButton_13_clicked();
     void on_checkBox_clicked();
     void on_toolButton_10_clicked();
     void on_toolButton_14_clicked();
-    void on_lineEdit_editingFinished();
     void on_lineEdit_textChanged(const QString &arg1);
 
     void keyPressEvent(QKeyEvent * eventti);
@@ -156,19 +131,7 @@ private slots:
 
     void on_comboBox_3_views_activated(int index);
 
-    void on_checkBox_2_clicked();
-
-    void on_toolButton_17_clicked();
-
-    void on_toolButton_18_clicked();
-
     void on_actionSettings_triggered();
-
-    void on_toolButton_19_clicked();
-
-    void on_horizontalSlider_sliderMoved(int position);
-
-    void on_toolButton_20_clicked();
 
     void on_actionAbout_triggered();
 
@@ -188,59 +151,21 @@ private slots:
 
     void on_toolButton_25_clicked();
 
-    void on_toolButton_27_clicked();
-
     void on_actionRigs_of_Rods_Wiki_triggered();
-
-    void on_actionBeamNG_Wiki_triggered();
-
-    void on_actionRun_triggered();
-
-    void on_pushButton_SetNodeCursor_clicked();
-
-    void on_pushButton_SetBeamCursor_clicked();
 
     void on_toolButton_29_clicked();
 
     void on_toolButton_28_clicked();
 
-    void on_actionRun_again_triggered();
-
-    void on_actionReload_triggered();
-
-    void on_actionSave_triggered();
-
-    void on_listWidget_2_itemActivated(QListWidgetItem *item);
-
-    void on_toolButton_30_clicked();
-
-    void on_listWidget_2_currentItemChanged(QListWidgetItem *current, QListWidgetItem *previous);
-
-    void on_toolButton_31_clicked();
-
     void on_toolButton_32_clicked();
 
     void on_toolButton_15_clicked();
 
-    void on_toolButton_33_clicked();
-
-    void on_toolButton_35_clicked();
-
     void on_actionImport_reference_model_from_OBJ_triggered();
-
-    void on_actionJBEAM_triggered();
 
     void on_actionNode_triggered();
 
-    void NewJbeamTextWidget(QString filename);
-
-    void on_actionNew_JBEAM_triggered();
-
-    void JBEAMtabwidget_tabchanged(int current_tab);
-
     void on_actionClose_triggered();
-
-    void on_toolButton_36_clicked();
 
 private:
     Ui::MainWindow *ui;
@@ -250,21 +175,11 @@ private:
     GLWidgetOrtho* glWidgetOViews[4];
 
     NodeBeam *CurrentNodeBeam;
-    BeamDefaultsDialog *BeamProperties;
-    BeamDefaultsDialog *HubWheelProperties;
     QTreeWidgetItem *item;
     QTreeWidgetItem *item2;
     QTabWidget *OpenGLViews;
     QStackedWidget *LeftStackWidget;
-    QTabWidget *JBEAMtabwidget;
-    QVector <JBEAM_TextBox*> JBEAMwidgets;
 
-    JBEAM_TextBox *JBEAMtextbox;
-
-    QElapsedTimer autosave;
-
-    void loadFile(const QString &fileName);
-    int CurrentBeamGroupi;
     int CurrentNodeGroupi;
 
     //Refresh OpenGL views
@@ -289,7 +204,7 @@ private:
     void BuildChecksTab();
     void GlowCheckItem(QTreeWidgetItem *item);
     QWidget *RoRDisplayTab = nullptr;
-    void UpdateRoRTabsVisible();
+    void UpdateVehicleTabs();
     QTreeWidget *RoRIssueTree = nullptr;
     QTextBrowser *RoRInfoView = nullptr;
     QString RoRInfoHtml;                    //overview shown at the end of the Vehicle tab
@@ -356,15 +271,14 @@ private:
     void ShowCheckDialog(QTreeWidgetItem *item);
     void SelectRoRNodes(const QStringList &names);
 
-    /* Undo / redo: snapshots of all JBEAM text widgets */
+    /* Undo / redo: states of the vehicle */
     void UndoCheckpoint();
     void UndoReset();
-    void UndoRestore(const QStringList &snapshot);
+    void UndoRestore(const NodeBeamState &snapshot);
     void Undo();
     void Redo();
-    QStringList UndoTakeSnapshot();
-    QVector<QStringList> UndoStack, RedoStack;
-    QStringList UndoCurrent;
+    QVector<NodeBeamState> UndoStack, RedoStack;
+    NodeBeamState UndoCurrent;
     bool UndoRestoring = false;
     QTimer *UndoTimer = nullptr;
     QAction *UndoAction = nullptr;
@@ -381,11 +295,7 @@ private:
     void ButtsUp(int buttoni);
     class QToolButton *PointerSelectButton = nullptr;
 
-    /* RoR mode: a RoR file is open, BeamNG-only parts are hidden */
-    bool RoRMode = false;
-    QLabel *RoRModeChip = nullptr;
-    QLabel *RoRBeamLegend = nullptr;       //Beams tab: meaning of the RoR beam options
-    void SetRoRMode(bool on);
+    void ShowVehiclePanels();              //tabs and panels for the vehicle that is open now
     /* Nodes and Beams in one tab "Structure": Select, Nodes, Beams, Transform, then the tool options */
     void BuildStructureTab();
 
@@ -460,9 +370,7 @@ private:
     int RecentMax() const;                     //Settings > General
     QTimer *AutosaveTimer = nullptr;
     void ApplyEditorPrefs();                   //after Settings: autosave timer, views
-    /* Structure tab, RoR mode: beam options and set_beam_defaults instead of
-       the BeamNG group / arguments / organize */
-    QList<QWidget*> BeamNGBeamTools, RoRBeamTools;
+    /* Structure tab: beam options and set_beam_defaults */
     QToolButton *RoRBeamChip[4] = {};
     QLabel *RoRBeamOptTitle = nullptr;
     class QDoubleSpinBox *RoRSupportLimit = nullptr;
@@ -491,14 +399,14 @@ private:
     QString RefMeshPath;                   //reference model (saved with the project)
     QAction *SaveProjectAction = nullptr;
     QMenu *RoRRecentMenu = nullptr;        //File > Open Rigs of Rods: Browse + last 5 vehicles
-    QString LastVehicleMode;
     int LastOrthoView = 0;                 //2D view clicked last (Align tools)
     class QGroupBox *AlignBox = nullptr;         //Nodes tab: align tools for the 2D views
     void BuildAlignPanel();
     void GridSizeChanged();
     void AlignNodes(const QString &op);
-    bool PreferRoR() const;                //Settings > General: Rigs of Rods
+    void CloseVehicle();                   //unload everything
     void OpenRoRFile(const QString &fileName, const QString *text = nullptr);
+    void TestInRoR();                      //File > Test in Rigs of Rods
     void BuildRoRRecentMenu();
     void SaveProject();
     bool SaveRoRProject(const QString &fileName);
@@ -515,30 +423,7 @@ private:
 
     QString AboutBox;
 
-    bool EditorMode; //BeamNG or RoR Axises in use
-
-    //Parse JBEAM TextEdit Box
-    void JBEAM_ParseTextEdit();
-
-    void JBEAM_AddFromTemp();
-    void JBEAM_DeleteNodes();
-    void JBEAM_DeleteBeams();
-
     QString EditorTitle;
-
-    //Path to active working JBEAM file
-    QString JBEAM_Filepath;
-
-    //File name of previously ran script
-    QString LastScript;
-
-    //Empty JBEAM text template
-    QString EmptyJbeamTextTemplate;
-
-    //Toolbox current index
-    int ListType_id;
-
-    void OpenJbeams(QStringList fileNames);
 };
 
 

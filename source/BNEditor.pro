@@ -41,17 +41,10 @@ SOURCES += main.cpp\
         mainwindow.cpp \
         glwidget.cpp \
         glwidgetOrtho.cpp \
-        newprojectdialog.cpp \
         inputdialog.cpp \
-        beamdefaultsdialog.cpp \
         settings.cpp \
         NodeBeam.cpp \
-        NodeBeam_LUA.cpp \
-        NodeBeam_JBEAM.cpp \
-        blueprints.cpp \
-        colladadae.cpp \
-    jbeamtextbox.cpp \
-    processbar.cpp
+        blueprints.cpp
 
 
 HEADERS  += mainwindow.h \
@@ -67,39 +60,21 @@ HEADERS  += mainwindow.h \
     EditorPrefs.h \
     glwidget.h \
     glwidgetOrtho.h \
-    newprojectdialog.h \
     inputdialog.h \
-    beamdefaultsdialog.h \
     settings.h \
     NodeBeam.h \
-    blueprints.h \
-    colladadae.h \
-    jbeamtextbox.h \
-    processbar.h
+    blueprints.h
 
 
 FORMS    += mainwindow.ui \
-    newprojectdialog.ui \
     inputdialog.ui \
-    beamdefaultsdialog.ui \
     settings.ui \
-    blueprints.ui \
-    processbar.ui
+    blueprints.ui
 
 RESOURCES += \
     icons.qrc
 
 RC_FILE = BNE.rc
 
-# Lua 5.2.3 wird direkt mitkompiliert (keine vorgebaute lua52-Bibliothek mehr noetig)
-INCLUDEPATH += $$PWD/lua
-DEPENDPATH += $$PWD/lua
-LUA_C = $$files($$PWD/lua/*.c)
-SOURCES += $$LUA_C
-DEFINES += LUA_COMPAT_ALL
-win32: DEFINES += _CRT_SECURE_NO_WARNINGS
 win32: LIBS += -lopengl32
-unix {
-    DEFINES += LUA_USE_LINUX
-    LIBS += -ldl -lGL
-}
+unix: LIBS += -lGL

@@ -72,7 +72,6 @@ public:
     bool RectSelect = false;
     float GridSize = 0;
     float Zcoordinate = 0;
-    bool ShowArrows = false;
 
     enum viewmodes {VIEW_TOP, VIEW_RIGHT, VIEW_LEFT, VIEW_BACK, VIEW_FRONT, VIEW_BOTTOM};
     int CurrentViewMode = 0;
@@ -94,12 +93,6 @@ public:
     QVector <float >backgroundcolor;
     QVector <float> gridcolor;
 
-    //Measuring distance
-    bool MeasuringDistance = false;
-    bool SetScaleByDistance = false;
-    QVector3D distance_1;
-    QVector3D distance_2;
-
     void resizeGL(int width, int height);
 
     //Very simple ui, menu open / close
@@ -119,8 +112,6 @@ signals:
     void SelectionUpdated();
     void CinecamRectSelected(int index); //rect select caught a cinecam
     void RectSelectionDone();            //rect select finished: all views show the new selection
-    void JBEAM_AddNodeO();
-    void JBEAM_UpdateO();
     void AdjustBlueprint(int WidgetID);
     void Picked2D(int node, int beam, int mode); //Select tool: mode 0 = replace, 1 = add, 2 = toggle
     void Activated(int WidgetID);                //clicked: the view the Align tools use
@@ -204,7 +195,6 @@ private:
 
     /*Arrows indicating the axises*/
     void DrawAxisArrows();
-    void DrawWheel(float radius, float width, int rays);
 
     /* Very simple UI - draw buttons */
     void DrawUI();

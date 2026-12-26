@@ -3,14 +3,10 @@
 #include <QApplication>
 #include <qmath.h>
 
-#include <qopengl.h>
 #include <QMatrix4x4>
 #include <QVector3D>
 #include <QQuaternion>
 #include <QFile>
-#include <QTime>
-#include <QElapsedTimer>
-#include <QXmlStreamWriter>
 
 #include "NodeBeam.h"
 #include "EditorPrefs.h"
@@ -26,14 +22,6 @@
 #include <QDirIterator>
 #include <QPair>
 
-#include <QJsonValue>
-#include <QJsonDocument>
-#include <QJsonArray>
-#include <QJsonObject>
-
-#include "LuaBridge/LuaBridge.h"
-#include "LuaBridge/RefCountedPtr.h"
-#include "LuaBridge/RefCountedObject.h"
 
 void Node::clear()
 {
@@ -48,40 +36,16 @@ void Node::CalcUID()
 void Beam::clear()
 {
     BeamGroupID = 0;
-    HasBeamDefs=0;
     draw = 0;
 }
 
 NodeBeam::NodeBeam(QObject *parent): QObject(parent)
 {
     VehicleName = "";
-    VehicleInGameName = "";
-    VehicleAuthors.resize(1);
-    VehicleAuthors[0] = "";
     green=0;
     blue=0;
-    ActiveNodeGroup=-1;
-    ActiveBeamGroup=-1;
-    TextBoxoutdated = 0;
-
-    DefaultPrefixCalculator=0;
-    LuaComment=0;
     TempNode.clear();
     TempBeam.clear();
-
-    /*
-    //Add hydros in list types
-    JBEAM_ListType ListType;
-    ListType.drawtype = ListType.BEAM;
-    ListType.keyword = "hydros";
-    ListType.nodeamount = 2;
-    ListType.nodenames.append(tr("Choose 1st hydro node"));
-    ListType.nodenames.append(tr("Choose 2nd hydro node"));
-    ListType.JBEAM_template = "\"%1\", \"%2\", 0.5";
-    ListType.JBEAM_tableheader = "[\"id1:\",\"id2:\"],";
-    ListTypes.append(ListType);*/
-
-    Load_ListTypes();
 }
 
 NodeBeam::~NodeBeam(void)
@@ -119,7 +83,6 @@ void NodeBeam::ImportNBFile(const QString &fileName, const QString *text)
     RoRExtra.Info.SourceText = SourceText;
     RoRExtra.Info.SourceUtf8 = utf8;
     RoRExtra.Info.WorkText = SourceText;
-    RoRExtra.Info.SourceEditorMode = EditorMode;
     ParseRoRText(SourceText, true);
 
     #ifndef QT_NO_CURSOR
@@ -257,13 +220,10 @@ void NodeBeam::SetRoRWorkLines(const QStringList &lines)
 void NodeBeam::ReparseRoRElements()
 {
     const RoRInfo keep = RoRExtra.Info;
-    const int mode = EditorMode;
-    EditorMode = keep.SourceEditorMode;
     RoRCab.clear();
     RoRExtra.clear();
     ParseRoRText(keep.WorkText, false);
     static_cast<RoRFileState&>(RoRExtra.Info) = keep;   //options, defaults, texts: nothing to list here
-    EditorMode = mode;
     if(RoRSelectedIndex >= RoRElementCount(RoRSelectedKind)) { RoRSelectedKind = RoRNone; RoRSelectedIndex = -1; }
     for(int i=SelectedCinecams.size()-1; i>=0; i--)
         if(SelectedCinecams.at(i) >= RoRExtra.Cinecams.size()) SelectedCinecams.remove(i);
@@ -915,22 +875,10 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
             {
                 TempNode.NodeName = fields.at(0);
                 TempNode.RoRNodeType = false;
-                const float x = fields.at(1).toFloat();
-                const float y = fields.at(2).toFloat();
-                const float z = fields.at(3).toFloat();
-                if(EditorMode == 1)
-                {
-                    //Rigs of Rods axises (set in the editor properties)
-                    TempNode.locY = x;
-                    TempNode.locZ = y;
-                    TempNode.locX = z;
-                }
-                else
-                {
-                    TempNode.locX = x;
-                    TempNode.locY = y;
-                    TempNode.locZ = z;
-                }
+                const QVector3D p = RoREditorPos(QVector3D(fields.at(1).toFloat(), fields.at(2).toFloat(), fields.at(3).toFloat()));
+                TempNode.locX = p.x();
+                TempNode.locY = p.y();
+                TempNode.locZ = p.z();
                 TempNode.Properties = (fields.size() >= 5) ? fields.mid(4).join(", ") : QString();
                 //Options and load weight, kept for the RoR checks and the center of gravity
                 RoRExtra.Info.NodeOrder.append(TempNode.NodeName);
@@ -949,8 +897,6 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
                 else if(loaded) RoRExtra.Info.LoadNodes.append(TempNode.NodeName);
                 AddNode();
             }
-            grid_index=0;
-
         }
     }
     else if(ParsingMode == 2)
@@ -964,6 +910,7 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
             BeamGroups[BeamGroups.size()-1].BeamGroupID = BeamGroups.size()-1;
             BeamGroups[BeamGroups.size()-1].BeamGroupName = line.right(line.length()-5);
             BeamGroups[BeamGroups.size()-1].draw=1;
+            TempBeam.BeamGroupID = BeamGroups.size()-1;   //the beams below belong to it
             qDebug()<<"New beam group added: " << BeamGroups[BeamGroups.size()-1].BeamGroupName << ", " << BeamGroups[BeamGroups.size()-1].BeamGroupID;
         }
         else
@@ -974,8 +921,6 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
             TempBeam.Node1Name = fields.at(0);
             TempBeam.Node2Name = fields.at(1);
             TempBeam.Properties = fields.mid(2).join(", ");
-            grid_index = 0;
-
             bool Node1Found = 0;
             bool Node2Found = 0;
             for(int luku=0; luku<Nodes.size(); luku++)
@@ -1000,7 +945,7 @@ void NodeBeam::ParseLine(QString line, int ParsingMode)
             TempBeam.draw = 1;
             TempBeam.RoRBlock = RoRParseBlock;
             TempBeam.RoRDetacher = RoRParseDetacher;
-            AddBeamT(1);
+            AddBeamT();
         }
     }
     if(ParsingMode==3)
@@ -1260,10 +1205,7 @@ void NodeBeam::ParseRoRInfo(const QString &line, int ParsingMode)
         if(f.size() >= 11)
         {
             RoRCinecam c;
-            float x = f.at(0).toFloat(), y = f.at(1).toFloat(), z = f.at(2).toFloat();
-            //Same axes as the nodes
-            if(EditorMode == 1) c.Position = QVector3D(z, x, y);
-            else c.Position = QVector3D(x, y, z);
+            c.Position = RoREditorPos(QVector3D(f.at(0).toFloat(), f.at(1).toFloat(), f.at(2).toFloat()));
             for(int i=0; i<8; i++) c.Node[i] = f.at(3+i);
             RoRExtra.Cinecams.append(c);
         }
@@ -2016,18 +1958,15 @@ bool NodeBeam::RoRGeneratedNodePos(const QString &name, const std::function<bool
     if(w.Rays <= 0) return false;
     QVector3D n0, n1;
     if(!pos(w.Node1, n0) || !pos(w.Node2, n1)) return false;
-    const bool rorAxes = (RoRExtra.Info.SourceEditorMode == 1);
-    auto toFile = [rorAxes](const QVector3D &p) { return rorAxes ? QVector3D(p.y(), p.z(), p.x()) : p; };
-    auto fromFile = [rorAxes](const QVector3D &f) { return rorAxes ? QVector3D(f.z(), f.x(), f.y()) : f; };
-    if(toFile(n0).z() > toFile(n1).z()) qSwap(n0, n1);
+    if(RoRFilePos(n0).z() > RoRFilePos(n1).z()) qSwap(n0, n1);
     QVector3D axis = n1 - n0;
     if(axis.lengthSquared() < 1e-12f) return false;
     axis.normalize();
-    const QVector3D fa = toFile(axis);
+    const QVector3D fa = RoRFilePos(axis);
     QVector3D perp = QVector3D::crossProduct(fa, QVector3D(1, 0, 0));
     if(perp.lengthSquared() < 1e-12f) perp = QVector3D::crossProduct(fa, QVector3D(0, 1, 0));
-    perp = fromFile(perp.normalized());
-    const QVector3D up = fromFile(QVector3D(0, 1, 0));
+    perp = RoREditorPos(perp.normalized());
+    const QVector3D up = RoREditorPos(QVector3D(0, 1, 0));
     const float step = 360.0f/(2.0f*w.Rays);
     const int ring = 2*w.Rays;
     float angle = 0.0f, radius = w.Radius;
@@ -2375,490 +2314,6 @@ bool NodeBeam::ImportWavefrontOBJ(const QString &fileName)
 }
 
 
-/* BeamNG import: parsing number values */
-void NodeBeam::ImportBeamNG_NumberValue(QString TempStr, int ParsingMode)
-{
-    /*
-    Parsing modes
-    nodes : 0
-
-    */
-    if(ParsingMode==0)
-    {
-        if(grid_index == 0)
-        {
-            qDebug()<< "Node locX: " << TempStr;
-            Nodes[(Nodes.size()-1)].locZ = TempStr.toFloat();
-            grid_index++;
-
-        }
-        else if(grid_index == 1)
-        {
-            qDebug()<< "Node locY: " << TempStr;
-            Nodes[(Nodes.size()-1)].locX = TempStr.toFloat();
-            grid_index++;
-        }
-        else if(grid_index == 2)
-        {
-            qDebug()<< "Node locZ: " << TempStr;
-            Nodes[(Nodes.size()-1)].locY = TempStr.toFloat();
-            grid_index=0;
-        }
-    }
-    else
-    {
-        qDebug()<< "Saving number value: " << TempStr;
-    }
-
-}
-
-void NodeBeam::ImportJSON(const QString &fileName)
-{
-    QFile file(fileName);
-    if (!file.open(QFile::ReadOnly | QFile::Text))
-    {
-        // fail
-    }
-
-    QTextStream in(&file);
-    #ifndef QT_NO_CURSOR
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-    #endif
-
-    QString CurrentLine;
-    QString TempStr;
-
-
-    while(!in.atEnd())
-    {
-        CurrentLine = in.readLine();
-        for(int i=0; i<CurrentLine.length(); i++)
-        {
-            if(CurrentLine[i]== '{')
-            {
-                //new object
-            }
-            else if(CurrentLine[i]== '}')
-            {
-                //close object
-            }
-            else if(CurrentLine[i]== '"')
-            {
-                //string
-            }
-            else if(CurrentLine[i]== '[')
-            {
-                //array begin
-            }
-            else if(CurrentLine[i]== ']')
-            {
-                //array end
-            }
-            else if(CurrentLine[i]== '/')
-            {
-                //comment
-            }
-            else if(CurrentLine[i]== ',')
-            {
-                //comma
-            }
-            else if(CurrentLine[i]== ':')
-            {
-                //separator in object
-            }
-            else
-            {
-
-            }
-        }
-    }
-
-    #ifndef QT_NO_CURSOR
-        QApplication::restoreOverrideCursor();
-    #endif
-    file.close();
-
-}
-
-/* BeamNG import */
-void NodeBeam::ImportBeamNG(const QString &fileName)
-{
-    QFile file(fileName);
-    if (!file.open(QFile::ReadOnly | QFile::Text)) {
-    // file open failed
-    }
-
-    QTextStream in(&file);
-
-    #ifndef QT_NO_CURSOR
-        QApplication::setOverrideCursor(Qt::WaitCursor);
-    #endif
-
-    QString CurrentLine;
-    QString TempStr;
-
-    int ParsingLevel=0;
-    QVector <bool> KeywordContent;
-    KeywordContent.resize(10);
-    bool ParsingList = 0;
-    int ListLevel = 0;
-    bool ParsingNodes=0;
-    bool ParsingBeams=0;
-    bool SaveValue=0;
-    bool ValueSaved=0;
-    bool SaveNumberValue=0;
-
-    bool ParsingNodeGroup=0;
-    int ListBeginSkip = 0;
-    int CommentCheck = 0;
-
-    while(!in.atEnd())
-    {
-        CommentCheck = 0;
-        CurrentLine = in.readLine();
-        qDebug()<<CurrentLine;
-            for(int i=0; i<CurrentLine.length(); i++)
-            {
-                if(SaveValue==1)
-                {
-                    if(CurrentLine[i]=='"')
-                    {
-                        SaveValue=0;
-                        //save value
-                        if(KeywordContent[ParsingLevel-1]==0)
-                        {
-                            qDebug()<<"Saving keyword: " << TempStr;
-                            if(QString::compare(TempStr,"nodes",Qt::CaseInsensitive) == 0)
-                            {
-                                ParsingNodes=1;
-                                ParsingBeams=0;
-                                qDebug()<< "Parsing Nodes" << TempStr;
-                                TempStr="";
-                                ListBeginSkip=0;
-                                grid_index=0;
-                            }
-                            else if(QString::compare(TempStr,"beams",Qt::CaseInsensitive) == 0)
-                            {
-                                ParsingNodes=0;
-                                ParsingBeams=1;
-                                qDebug()<<"Parsing Beams" << TempStr;
-                                TempStr="";
-                                ListBeginSkip=0;
-                                grid_index=0;
-                            }
-                            else if(QString::compare(TempStr,"group",Qt::CaseInsensitive) == 0)
-                            {
-                                if(ParsingNodes)
-                                {
-                                    ParsingNodeGroup=1;
-                                    qDebug()<<"Parsing Node Group" << TempStr;
-                                    TempStr="";
-                                    grid_index=0;
-                                }
-                            }
-//                            else if()
-//                            {
-//                                if(ParsingBeams)
-//                                {
-//                                    ParsingBeamGroup=1;
-//                                    qDebug()<<"Parsing Beam DeformGroup" << TempStr;
-//                                    TempStr="";
-//                                    grid_index=0;
-//                                }
-//                            }
-                            else
-                            {
-                                if(ParsingLevel == 2)
-                                {
-                                    ParsingNodes=0;
-                                    ParsingBeams=0;
-                                }
-                            }
-
-                            TempStr="";
-                        }
-                        else
-                        {
-                            ValueSaved=1;
-
-                            if(ParsingNodes)
-                            {
-                                if(ListLevel == 2)
-                                {
-                                    if(ListBeginSkip == 4)
-                                    {
-                                        qDebug()<<"Saving nodename: " << TempStr;
-
-                                        Nodes.resize(Nodes.size()+1);
-                                        Nodes[(Nodes.size()-1)].GlobalID = (Nodes.size()-1);
-                                        Nodes[(Nodes.size()-1)].NodeName = TempStr;
-
-                                        //If node group exists, add in that
-                                        if(NodeGroups.size() > 0)
-                                        {
-                                            Nodes[(Nodes.size()-1)].GroupID = NodeGroups.size()-1;
-                                            NodeGroups[NodeGroups.size()-1].NodeAmount++;
-                                            //qDebug()<<"Adding node to group :" << Nodes[(Nodes.size()-1)].GroupID << "Nodes in group: "<< NodeGroups[NodeGroups.size()-1].NodeAmount;
-                                        }
-                                        //else create empty group.
-                                        else
-                                        {
-                                            qDebug()<<"Creating 1.st node group.";
-                                            NodeGroups.resize(NodeGroups.size()+1);
-                                            NodeGroups[NodeGroups.size()-1].NodeGroupName = "Node Group 1.";
-                                            NodeGroups[NodeGroups.size()-1].NodeGroupID = 0;
-                                            Nodes[(Nodes.size()-1)].GroupID = 0;
-                                            NodeGroups[NodeGroups.size()-1].draw=1;
-                                            NodeGroups[NodeGroups.size()-1].NodeAmount++;
-                                        }
-
-                                        //Setting node color for 3D picking feature
-                                        Nodes[(Nodes.size()-1)].green=green;
-                                        Nodes[(Nodes.size()-1)].blue=blue;
-
-                                        if(green<255) green++;
-                                        else
-                                        {
-                                            green=0;
-                                            blue++;
-                                        }
-
-
-                                    }
-                                    else
-                                    {
-                                        //Have to skip 4 text values before the list begins
-                                        //in nodes section
-                                        ListBeginSkip++;
-                                    }
-                                }
-                                if(ParsingNodeGroup && ParsingLevel==3)
-                                {
-                                    qDebug()<<"Name of new group: " << TempStr;
-                                    NodeGroups.resize(NodeGroups.size()+1);
-                                    NodeGroups[NodeGroups.size()-1].NodeGroupID = NodeGroups.size()-1;
-                                    NodeGroups[NodeGroups.size()-1].NodeGroupName = TempStr;
-                                    NodeGroups[NodeGroups.size()-1].draw=1;
-                                    qDebug()<<"New node group added: " << NodeGroups[NodeGroups.size()-1].NodeGroupName << ", " << NodeGroups[NodeGroups.size()-1].NodeGroupID;
-                                    ParsingNodeGroup=0;
-                                }
-                            }
-                            else if(ParsingBeams)
-                            {
-                                if(ListLevel == 2)
-                                {
-                                    if(ListBeginSkip == 2)
-                                    {
-                                        if(grid_index==0)
-                                        {
-                                            qDebug()<<"Saving beam 1: " << TempStr;
-
-                                            Beams.resize(Beams.size()+1);
-                                            Beams[Beams.size()-1].Node1Name = TempStr;
-
-                                            //If beam group exists, add in that
-                                            if(BeamGroups.size() > 0)
-                                            {
-                                                Beams[(Beams.size()-1)].BeamGroupID = BeamGroups.size()-1;
-                                                BeamGroups[BeamGroups.size()-1].BeamAmount++;
-                                                qDebug()<<"Adding beam to group :" << Beams[(Beams.size()-1)].BeamGroupID << "Beams in group: "<< BeamGroups[BeamGroups.size()-1].BeamAmount;
-                                            }
-                                            //else create empty group.
-                                            else
-                                            {
-                                                qDebug()<<"Creating 1.st beam group.";
-                                                BeamGroups.resize(BeamGroups.size()+1);
-                                                BeamGroups[BeamGroups.size()-1].BeamGroupName = "Beam Group 1.";
-                                                BeamGroups[BeamGroups.size()-1].BeamGroupID = 0;
-                                                Beams[(Beams.size()-1)].BeamGroupID = 0;
-                                                BeamGroups[BeamGroups.size()-1].draw=1;
-                                                BeamGroups[BeamGroups.size()-1].BeamAmount++;
-                                            }
-
-
-                                            grid_index++;
-                                        }
-                                        else if(grid_index==1)
-                                        {
-                                            qDebug()<<"Saving beam 2: " << TempStr;
-                                            Beams[Beams.size()-1].Node2Name = TempStr;
-                                            grid_index=0;
-
-                                            for(int luku=0; luku<Nodes.size(); luku++)
-                                            {
-                                                if(Nodes[luku].NodeName == Beams[Beams.size()-1].Node1Name)
-                                                {
-                                                    Beams[Beams.size()-1].Node1GlobalID = Nodes[luku].GlobalID;
-                                                }
-                                                if(Nodes[luku].NodeName == Beams[Beams.size()-1].Node2Name)
-                                                {
-                                                    Beams[Beams.size()-1].Node2GlobalID = Nodes[luku].GlobalID;
-                                                }
-                                            }
-
-                                        }
-                                    }
-                                    else ListBeginSkip++;
-                                }
-                            }
-                            else
-                            {
-                                qDebug()<<"Saving textvalue: " << TempStr;
-                            }
-                        }
-                    }
-                    else
-                    {
-                        TempStr.append(CurrentLine[i]);
-                        //
-                    }
-                }
-                else
-                {
-                    if(CurrentLine[i] == '{')
-                    {
-                        ParsingLevel++;
-                        KeywordContent[ParsingLevel-1]=0;
-                        qDebug()<<"Parsing level ++" << ParsingLevel;
-                    }
-                    else if(CurrentLine[i] == '}')
-                    {
-                        ParsingLevel=ParsingLevel-1;
-                        if(ParsingLevel!=0) KeywordContent[ParsingLevel]=0;
-                        qDebug()<<"Parsing level --" << ParsingLevel;
-                    }
-                    else if(CurrentLine[i]=='"')
-                    {
-                        SaveValue=1;
-                        SaveNumberValue=0;
-                        TempStr="";
-                    }
-                    else if(CurrentLine[i] == ':')
-                    {
-                        KeywordContent[ParsingLevel-1] = 1;
-                        SaveNumberValue=1;
-                        //qDebug()<<"Content";
-                    }
-                    else if((CurrentLine[i] == ',') && (ParsingList == 0))
-                    {
-                        KeywordContent[ParsingLevel-1] = 0;
-                        //qDebug()<<"Keyword";
-                        //Next value . . .
-
-                        if(ValueSaved==0)
-                        {
-                            //Dot comes and text has not been saved means
-                            //the value is a number and must be saved now.
-                            qDebug()<< "Saving number value: " << TempStr;
-                            SaveNumberValue=0;
-                        }
-                        ValueSaved=1;
-                    }
-                    else if((CurrentLine[i] == ',') && (ParsingList == 1))
-                    {
-                        if(ValueSaved==0)
-                        {
-                            if(ListLevel== 2)
-                            {
-                                if(ParsingNodes) ImportBeamNG_NumberValue(TempStr, 0);
-                            }
-                            TempStr="";
-                        }
-                        ValueSaved=1;
-                        SaveNumberValue=1;
-                        TempStr="";
-                    }
-                    else if((CurrentLine[i] == '/') && (ParsingList == 1))
-                    {
-                        if(CommentCheck>0)
-                        {
-                            QString subString = CurrentLine.mid((i+1),5);
-                            // if a comment inside list has 5 first letters: "BNEG:", make a new group.
-                            if(subString == "BNEG:")
-                            {
-                                QString BNGroupName = CurrentLine.mid((i+6),(CurrentLine.length()-(i+5)));
-                                qDebug()<< "Make a group";
-                                if(ParsingNodes)
-                                {
-                                    NodeGroups.resize(NodeGroups.size()+1);
-                                    NodeGroups[NodeGroups.size()-1].NodeGroupName = BNGroupName;
-                                    NodeGroups[NodeGroups.size()-1].NodeGroupID = NodeGroups.size()-1;
-                                    NodeGroups[NodeGroups.size()-1].draw=1;
-                                    NodeGroups[NodeGroups.size()-1].NodeAmount=0;
-                                }
-                                else if(ParsingBeams)
-                                {
-                                    BeamGroups.resize(BeamGroups.size()+1);
-                                    BeamGroups[BeamGroups.size()-1].BeamGroupName = BNGroupName;
-                                    BeamGroups[BeamGroups.size()-1].BeamGroupID = BeamGroups.size()-1;
-                                    BeamGroups[BeamGroups.size()-1].draw=1;
-                                }
-                            }
-
-                        }
-                        CommentCheck++;
-                    }
-                    else if(CurrentLine[i] == '[')
-                    {
-                        if(ParsingList == 0)
-                        {
-                            //List begins
-                            ParsingList = 1;
-                            ListLevel++;
-                            qDebug()<<"List begins" << ListLevel;
-                            SaveNumberValue=0;
-                        }
-                        else{
-                            ListLevel++;
-                            qDebug()<<"List level++" << ListLevel;
-                        }
-
-                        SaveNumberValue = 1;
-                        TempStr="";
-
-                    }
-                    else if(CurrentLine[i] == ']')
-                    {
-                        ListLevel=ListLevel-1;
-                        if(ListLevel==0)
-                        {
-                            ParsingList=0;
-                            KeywordContent[ParsingLevel-1]=0;
-                        }
-                        if(ValueSaved==0)
-                        {
-                            if(ListLevel== 1)
-                            {
-                                if(ParsingNodes) ImportBeamNG_NumberValue(TempStr, 0);
-                            }
-                            TempStr="";
-                        }
-                        ValueSaved=1;
-                        qDebug()<<"ListLevel --" << ListLevel;
-
-                    }
-                    else if(CurrentLine[i] == ' ');
-                    else
-                    {
-                        if(SaveNumberValue == 1)
-                        {
-                            TempStr.append(CurrentLine[i]);
-                            ValueSaved=0;
-                        }
-
-                    }
-
-                }
-            }
-    }
-
-    #ifndef QT_NO_CURSOR
-        QApplication::restoreOverrideCursor();
-    #endif
-    file.close();
-
-}
-
 /* Write a whole file. The old one stays as it is until everything is written;
    false and the reason in why, if that is not possible. */
 bool NodeBeam::WriteFile(const QString &fileName, const QByteArray &data, QString &why)
@@ -2886,7 +2341,6 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
         summary = "No Rigs of Rods file is open.";
         return false;
     }
-    const bool rorAxes = (RoRExtra.Info.SourceEditorMode == 1);
     const QString eol = source.contains("\r\n") ? "\r\n" : "\n";
     QStringList lines = source.split('\n');
     for(int i=0; i<lines.size(); i++) if(lines[i].endsWith('\r')) lines[i].chop(1);
@@ -2899,7 +2353,7 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
     for(int i=0; i<Nodes.size(); i++) nodeIndex.insert(Nodes.at(i).NodeName, i);
     auto fileCoords = [&](const Node &n) -> QVector3D
     {
-        return rorAxes ? QVector3D(n.locY, n.locZ, n.locX) : QVector3D(n.locX, n.locY, n.locZ);
+        return RoRFilePos(QVector3D(n.locX, n.locY, n.locZ));
     };
     //explicit QString: with QT_USE_QSTRINGBUILDER the lambda would return a builder of dead temporaries
     auto beamKey = [](const QString &a, const QString &b) -> QString { return a < b ? a + "\n" + b : b + "\n" + a; };
@@ -2956,7 +2410,7 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
         const Node &n = Nodes.at(i);
         if(fileNodes.contains(n.NodeName)) continue;
         const QString why = RoRSyntax::NodeNameProblem(n.NodeName);
-        if(!why.isEmpty())   //e.g. from a script or the JBEAM text: RoR would misread every line that uses it
+        if(!why.isEmpty())   //e.g. in a file made by another program: RoR would misread every line that uses it
         {
             summary = QString("Node '%1' cannot be saved: %2. Please rename it.").arg(n.NodeName, why);
             return false;
@@ -3509,61 +2963,15 @@ bool NodeBeam::SaveRoRAs(const QString &fileName, QString &summary, QString *tex
     return true;
 }
 
-/* A new vehicle: only nodes and beams, with default globals and cameras */
-bool NodeBeam::ExportRoR(const QString &fileName, QString &why)
+/* EDITOR TOOLS */
+/* The selection keeps its nodes (beams) when others are put in or taken out before them */
+static void IndexInserted(QVector<int> &list, int at) { for(int &i : list) { if(i >= at) { i++; } } }
+static void IndexRemoved(QVector<int> &list, int at)
 {
-    QByteArray bytes;
-    QTextStream outStream(&bytes);
-
-    /* Title section */
-    outStream <<VehicleName << "\r\n\r\n";
-
-    /* Globals */
-    outStream <<"globals" << "\r\n";
-    outStream <<";dry mass, cargo mass, material\r\n";
-    outStream <<"0.0,  0.0,     tracks/semi\r\n\r\n";
-
-    /*Nodes export*/
-    //RoR counts the nodes in the file: hidden groups are left out, so every node gets its place there
-    QVector<int> place(Nodes.size(), -1);
-    int count = 0;
-    outStream <<"nodes\r\n";
-    int i3=0;
-    for(int i=0; i<NodeGroups.size();i++)
-    {
-        if(NodeGroups[i].draw) outStream << ";grp:"<< NodeGroups[i].NodeGroupName << "\r\n";
-        for(int i2=0; i2<NodeGroups[i].NodeAmount; i2++, i3++)
-        {
-            if(!NodeGroups[i].draw) { continue; }
-            place[i3] = count;
-            outStream << count++ <<", "<< QString::number(Nodes[i3].locY,'f',6) <<", "<<QString::number(Nodes[i3].locZ,'f',6) <<", "<< QString::number(Nodes[i3].locX,'f',6) <<", l 50 \r\n";
-        }
-    }
-    outStream <<"\r\n";
-
-    /*Beams export*/
-
-    outStream <<"beams\r\n";
-
-    i3=0;
-    for(int i=0; i<BeamGroups.size();i++)
-    {
-        if(BeamGroups[i].draw) outStream << ";grp:"<< BeamGroups[i].BeamGroupName << "\r\n";
-        for(int i2=0; i2<BeamGroups[i].BeamAmount; i2++, i3++)
-        {
-            const int n1 = place.value(Beams[i3].Node1GlobalID, -1), n2 = place.value(Beams[i3].Node2GlobalID, -1);
-            if(BeamGroups[i].draw && n1 >= 0 && n2 >= 0) outStream << n1 <<", "<< n2 <<", v\r\n";
-        }
-    }
-    if(count >= 3) outStream <<"\r\ncameras\r\n;center, back, left\r\n0,1,2\r\n";
-    if(count >= 8) outStream <<"\r\ncinecam\r\n;  x,   y,   z, <---------8 bindings--------->, spring, damping\r\n0.66, 2.0, 1.8, 0, 1, 2, 3, 4, 5, 6, 7, 8000.0,   800.0\r\n";
-    outStream <<"\r\n";
-    outStream <<"end";
-    outStream.flush();
-    return WriteFile(fileName, bytes, why);
+    list.removeAll(at);
+    for(int &i : list) { if(i > at) { i--; } }
 }
 
-/* EDITOR TOOLS */
 /* Add node, input values as argument */
 int NodeBeam::AddNodeT(float locx, float locy, float locz, int NodeGroupID, QString NodeName)
 {
@@ -3604,6 +3012,7 @@ int NodeBeam::AddNode(int NodeGroupID)
     //If node group exists, add in that
     if(NodeGroups.size() > 0)
     {
+        NodeGroupID = qBound(0, NodeGroupID, NodeGroups.size() - 1);   //the group chosen in the last vehicle
         /* Calculating the node Global ID
         First go trough all node groups before this group
         and sum nodes from them */
@@ -3621,6 +3030,8 @@ int NodeBeam::AddNode(int NodeGroupID)
 
         /* Inserting the node from TempNode to Nodes vector */
         Nodes.insert(activenode, TempNode);
+        IndexInserted(SelectedNodes, activenode);
+        IndexInserted(SelectedNodes2, activenode);
 
         /* If the node was not last node of the vector,
         increment every node GlobalID after the new node */
@@ -3658,10 +3069,6 @@ int NodeBeam::AddNode(int NodeGroupID)
         blue++;
     }
 
-    //Add node to JBEAM node buffer
-    //To be written on JBEAM widget next time it is refreshed
-    JBEAM_temp.AddNode(TempNode);
-
     //RoR options of a node that is not in the file
     if(!TempNode.Properties.trimmed().isEmpty() && !RoRExtra.Info.SourceText.isEmpty() && !RoRExtra.Info.NodeOrder.contains(TempNode.NodeName))
         RoRExtra.Info.NodeOptions.insert(TempNode.NodeName, TempNode.Properties.trimmed());
@@ -3675,7 +3082,6 @@ int NodeBeam::AddNode(int NodeGroupID)
 void NodeBeam::DeleteNode(int NodeGlobalID)
 {
     qDebug()<< "Deleting node " << NodeGlobalID;
-    JBEAM_temp.DeleteNode(Nodes.at(NodeGlobalID));
 
     QVector<int> DeleteQueue;
     DeleteQueue.clear();
@@ -3715,15 +3121,11 @@ void NodeBeam::DeleteNode(int NodeGlobalID)
         }
     }
 
-    //Fix listypes
-    for(int i=0;i<ListTypes.size();i++)
-    {
-        ListTypes[i].NodeRemoved(NodeGlobalID);
-    }
-
     //Delete node
     NodeGroups[Nodes[NodeGlobalID].GroupID].NodeAmount--;
     Nodes.remove(NodeGlobalID);
+    IndexRemoved(SelectedNodes, NodeGlobalID);
+    IndexRemoved(SelectedNodes2, NodeGlobalID);
 
     for(int i=NodeGlobalID; i<Nodes.size(); i++)
     {
@@ -3734,28 +3136,26 @@ void NodeBeam::DeleteNode(int NodeGlobalID)
     emit nodeCountChanged(Nodes.size());
 }
 
-/* Add beam */
-void NodeBeam::AddBeam(int Node1ID, int Node2ID, int BeamGroup, bool jbeamAdd)
+/* Add beam to the last group */
+void NodeBeam::AddBeam(int Node1ID, int Node2ID)
 {
     TempBeam.Node1GlobalID = Node1ID;
     TempBeam.Node2GlobalID = Node2ID;
     TempBeam.Node1Name = Nodes[Node1ID].NodeName;
     TempBeam.Node2Name = Nodes[Node2ID].NodeName;
-    TempBeam.HasBeamDefs=0;
+    TempBeam.BeamGroupID = qMax(0, BeamGroups.size() - 1);
     TempBeam.draw=1;
     TempBeam.Properties.clear();          //a new beam: no options of the last beam read
     TempBeam.RoRBlock = -1;               //in the beam defaults chosen for new beams
     TempBeam.RoRDetacher = 0;
-    qDebug() << BeamGroup;
-
-    AddBeamT(jbeamAdd);
+    AddBeamT();
 }
 
-/* Add beam from TempBeam. Every beam that is not read from the JBEAM text
-   gets its RoR options (TempBeam.Properties) and beam defaults here. */
-void NodeBeam::AddBeamT(bool jbeamAdd)
+/* Add beam from TempBeam: the only place where a beam gets its RoR options
+   (TempBeam.Properties) and beam defaults */
+void NodeBeam::AddBeamT()
 {
-    if(jbeamAdd && !RoRExtra.Info.SourceText.isEmpty())
+    if(!RoRExtra.Info.SourceText.isEmpty())
     {
         RoRBeamAttr attr;
         attr.Props = TempBeam.Properties;
@@ -3777,6 +3177,7 @@ void NodeBeam::AddBeamT(bool jbeamAdd)
         }
 
         Beams.insert(BeamNumber,TempBeam);
+        IndexInserted(SelectedBeams, BeamNumber);
         BeamGroups[BeamGroup].BeamAmount++;
     }
     //else create empty group.
@@ -3791,7 +3192,6 @@ void NodeBeam::AddBeamT(bool jbeamAdd)
         Beams.insert(0,TempBeam);
     }
 
-    if(jbeamAdd) JBEAM_temp.AddBeam(TempBeam);
     emit beamCountChanged(Beams.size());
 }
 
@@ -3825,12 +3225,10 @@ void NodeBeam::DeleteBeam(int BeamIndex)
         if(list.isEmpty()) { RoRExtra.Info.BeamAttrs.remove(key); }
     }
 
-    //Remove from JBEAM
-    JBEAM_temp.DeleteBeam(Beams.at(BeamIndex));
-
     //Remove
     BeamGroups[Beams[BeamIndex].BeamGroupID].BeamAmount--;
     Beams.remove(BeamIndex);
+    IndexRemoved(SelectedBeams, BeamIndex);
     emit beamCountChanged(Beams.size());
 }
 
@@ -3839,9 +3237,7 @@ void NodeBeam::DeleteBeam(int BeamIndex)
 Beam NodeBeam::BeamCopy(int original, int node1, int node2)
 {
     Beam b;
-    b.BeamDefsID = Beams[original].BeamDefsID;
     b.BeamGroupID = Beams[original].BeamGroupID;
-    b.HasBeamDefs = Beams[original].HasBeamDefs;
     b.Node1GlobalID = node1;
     b.Node2GlobalID = node2;
     b.Node1Name = Nodes[node1].NodeName;
@@ -3856,7 +3252,8 @@ Beam NodeBeam::BeamCopy(int original, int node1, int node2)
 
 void NodeBeam::DuplicateNodes()
 {
-    QVector <int> Copied;
+    QVector <int> &Copied = SelectedNodes2;   //the copies; AddNode keeps both lists right
+    Copied.clear();
     int selected;
     for(int i=0; i<SelectedNodes.size(); i++)
     {
@@ -3869,12 +3266,9 @@ void NodeBeam::DuplicateNodes()
         TempNode.NodeName = NewNodeName(nameprefix);
         TempNode.Properties = RoRExtra.Info.SourceText.isEmpty() ? Nodes[selected].Properties : RoRNodeOptions(Nodes[selected].NodeName);
         TempNode.RoRNodeType = Nodes[selected].RoRNodeType;
-        Copied.append(AddNode(TempNode.GroupID));
+        const int copy = AddNode(TempNode.GroupID);
+        Copied.append(copy);
     }
-
-    //List of copied nodes
-    SelectedNodes2 = Copied;
-    TempBeamsL.clear();
     TempBeams.clear();
 
     for(int i=0; i<SelectedNodes.size(); i++)
@@ -3899,9 +3293,8 @@ void NodeBeam::DuplicateNodes()
     for(int i=0; i<TempBeams.size(); i++)
     {
         TempBeam = TempBeams[i];
-        AddBeamT(1);
+        AddBeamT();
     }
-    TempBeamsL.append(TempBeams);
 }
 
 void NodeBeam::ExtrudeNodes()
@@ -3914,16 +3307,11 @@ void NodeBeam::ExtrudeNodes()
 
         //Add beams between the extruded part and exsisting part
 
-        ActiveBeamGroup = BeamGroups.size()-1;
-        if(ActiveBeamGroup < 0) ActiveBeamGroup = NewBeamGroup("Extruded");
+        if(BeamGroups.isEmpty()) NewBeamGroup("Extruded");
         for(int i=0; i<SelectedNodes.size(); i++)
         {
-            AddBeam(SelectedNodes.at(i), SelectedNodes2.at(i), ActiveBeamGroup,1);
-            TempBeams.append(TempBeam); //Add beam in tempbeams, to append later in JBEAM text window
-
+            AddBeam(SelectedNodes.at(i), SelectedNodes2.at(i));
         }
-        TempBeamsL.append(TempBeams);
-        TempBeams.clear();
 
         for(int i=0; i<SelectedNodes.size(); i++)
         {
@@ -3935,9 +3323,7 @@ void NodeBeam::ExtrudeNodes()
                     {
                         if(Beams[i2].Node2GlobalID == SelectedNodes[i3])
                         {
-                            TempBeam.BeamDefsID = Beams[i2].BeamDefsID;
                             TempBeam.BeamGroupID = Beams[i2].BeamGroupID;
-                            TempBeam.HasBeamDefs = Beams[i2].HasBeamDefs;
                             TempBeam.Node1GlobalID = SelectedNodes[i];
                             TempBeam.Node2GlobalID = SelectedNodes2[i3];
                             TempBeam.Node1Name = Nodes[TempBeam.Node1GlobalID].NodeName;
@@ -3948,9 +3334,7 @@ void NodeBeam::ExtrudeNodes()
                             TempBeam.draw = 1;
                             TempBeams.append(TempBeam);
 
-                            TempBeam.BeamDefsID = Beams[i2].BeamDefsID;
                             TempBeam.BeamGroupID = Beams[i2].BeamGroupID;
-                            TempBeam.HasBeamDefs = Beams[i2].HasBeamDefs;
                             TempBeam.Node1GlobalID = SelectedNodes[i3];
                             TempBeam.Node2GlobalID = SelectedNodes2[i];
                             TempBeam.Node1Name = Nodes[TempBeam.Node1GlobalID].NodeName;
@@ -3970,310 +3354,15 @@ void NodeBeam::ExtrudeNodes()
         for(int i=0; i<TempBeams.size(); i++)
         {
             TempBeam = TempBeams[i];
-            AddBeamT(1);
+            AddBeamT();
         }
-        TempBeamsL.append(TempBeams);
     }
-
-}
-
-/* Open saved vehicle project */
-void NodeBeam::OpenProject(const QString &fileName)
-{
-    QFile file(fileName);
-    if (!file.open(QFile::ReadOnly | QFile::Text)) {
-//        QMessageBox::warning(this, tr("Application"),
-//                             tr("Cannot read file %1:\n%2.")
-//                             .arg(fileName)
-//                             .arg(file.errorString()));
-//        return;
-    }
-
-    //file.open(QFile::ReadOnly);
-
-    QXmlStreamReader StreamReader(&file);
-
-    while (!StreamReader.atEnd() && !StreamReader.hasError())
-    {
-
-        QXmlStreamReader::TokenType token = StreamReader.readNext();
-
-        if(token == QXmlStreamReader::StartDocument) {
-            continue;
-        }
-
-        /* If token is StartElement, we'll see if we can read it.*/
-        if(token == QXmlStreamReader::StartElement) {
-
-            if(StreamReader.name() == QLatin1String("nodes")) {
-                //Nodes.append(XML_nodes(StreamReader));
-                qDebug()<< "nodes section found";
-
-            }
-            else if(StreamReader.name() == QLatin1String("node")) {
-                qDebug() << "node found";
-                while(!(StreamReader.tokenType() == QXmlStreamReader::EndElement &&
-                           StreamReader.name() == QLatin1String("node"))) {
-                       if(StreamReader.tokenType() == QXmlStreamReader::StartElement)
-                       {
-                           if(StreamReader.name() == QLatin1String("NodeID")) {
-                               TempNode.GlobalID = StreamReader.readElementText().toInt();
-                           }
-                           if(StreamReader.name() == QLatin1String("name")) {
-                               TempNode.NodeName = StreamReader.readElementText();
-                           }
-                           if(StreamReader.name() == QLatin1String("locx")) {
-                               TempNode.locX = StreamReader.readElementText().toFloat();
-                           }
-                           if(StreamReader.name() == QLatin1String("locy")) {
-                               TempNode.locY = StreamReader.readElementText().toFloat();
-                           }
-                           if(StreamReader.name() == QLatin1String("locz")) {
-                               TempNode.locZ = StreamReader.readElementText().toFloat();
-                           }
-                           if(StreamReader.name() == QLatin1String("group")) {
-                               TempNode.GroupID = StreamReader.readElementText().toInt();
-                           }
-                           if(StreamReader.name() == QLatin1String("properties")) {
-                               TempNode.Properties = StreamReader.readElementText();
-                           }
-                           if(StreamReader.name() == QLatin1String("ror")) {
-                               TempNode.RoRNodeType = StreamReader.readElementText().toInt();
-                           }
-                       }
-                       /* ...and next... */
-                       StreamReader.readNext();
-                }
-                TempNode.green = green;
-                green++;
-
-                TempNode.blue = blue;
-                blue++;
-
-                Nodes.append(TempNode);
-                qDebug()<< Nodes.size();
-            }
-            else if(StreamReader.name() == QLatin1String("beams")) {
-                qDebug() << "beams found";
-            }
-            else if(StreamReader.name() == QLatin1String("beam")) {
-                qDebug() << "beam found";
-                while(!(StreamReader.tokenType() == QXmlStreamReader::EndElement &&
-                           StreamReader.name() == QLatin1String("beam"))) {
-                       if(StreamReader.tokenType() == QXmlStreamReader::StartElement)
-                       {
-                           if(StreamReader.name() == QLatin1String("beamdefsID")) {
-                               TempBeam.BeamDefsID = StreamReader.readElementText().toInt();
-                           }
-                           if(StreamReader.name() == QLatin1String("beamgroup")) {
-                               TempBeam.BeamGroupID = StreamReader.readElementText().toInt();
-                           }
-                           if(StreamReader.name() == QLatin1String("hasbeamdefs")) {
-                               TempBeam.HasBeamDefs = StreamReader.readElementText().toInt();
-                           }
-                           if(StreamReader.name() == QLatin1String("N1ID")) {
-                               TempBeam.Node1GlobalID = StreamReader.readElementText().toInt();
-                           }
-                           if(StreamReader.name() == QLatin1String("N1N")) {
-                               TempBeam.Node1Name = StreamReader.readElementText();
-                           }
-                           if(StreamReader.name() == QLatin1String("N2ID")) {
-                               TempBeam.Node2GlobalID = StreamReader.readElementText().toInt();
-                           }
-                           if(StreamReader.name() == QLatin1String("N2N")) {
-                               TempBeam.Node2Name = StreamReader.readElementText();
-                           }
-                           if(StreamReader.name() == QLatin1String("properties")) {
-                               TempBeam.Properties = StreamReader.readElementText();
-                           }
-                       }
-                       /* ...and next... */
-                       StreamReader.readNext();
-                }
-                Beams.append(TempBeam);
-                qDebug()<< Beams.size();
-            }
-            else if(StreamReader.name() == QLatin1String("node_group")) {
-                qDebug() << "node group found";
-                while(!(StreamReader.tokenType() == QXmlStreamReader::EndElement &&
-                           StreamReader.name() == QLatin1String("node_group"))) {
-                       if(StreamReader.tokenType() == QXmlStreamReader::StartElement)
-                       {
-                           if(StreamReader.name() == QLatin1String("draw")) {
-                               TempNodeGroup.draw = StreamReader.readElementText().toInt();
-                           }
-                           if(StreamReader.name() == QLatin1String("NodeAmount")) {
-                               TempNodeGroup.NodeAmount = StreamReader.readElementText().toInt();
-                           }
-                           if(StreamReader.name() == QLatin1String("GroupID")) {
-                               TempNodeGroup.NodeGroupID = StreamReader.readElementText().toInt();
-                           }
-                           if(StreamReader.name() == QLatin1String("GroupName")) {
-                               TempNodeGroup.NodeGroupName = StreamReader.readElementText();
-                           }
-                       }
-                       /* ...and next... */
-                       StreamReader.readNext();
-                }
-                NodeGroups.append(TempNodeGroup);
-                qDebug()<< NodeGroups.size();
-            }
-            else if(StreamReader.name() == QLatin1String("beam_group")) {
-                qDebug() << "beam group found";
-                while(!(StreamReader.tokenType() == QXmlStreamReader::EndElement &&
-                           StreamReader.name() == QLatin1String("beam_group"))) {
-                       if(StreamReader.tokenType() == QXmlStreamReader::StartElement)
-                       {
-                           if(StreamReader.name() == QLatin1String("BeamAmount")) {
-                               TempBeamGroup.BeamAmount = StreamReader.readElementText().toInt();
-                           }
-                           if(StreamReader.name() == QLatin1String("BeamGroupID")) {
-                               TempBeamGroup.BeamGroupID = StreamReader.readElementText().toInt();
-                           }
-                           if(StreamReader.name() == QLatin1String("GroupName")) {
-                               TempBeamGroup.BeamGroupName = StreamReader.readElementText();
-                           }
-                           if(StreamReader.name() == QLatin1String("draw")) {
-                               TempBeamGroup.draw = StreamReader.readElementText().toInt();
-                           }
-                       }
-                       /* ...and next... */
-                       StreamReader.readNext();
-                }
-                BeamGroups.append(TempBeamGroup);
-                qDebug()<< BeamGroups.size();
-            }
-            else if(StreamReader.name() == QLatin1String("beam_arguments")) {
-                qDebug() << "beam arguments found";
-                TempBeamDefaults.KeyValuePairs.clear();
-                while(!(StreamReader.tokenType() == QXmlStreamReader::EndElement &&
-                           StreamReader.name() == QLatin1String("beam_arguments"))) {
-                       if(StreamReader.tokenType() == QXmlStreamReader::StartElement)
-                       {
-                           if(StreamReader.name() == QLatin1String("ID")) {
-                               TempBeamDefaults.ID_BeamDefs = StreamReader.readElementText().toInt();
-                               qDebug() << "ID is " <<TempBeamDefaults.ID_BeamDefs;
-                           }
-                           if(StreamReader.name() == QLatin1String("name")) {
-                               TempBeamDefaults.Name = StreamReader.readElementText();
-                               qDebug() << "name is " << TempBeamDefaults.Name;
-                           }
-                           if(StreamReader.name() == QLatin1String("red")) {
-                               if(TempBeamDefaults.RGB_Color.size()<3) TempBeamDefaults.RGB_Color.resize(3);
-                               TempBeamDefaults.RGB_Color[0] = StreamReader.readElementText().toInt();
-                               qDebug() << "red: " << TempBeamDefaults.RGB_Color[0];
-                           }
-                           if(StreamReader.name() == QLatin1String("green")) {
-                               if(TempBeamDefaults.RGB_Color.size()<3) TempBeamDefaults.RGB_Color.resize(3);
-                               TempBeamDefaults.RGB_Color[1] = StreamReader.readElementText().toInt();
-                               qDebug() << "green " << TempBeamDefaults.RGB_Color[1];
-                           }
-                           if(StreamReader.name() == QLatin1String("blue")) {
-                               if(TempBeamDefaults.RGB_Color.size()<3) TempBeamDefaults.RGB_Color.resize(3);
-                               TempBeamDefaults.RGB_Color[2] = StreamReader.readElementText().toInt();
-                               qDebug() << "blue " << TempBeamDefaults.RGB_Color[2];
-                           }
-                           if(StreamReader.name() == QLatin1String("argument")) {
-                               int size = TempBeamDefaults.KeyValuePairs.size();
-                               TempBeamDefaults.KeyValuePairs.resize(size+1);
-
-                               while(!(StreamReader.tokenType() == QXmlStreamReader::EndElement &&
-                                          StreamReader.name() == QLatin1String("argument"))) {
-                                      if(StreamReader.tokenType() == QXmlStreamReader::StartElement)
-                                      {
-                                          if(StreamReader.name() == QLatin1String("name")) {
-                                              TempBeamDefaults.KeyValuePairs[size].name = StreamReader.readElementText();
-                                          }
-                                          if(StreamReader.name() == QLatin1String("value")) {
-                                              TempBeamDefaults.KeyValuePairs[size].value = StreamReader.readElementText();
-                                          }
-                                      }
-                                      /* ...and next... */
-                                      StreamReader.readNext();
-                               }
-                           }
-                       }
-                       /* ...and next... */
-                       StreamReader.readNext();
-                }
-                BeamDefaults.append(TempBeamDefaults);
-            }
-            else if(StreamReader.name() == QLatin1String("hubwheels")) {
-                            qDebug() << "hubwheels found";
-                            while(!(StreamReader.tokenType() == QXmlStreamReader::EndElement &&
-                                       StreamReader.name() == QLatin1String("hubwheels"))) {
-                                   if(StreamReader.tokenType() == QXmlStreamReader::StartElement)
-                                   {
-                                       if(StreamReader.name() == QLatin1String("N1ide")) {
-                                           TempHubwheel.node1id = StreamReader.readElementText().toInt();
-                                       }
-                                       else if(StreamReader.name() == QLatin1String("N2ide")) {
-                                           TempHubwheel.node2id = StreamReader.readElementText().toInt();
-                                       }
-                                       else if(StreamReader.name() == QLatin1String("NAide")) {
-                                           TempHubwheel.nodeArmid = StreamReader.readElementText().toInt();
-                                       }
-                                       else if(StreamReader.name() == QLatin1String("NSide")) {
-                                           TempHubwheel.nodeSid = StreamReader.readElementText().toInt();
-                                       }
-                                       else if(StreamReader.name() == QLatin1String("N1Name")) {
-                                           TempHubwheel.node1 = StreamReader.readElementText();
-                                       }
-                                       else if(StreamReader.name() == QLatin1String("N2Name")) {
-                                           TempHubwheel.node2 = StreamReader.readElementText();
-                                       }
-                                       else if(StreamReader.name() == QLatin1String("NAName")) {
-                                           TempHubwheel.nodeArm = StreamReader.readElementText();
-                                       }
-                                       else if(StreamReader.name() == QLatin1String("NSName")) {
-                                           TempHubwheel.nodeS = StreamReader.readElementText();
-                                       }
-                                       else if(StreamReader.name() == QLatin1String("HWName")) {
-                                           TempHubwheel.name = StreamReader.readElementText();
-                                       }
-                                       else if(StreamReader.name() == QLatin1String("HWgroup")) {
-                                           TempHubwheel.group = StreamReader.readElementText();
-                                       }
-                                   }
-                                   /* ...and next... */
-                                   StreamReader.readNext();
-                            }
-                            AddHubWheel();
-                        }
-            else if(StreamReader.name() == QLatin1String("activenode"))
-            {
-                ActiveNode = StreamReader.readElementText().toInt();
-            }
-            else if(StreamReader.name() == QLatin1String("activebeam"))
-            {
-                ActiveBeam = StreamReader.readElementText().toInt();
-            }
-            else if(StreamReader.name() == QLatin1String("VehicleName"))
-            {
-                VehicleName = StreamReader.readElementText();
-            }
-            else if(StreamReader.name() == QLatin1String("VehicleInGameName"))
-            {
-                VehicleInGameName = StreamReader.readElementText();
-            }
-
-        }
-        // do processing
-    }
-    if (StreamReader.hasError())
-    {
-        qDebug() << "error";
-        qDebug() << StreamReader.errorString();
-            // do error handling
-    }
-
-    file.close();
 
 }
 
 int NodeBeam::MoveToGroup(int NodeGlobalID, int GroupID)
 {
-    int nodeindex;
+    int nodeindex = NodeGlobalID + 1;   //already in the group: stays
     if(GroupID < Nodes[NodeGlobalID].GroupID)
     {
         TempNode.blue = Nodes[NodeGlobalID].blue;
@@ -4400,141 +3489,6 @@ int NodeBeam::MoveToGroup(int NodeGlobalID, int GroupID)
     return nodeindex-1;
 }
 
-/* Move beams to group */
-void NodeBeam::MoveToGroupBeam()
-{
-
-}
-
-/* Save current vehicle project */
-bool NodeBeam::SaveAs(const QString &fileName, QString &why)
-{
-    /* Try and open a file for output */
-    QString suffixi = fileName.right(9);
-    QString FileName1 = fileName;
-    if(QString::compare(suffixi,".beamproj",Qt::CaseInsensitive) != 0) FileName1.append(".beamproj");
-
-    QByteArray bytes;
-    QXmlStreamWriter StreamWriter(&bytes);
-    StreamWriter.setAutoFormattingIndent(3);
-    StreamWriter.setAutoFormatting(true);
-
-    StreamWriter.writeStartDocument();
-
-    StreamWriter.writeStartElement("BeamNG-Editor");
-
-    if(Nodes.size()>0)
-    {
-        StreamWriter.writeStartElement("nodes");
-        for(int i=0; i<Nodes.size(); i++)
-        {
-            StreamWriter.writeStartElement("node");
-            StreamWriter.writeTextElement("NodeID",QString::number(Nodes[i].GlobalID));
-            StreamWriter.writeTextElement("name",Nodes[i].NodeName);
-            StreamWriter.writeTextElement("locx",QString::number(Nodes[i].locX));
-            StreamWriter.writeTextElement("locy",QString::number(Nodes[i].locY));
-            StreamWriter.writeTextElement("locz",QString::number(Nodes[i].locZ));
-            StreamWriter.writeTextElement("group",QString::number(Nodes[i].GroupID));
-            StreamWriter.writeTextElement("properties",Nodes[i].Properties);
-            StreamWriter.writeTextElement("ror",QString::number(Nodes[i].RoRNodeType));
-            StreamWriter.writeEndElement();
-        }
-        StreamWriter.writeEndElement();
-
-        StreamWriter.writeStartElement("node_groups");
-
-        for(int i=0; i<NodeGroups.size(); i++)
-        {
-            StreamWriter.writeStartElement("node_group");
-            StreamWriter.writeTextElement("draw",QString::number(NodeGroups[i].draw));
-            StreamWriter.writeTextElement("NodeAmount",QString::number(NodeGroups[i].NodeAmount));
-            StreamWriter.writeTextElement("GroupID",QString::number(NodeGroups[i].NodeGroupID));
-            StreamWriter.writeTextElement("GroupName",NodeGroups[i].NodeGroupName);
-            StreamWriter.writeEndElement();
-        }
-
-        StreamWriter.writeEndElement();
-
-    }
-    if(Beams.size()>0)
-    {
-        StreamWriter.writeStartElement("beams");
-        for(int i=0; i<Beams.size(); i++)
-        {
-            StreamWriter.writeStartElement("beam");
-            StreamWriter.writeTextElement("beamdefsID",QString::number(Beams[i].BeamDefsID));
-            StreamWriter.writeTextElement("beamgroup",QString::number(Beams[i].BeamGroupID));
-            StreamWriter.writeTextElement("hasbeamdefs",QString::number(Beams[i].HasBeamDefs));
-            StreamWriter.writeTextElement("N1ID",QString::number(Beams[i].Node1GlobalID));
-            StreamWriter.writeTextElement("N1N",Beams[i].Node1Name);
-            StreamWriter.writeTextElement("N2ID",QString::number(Beams[i].Node2GlobalID));
-            StreamWriter.writeTextElement("N2N",Beams[i].Node2Name);
-            StreamWriter.writeTextElement("properties",Beams[i].Properties);
-            StreamWriter.writeEndElement();
-        }
-        StreamWriter.writeEndElement();
-
-        StreamWriter.writeStartElement("beam_groups");
-
-        for(int i=0; i<BeamGroups.size(); i++)
-        {
-            StreamWriter.writeStartElement("beam_group");
-            StreamWriter.writeTextElement("BeamAmount", QString::number(BeamGroups[i].BeamAmount));
-            StreamWriter.writeTextElement("BeamGroupID", QString::number(BeamGroups[i].BeamGroupID));
-            StreamWriter.writeTextElement("GroupName",BeamGroups[i].BeamGroupName);
-            StreamWriter.writeTextElement("draw", QString::number(BeamGroups[i].draw));
-            StreamWriter.writeEndElement();
-        }
-
-        StreamWriter.writeEndElement();
-
-    }
-
-    for(int i=0; i<BeamDefaults.size(); i++)
-    {
-        StreamWriter.writeStartElement("beam_arguments");
-        StreamWriter.writeTextElement("ID",QString::number(BeamDefaults[i].ID_BeamDefs));
-        StreamWriter.writeTextElement("name",BeamDefaults[i].Name);
-        StreamWriter.writeTextElement("red",QString::number(BeamDefaults[i].RGB_Color[0]));
-        StreamWriter.writeTextElement("green",QString::number(BeamDefaults[i].RGB_Color[1]));
-        StreamWriter.writeTextElement("blue",QString::number(BeamDefaults[i].RGB_Color[2]));
-        for(int i2=0; i2<BeamDefaults[i].KeyValuePairs.size();i2++)
-        {
-            StreamWriter.writeStartElement("argument");
-            StreamWriter.writeTextElement("name",BeamDefaults[i].KeyValuePairs[i2].name);
-            StreamWriter.writeTextElement("value",BeamDefaults[i].KeyValuePairs[i2].value);
-            StreamWriter.writeEndElement();
-        }
-        StreamWriter.writeEndElement();
-
-    }
-
-    for(int i=0; i<Hubwheels.size(); i++)
-    {
-    StreamWriter.writeStartElement("hubwheels");
-    StreamWriter.writeTextElement("N1ide",QString::number(Hubwheels[i].node1id));
-    StreamWriter.writeTextElement("N2ide",QString::number(Hubwheels[i].node2id));
-    StreamWriter.writeTextElement("NAide",QString::number(Hubwheels[i].nodeArmid));
-    StreamWriter.writeTextElement("NSide",QString::number(Hubwheels[i].nodeSid));
-    StreamWriter.writeTextElement("N1Name",Hubwheels[i].node1);
-    StreamWriter.writeTextElement("N2Name",Hubwheels[i].node2);
-    StreamWriter.writeTextElement("NAName",Hubwheels[i].nodeArm);
-    StreamWriter.writeTextElement("NSName",Hubwheels[i].nodeS);
-    StreamWriter.writeTextElement("HWName",Hubwheels[i].name);
-    StreamWriter.writeTextElement("HWgroup",Hubwheels[i].group);
-    StreamWriter.writeEndElement();
-    }
-
-    StreamWriter.writeTextElement("activenode", QString::number(ActiveNode));
-    StreamWriter.writeTextElement("activebeam", QString::number(ActiveBeam));
-    StreamWriter.writeTextElement("VehicleName", VehicleName);
-    StreamWriter.writeTextElement("VehicleInGameName", VehicleInGameName);
-
-    StreamWriter.writeEndElement();
-    StreamWriter.writeEndDocument();
-    return WriteFile(FileName1, bytes, why);
-}
-
 /* Select nodes by their location */
 //Selects all nodes inside the box that is between point 0 and 1
 void NodeBeam::SelectNodesLoc(float x0, float y0, float z0, float x1, float y1, float z1)
@@ -4638,230 +3592,6 @@ void NodeBeam::SelectNodes3D(QVector4D RectSel_1V, QVector4D RectSel_2V,
                 }
             }
         }
-    }
-}
-
-/*
-void NodeBeam::ReadJBeamTree(QString fileName)
-{
-    //JBeam jbeamtree("test3.jbeam");
-    JBeam jbeamtree(fileName);
-    jbeamtree.CurrPosReset();
-    jbeamtree.GoToNext();
-    bool ok=1;
-
-    //Loop trough every slot in the tree
-    while(ok)
-    {
-        ok = jbeamtree.GoToNextSlot();
-
-        // Finding content from the slot
-        qDebug()<< "  ";
-        qDebug() << "Slot is"<< jbeamtree.CurrentPos->key;
-
-        jbeamtree.SetStopPointHere();
-        while(jbeamtree.GoToNextUntilStop()!=4)
-        {
-            if(jbeamtree.CurrentPos->key == "nodes")
-            {
-                qDebug()<<"NODES FOUND!!!";
-                jbeamtree.SetStopPointHere_List();
-                while(jbeamtree.GoToNextUntilStop_List()!=4)
-                {
-                    if(jbeamtree.CurrentPos->contenttype==jbeamtree.LIST_CONTAINER)
-                    {
-                        jbeamtree.SetStopPointHere();
-                        int indexi=0;
-                        bool notfail = 0;
-                        while(jbeamtree.GoToNextUntilStop()!=4)
-                        {
-                            if(indexi==0) TempNode.NodeName = jbeamtree.CurrentPos->value;
-                            else if(indexi==1) TempNode.locX = jbeamtree.CurrentPos->value.toFloat(&notfail);
-                            else if(indexi==2) TempNode.locY = jbeamtree.CurrentPos->value.toFloat(&notfail);
-                            else if(indexi==3) TempNode.locZ = jbeamtree.CurrentPos->value.toFloat(&notfail);
-                            else if(indexi>3) qDebug()<< "argument is " << jbeamtree.CurrentPos->key << " : "<< jbeamtree.CurrentPos->value;
-                            indexi++;
-                        }
-                        if(notfail==1) AddNode();
-                    }
-                    else
-                    {
-                        qDebug()<< "argument is " << jbeamtree.CurrentPos->key << " : "<< jbeamtree.CurrentPos->value;
-                    }
-                }
-
-            }
-            else if(jbeamtree.CurrentPos->key == "beams")
-            {
-                qDebug()<<"BEAMS FOUND!!!";
-                NewBeamArguments();
-                bool Arguments=1;
-                jbeamtree.SetStopPointHere_List();
-                while(jbeamtree.GoToNextUntilStop_List()!=4)
-                {
-                    if(jbeamtree.CurrentPos->contenttype==jbeamtree.LIST_CONTAINER)
-                    {
-                        jbeamtree.SetStopPointHere();
-                        int indexi=0;
-                        while(jbeamtree.GoToNextUntilStop()!=4)
-                        {
-                            if(indexi==0)
-                            {
-                                TempBeam.Node1Name = jbeamtree.CurrentPos->value;
-                                TempBeam.Node1GlobalID = FindBeamNodeByName(jbeamtree.CurrentPos->value);
-                            }
-                            else if(indexi==1)
-                            {
-                                TempBeam.Node2Name = jbeamtree.CurrentPos->value;
-                                TempBeam.Node2GlobalID = FindBeamNodeByName(jbeamtree.CurrentPos->value);
-                            }
-                            else if(indexi>3) qDebug()<< "argument is " << jbeamtree.CurrentPos->key << " : "<< jbeamtree.CurrentPos->value;
-                            indexi++;
-                        }
-                        if(!((TempBeam.Node1GlobalID == 99999) && (TempBeam.Node2GlobalID == 99999)))
-                        {
-                            TempBeam.BeamDefsID = BeamDefaults[BeamDefaults.size()-1].ID_BeamDefs;
-                            TempBeam.HasBeamDefs=1;
-                            AddBeamT();
-                            Arguments=1;
-                        }
-                    }
-                    else
-                    {
-                        if(Arguments == 1)
-                        {
-                            NewBeamArgumentsFromPrevious();
-                            Arguments=0;
-                        }
-                        qDebug()<< "argument is " << jbeamtree.CurrentPos->key << " : "<< jbeamtree.CurrentPos->value;
-                        ModifyBeamArgument(jbeamtree.CurrentPos->key, jbeamtree.CurrentPos->value, BeamDefaults.size()-1);
-                    }
-                }
-            }
-
-        }
-    }
-
-}
-*/
-
-/* Write in specified SLOT in JBeamTree */
-/*
-void NodeBeam::WriteInJBeamTree(QString slotname)
-{
-    //First loading the editable jbeam
-    JBeam jbeamtree("test3.jbeam");
-    jbeamtree.CurrPosReset();
-    jbeamtree.GoToNext();
-    bool ok=1;
-
-    //Find the correct slot
-    while(ok)
-    {
-        ok = jbeamtree.GoToNextSlot();
-
-        // Finding content from the slot
-        qDebug()<< "  ";
-        qDebug() << "Slot is"<< jbeamtree.CurrentPos->key;
-
-        if(jbeamtree.CurrentPos->key == slotname)
-        {
-            qDebug() << "this is the slot;";
-            jbeamtree.SetStopPointHere();
-            while(jbeamtree.GoToNextUntilStop()!=4)
-            {
-                if(jbeamtree.CurrentPos->key == "nodes")
-                {
-
-                }
-            }
-        }
-
-
-    }
-    jbeamtree.WriteFile("testi.jbeam");
-}*/
-
-/* When node name is known, but node global id is not known, this function finds it */
-int NodeBeam::FindNodeByName(QString * nodename)
-{
-    int result = -1;
-    for(int i=Nodes.size()-1; i>=0; i--)
-    {
-        if(Nodes.at(i).NodeName == *nodename) return i;
-    }
-    return result;
-}
-
-int NodeBeam::FindBeamNodeByName(QString nodename)
-{
-    int nodenumber = FindNodeByName(&nodename);
-    if(nodenumber == -1) nodenumber = 99999;
-    return nodenumber;
-}
-
-void NodeBeam::NewBeamArguments()
-{
-    QString name = "properties_";
-    name.append(QString::number(BeamDefaults.size()));
-    BeamDefaults.resize(BeamDefaults.size()+1);
-    BeamDefaults[BeamDefaults.size()-1].ID_BeamDefs = BeamDefaults.size()-1;
-    BeamDefaults[BeamDefaults.size()-1].Name = name;
-    BeamDefaults[BeamDefaults.size()-1].RGB_Color.resize(3);
-    BeamDefaults[BeamDefaults.size()-1].RGB_Color[0] = BeamDefaults.size()*5;
-    BeamDefaults[BeamDefaults.size()-1].RGB_Color[1] = BeamDefaults.size()*5;
-    BeamDefaults[BeamDefaults.size()-1].RGB_Color[2] = BeamDefaults.size()*5;
-}
-
-void NodeBeam::NewBeamArgumentsFromPrevious()
-{
-    KeyValue Argument;
-    NewBeamArguments();
-    if(BeamDefaults.size()>1)
-    {
-        int PreviousSet = BeamDefaults.size()-2;
-        for(int i=0; i<BeamDefaults[PreviousSet].KeyValuePairs.size();i++)
-        {
-            qDebug()<<i;
-            Argument.name = BeamDefaults[PreviousSet].KeyValuePairs[i].name;
-            Argument.value = BeamDefaults[PreviousSet].KeyValuePairs[i].value;
-            BeamDefaults[BeamDefaults.size()-1].KeyValuePairs.append(Argument);
-            if(i>200) break;
-        }
-    }
-}
-
-void NodeBeam::AddBeamArgument(QString key, QString value)
-{
-    KeyValue Argument;
-    Argument.name = key;
-    Argument.value = value;
-
-    if(!(BeamDefaults.size()>0)) NewBeamArguments();
-
-    BeamDefaults[BeamDefaults.size()-1].KeyValuePairs.append(Argument);
-}
-
-void NodeBeam::ModifyBeamArgument(QString key, QString value, int BeamdefsSet)
-{
-    bool modified = 0;
-    for(int i=0; i<BeamDefaults[BeamdefsSet].KeyValuePairs.size();i++)
-    {
-        if(BeamDefaults[BeamdefsSet].KeyValuePairs[i].name == key)
-        {
-            BeamDefaults[BeamdefsSet].KeyValuePairs[i].value = value;
-            modified=1;
-        }
-    }
-    if(modified == 0)
-    {
-        KeyValue Argument;
-        Argument.name = key;
-        Argument.value = value;
-
-        if(!(BeamDefaults.size()>0)) NewBeamArguments();
-
-        BeamDefaults[BeamDefaults.size()-1].KeyValuePairs.append(Argument);
     }
 }
 
@@ -5033,18 +3763,6 @@ QVector<RoRIssue> NodeBeam::RoRStructureIssues() const
     return issues;
 }
 
-void NodeBeam::NewNodeNamePrefix()
-{
-    QString prefix = "";
-    prefix.append(char(DefaultPrefixCalculator+97));
-    DefaultPrefixCalculator++;
-
-    NodeNamePrefixes.resize(NodeNamePrefixes.size()+1);
-    NodeNameCalculators.resize(NodeNameCalculators.size()+1);
-    NodeNamePrefixes[NodeNamePrefixes.size()-1] = prefix;
-    NodeNameCalculators[NodeNameCalculators.size()-1] = 0;
-}
-
 void NodeBeam::NewNodeNamePrefix(QString prefix)
 {
 
@@ -5074,78 +3792,6 @@ int NodeBeam::CheckPrefixExistance(QString prefix)
     }
     return exists;
 
-}
-
-/* HubWheels */
-void NodeBeam::AddHubWheel()
-{
-    Hubwheels.resize(Hubwheels.size()+1);
-    Hubwheels[Hubwheels.size()-1].name = NewNodeName("HubW");
-    Hubwheels[Hubwheels.size()-1].group = Hubwheels[Hubwheels.size()-1].name;
-
-    Hubwheels[Hubwheels.size()-1].node1id = TempHubwheel.node1id;
-    Hubwheels[Hubwheels.size()-1].node1 = Nodes[TempHubwheel.node1id].NodeName;
-
-    Hubwheels[Hubwheels.size()-1].node2id = TempHubwheel.node2id;
-    Hubwheels[Hubwheels.size()-1].node2 = Nodes[TempHubwheel.node2id].NodeName;
-
-    Hubwheels[Hubwheels.size()-1].nodeSid = TempHubwheel.nodeSid;
-    Hubwheels[Hubwheels.size()-1].nodeS = Nodes[TempHubwheel.nodeSid].NodeName;
-
-    Hubwheels[Hubwheels.size()-1].nodeArmid = TempHubwheel.nodeArmid;
-    Hubwheels[Hubwheels.size()-1].nodeArm = Nodes[TempHubwheel.nodeArmid].NodeName;
-
-    Hubwheels[Hubwheels.size()-1].wheelDir = 1;   
-    Hubwheels[Hubwheels.size()-1].radius = 0.35f;
-    Hubwheels[Hubwheels.size()-1].arguments = 0;
-    qDebug() << "Added hubwheel";
-    qDebug() << "node1" << Hubwheels[Hubwheels.size()-1].node1;
-    qDebug() << "node2" <<  Hubwheels[Hubwheels.size()-1].node2;
-    qDebug() << "nodeArm" <<  Hubwheels[Hubwheels.size()-1].nodeArm;
-    qDebug() << "nodeS" <<  Hubwheels[Hubwheels.size()-1].nodeS;
-    qDebug() << "wheelname" <<  Hubwheels[Hubwheels.size()-1].name;
-
-}
-
-//For openGL view, precalculated rotation of the wheel
-void NodeBeam::CalcHubWheelRotation(int wheelid)
-{
-    //Calculate hubwheel rotation
-    double pii = 2*qAsin(1);
-    qDebug() << "pii is " << pii;
-
-    int hnode1 = Hubwheels[wheelid].node1id;
-    int hnode2 = Hubwheels[wheelid].node2id;
-
-    QVector3D wheelvec; //Vector from wheel node1 to wheel node2
-    wheelvec.setX(Nodes[hnode2].locX-Nodes[hnode1].locX);
-    wheelvec.setY(Nodes[hnode2].locY-Nodes[hnode1].locY);
-    wheelvec.setZ(Nodes[hnode2].locZ-Nodes[hnode1].locZ);
-
-    Hubwheels[wheelid].RotationX = (360/(2*pii))*qAsin(wheelvec.z()/calculate_length(wheelvec.y(), wheelvec.z()));
-    qDebug() << "Rotation X is " << Hubwheels[wheelid].RotationX;
-    double length_zplane = calculate_length(wheelvec.y(),wheelvec.z());
-    double wheelnodes_dist = calculate_length(wheelvec.x(),length_zplane);
-    double theta = (360/(2*pii))*qAcos(length_zplane/wheelnodes_dist);
-    Hubwheels[wheelid].RotationZ = theta;
-
-    qDebug() << "theta is " << theta;
-
-    if(wheelvec.y()<0) Hubwheels[wheelid].RotationX= 180-Hubwheels[wheelid].RotationX;
-    if(wheelvec.x()>0) Hubwheels[wheelid].RotationZ= -Hubwheels[wheelid].RotationZ;
-
-    //Checking if it's NaN
-    if(Hubwheels[wheelid].RotationX != Hubwheels[wheelid].RotationX) Hubwheels[wheelid].RotationX = 0;
-
-    //Calculating width
-    Hubwheels[wheelid].width = wheelnodes_dist;
-}
-
-//Calculate length
-double NodeBeam::calculate_length(double x, double y)
-{
-    double length = sqrt((x*x)+(y*y));
-    return length;
 }
 
 /* Delete node group */
@@ -5231,197 +3877,17 @@ void NodeBeam::MirrorNodes(int axis)
     }
 }
 
-/* Merge selected nodes that are closer to each other than given distance */
-void NodeBeam::MergeSelectedNodes(float distance)
-{
-    QElapsedTimer aika;
-    aika.start();
-
-    if(SelectedNodes.size()>150)
-    {
-        //If there is a lot of nodes, divide the volume in smaller spaces
-        float checkd = distance/2;
-        QList < QList <int> > Selected;
-        QList <int> list;
-        for(int i=0; i<14; i++) Selected.append(list);
-        for(int i=0 ;i< SelectedNodes.size(); i++)
-        {
-            if(Nodes.at(SelectedNodes.at(i)).locX<0)
-            {
-                if(Nodes.at(SelectedNodes.at(i)).locY<0)
-                {
-                    if(Nodes.at(SelectedNodes.at(i)).locZ<0)
-                    {
-                        Selected[0].append(SelectedNodes.at(i));
-                    }
-                    else
-                    {
-                        Selected[1].append(SelectedNodes.at(i));
-                    }
-                }
-                else
-                {
-                    if(Nodes.at(SelectedNodes.at(i)).locZ<0)
-                    {
-                        Selected[2].append(SelectedNodes.at(i));
-                    }
-                    else
-                    {
-                        Selected[3].append(SelectedNodes.at(i));
-                    }
-                }
-            }
-            else
-            {
-                if(Nodes.at(SelectedNodes.at(i)).locY<0)
-                {
-                    if(Nodes.at(SelectedNodes.at(i)).locZ<0)
-                    {
-                        Selected[4].append(SelectedNodes.at(i));
-                    }
-                    else
-                    {
-                        Selected[5].append(SelectedNodes.at(i));
-                    }
-                }
-                else
-                {
-                    if(Nodes.at(SelectedNodes.at(i)).locZ<0)
-                    {
-                        Selected[6].append(SelectedNodes.at(i));
-                    }
-                    else
-                    {
-                        Selected[7].append(SelectedNodes.at(i));
-                    }
-                }
-            }
-        }
-        for(int i=0 ;i< SelectedNodes.size(); i++)
-        {
-            if((Nodes.at(SelectedNodes.at(i)).locX<0) &&
-                    Nodes.at(SelectedNodes.at(i)).locX> (-checkd))
-            {
-                Selected[8].append(SelectedNodes.at(i));
-            }
-            else if((Nodes.at(SelectedNodes.at(i)).locX>0) &&
-                    Nodes.at(SelectedNodes.at(i)).locX< checkd)
-            {
-                Selected[9].append(SelectedNodes.at(i));
-            }
-            if((Nodes.at(SelectedNodes.at(i)).locY<0) &&
-                    Nodes.at(SelectedNodes.at(i)).locY> (-checkd))
-            {
-                Selected[10].append(SelectedNodes.at(i));
-            }
-            else if((Nodes.at(SelectedNodes.at(i)).locY>0) &&
-                    Nodes.at(SelectedNodes.at(i)).locY< checkd)
-            {
-                Selected[11].append(SelectedNodes.at(i));
-            }
-            if((Nodes.at(SelectedNodes.at(i)).locZ<0) &&
-                    Nodes.at(SelectedNodes.at(i)).locZ> (-checkd))
-            {
-                Selected[12].append(SelectedNodes.at(i));
-            }
-            else if((Nodes.at(SelectedNodes.at(i)).locZ>0) &&
-                    Nodes.at(SelectedNodes.at(i)).locZ< checkd)
-            {
-                Selected[13].append(SelectedNodes.at(i));
-            }
-        }
-        for(int i=0 ;i< Selected.size(); i++)
-        {
-            for(int i2=0; i2< Selected.at(i).size() ;i2++)
-            {
-                for(int i3=0; i3< Selected.at(i).size() ;i3++)
-                {
-                    if(i3 != i2)
-                    {
-                        CalcDistance(Nodes.at(Selected.at(i).at(i2)),Nodes.at(Selected.at(i).at(i3)));
-                    }
-                }
-            }
-        }
-    }
-
-
-    else
-    {
-        QList < QList <int> > merge;
-
-        //For only a few nodes, compare everything selected
-        for(int i=0; i<SelectedNodes.size();i++)
-        {
-            for(int i2=i; i2< SelectedNodes.size() ;i2++)
-            {
-                if(i != i2)
-                {
-                    if(CalcDistance(Nodes.at(SelectedNodes.at(i)),Nodes.at(SelectedNodes.at(i2)))<distance)
-                    {
-                        //Merge vertices
-                        QList <int> nodepair;
-                        nodepair.append(SelectedNodes.at(i));
-                        nodepair.append(SelectedNodes.at(i2));
-                        merge.append(nodepair);
-                        for(int i4=0; i4<Beams.size(); i4++)
-                        {
-                            if(Beams.at(i4).Node1GlobalID == SelectedNodes.at(i))
-                            {
-                                TempBeam = Beams.at(i4);
-                                TempBeam.Node1GlobalID = SelectedNodes.at(i2);
-                                AddBeamT(1);
-                            }
-                            else if(Beams.at(i4).Node2GlobalID == SelectedNodes.at(i))
-                            {
-                                TempBeam = Beams.at(i4);
-                                TempBeam.Node2GlobalID = SelectedNodes.at(i2);
-                                AddBeamT(1);
-                            }
-                            qDebug() << i4;
-                        }
-                        DeleteNode(SelectedNodes.at(i));
-
-                    }
-                }
-            }
-        }
-        qDebug() << merge;
-    }
-    qDebug() << "distance calculation took " << aika.elapsed() << " ms";
-}
-
-float NodeBeam::CalcDistance(Node node1, Node node2)
-{
-    QVector3D node1v, node2v;
-    node1v.setX(node1.locX);
-    node1v.setY(node1.locY);
-    node1v.setZ(node1.locZ);
-
-    node2v.setX(node2.locX);
-    node2v.setY(node2.locY);
-    node2v.setZ(node2.locZ);
-
-    return node1v.distanceToPoint(node2v);
-}
-
 /* Delete nodebeam contents */
 void NodeBeam::clear()
 {
     Nodes.clear();
     Beams.clear();
 
-    Hubwheels.clear();
     NodeGroups.clear();
     BeamGroups.clear();
-    NodeArguments.clear();
-    BeamDefaults.clear();
-    HWArguments.clear();
 
     ActiveNode = 0;
     ActiveBeam = 0;
-    ActiveNodeGroup = 0;
-    ActiveBeamGroup = 0;
 
     green = 0;
     blue = 0;
@@ -5430,634 +3896,8 @@ void NodeBeam::clear()
     SelectedNodes2.clear();
     SelectedBeams.clear();
 
-    ActiveNodeGroup=-1;
-    ActiveBeamGroup=-1;
     TempNode.clear();
     TempBeam.clear();
-
-    for(int i=0; i< ListTypes.size();i++) ListTypes[i].contaier.clear();
-
-}
-
-/* Parse contents of the JBEAM text edit box */
-QJsonParseError NodeBeam::ParseJBEAM_TextEdit(QString JbeamTextStr)
-{
-    QByteArray JbeamInputText;
-    JbeamInputText.append(JbeamTextStr.toUtf8());
-
-    //Remove C style comments
-    JbeamInputText = JBEAM_RemoveComments(JbeamInputText);
-
-    //Fix commas to make valid JSON
-    JbeamInputText = JBEAM_FixCommas(JbeamInputText);
-
-    //Parse error
-    QJsonParseError JBEAM_ParseError;
-
-    //Parse textbox text to JSON
-    QJsonDocument Jbeam = QJsonDocument::fromJson(JbeamInputText, &JBEAM_ParseError);
-
-    //Error messages
-    qDebug() << "JSON parsing result: " << ", " << JBEAM_ParseError.errorString();
-
-    //Convert Json document to json object
-    QJsonObject JbeamObject = Jbeam.object();
-
-    //qDebug() << "Object is empty:" << Jbeam.object().isEmpty();
-
-    //Parse JSON object, find nodes and beams.
-    if(!JbeamObject.isEmpty())
-    {
-        QList <QJsonObject> Jbeam_slots;
-
-        for(int i=0; i<JbeamObject.keys().length(); i++)
-        {
-            //qDebug() << "Parsing slot " << JbeamObject.keys()[i];
-            QJsonObject JbeamObject_slot;
-            QJsonValue slot = JbeamObject.value(JbeamObject.keys()[i]);
-
-            if(slot.isObject())
-            {
-                JbeamObject_slot = slot.toObject();
-                Jbeam_slots.append(JbeamObject_slot); // Add in list to parse beams later
-                //qDebug() << "Keys in slot: " << JbeamObject_slot.keys();
-
-                //Get nodes from slot
-                QJsonObject::iterator slot_iterator = JbeamObject_slot.find("nodes");
-                if (slot_iterator != JbeamObject_slot.end())
-                {
-                    QJsonArray Jbeam_nodes;
-                    Jbeam_nodes = JbeamObject_slot.value("nodes").toArray();
-                    qDebug() << "nodes found " << Jbeam_nodes.count();
-                    JBEAM_ParseNodesArray(Jbeam_nodes);
-
-                }
-            }
-        }
-
-        for(int i=0; i<Jbeam_slots.length(); i++)
-        {
-            //Get beams from slot
-            QJsonObject::iterator slot_iterator = Jbeam_slots[i].find("beams");
-            if (slot_iterator != Jbeam_slots.at(i).end())
-            {
-                QJsonArray Jbeam_beams;
-                Jbeam_beams = Jbeam_slots.at(i).value("beams").toArray();
-                qDebug() << "beams found " << Jbeam_beams.count();
-                JBEAM_ParseBeamsArray(&Jbeam_beams);
-
-            }
-            //Get other parts from slot
-            for(int i2=0;i2<ListTypes.size();i2++)
-            {
-                QString keyword = ListTypes.at(i2).keyword;
-                slot_iterator = Jbeam_slots[i].find(keyword);
-
-                if (slot_iterator != Jbeam_slots.at(i).end())
-                {
-                    qDebug() << "Found " << keyword;
-                    QJsonArray Jbeam_other;
-                    Jbeam_other = Jbeam_slots.at(i).value(keyword).toArray();
-                    JBEAM_ParseOtherArray(Jbeam_other, i2);
-                }
-            }
-        }
-
-    }
-    else qDebug() << "JBEAM object not found.";
-
-    if((JBEAM_ParseError.offset > 0) && (JBEAM_ParseError.offset < JbeamInputText.length()))
-    {
-        int linecount = 1;
-        for(int i=0; i<JBEAM_ParseError.offset;i++)
-        {
-            if(JbeamInputText.at(i) == '\n') linecount++;
-        }
-        JbeamErrorLine = linecount;
-        return JBEAM_ParseError;
-    }
-
-    return JBEAM_ParseError;
-
-}
-
-bool NodeBeam::JBEAM_ParseNodesArray(QJsonArray JbeamNodesArray)
-{
-    for(int i=0; i<JbeamNodesArray.count();i++)
-    {
-        //If it's an array, it's a node
-        if(JbeamNodesArray.at(i).isArray())
-        {
-            QJsonArray Jnode;
-            Jnode = JbeamNodesArray.at(i).toArray();
-
-            if(Jnode.at(0).isString()) TempNode.NodeName = Jnode.at(0).toString();
-            if(Jnode.at(1).isDouble()) TempNode.locX = Jnode.at(1).toDouble();
-            if(Jnode.at(2).isDouble()) TempNode.locY = Jnode.at(2).toDouble();
-            if(Jnode.at(3).isDouble())
-            {
-                TempNode.locZ = Jnode.at(3).toDouble();
-                AddNode();
-            }
-
-        }
-    }
-    return true;
-}
-
-bool NodeBeam::JBEAM_ParseBeamsArray(QJsonArray *JbeamBeamsArray)
-{
-    int BeamGroupID = NewBeamGroup("");
-    for(int i=0; i<(*JbeamBeamsArray).count();i++)
-    {
-        //If it's an array, it's a beam
-        if((*JbeamBeamsArray).at(i).isArray())
-        {
-            QJsonArray Jbeam;
-            Jbeam = (*JbeamBeamsArray).at(i).toArray();
-
-            //the header ["id1:","id2:"] is not a beam
-            if(Jbeam.at(0).toString().endsWith(':') && Jbeam.at(1).toString().endsWith(':')) { continue; }
-            if(Jbeam.at(0).isString()) TempBeam.Node1Name = Jbeam.at(0).toString();
-            if(Jbeam.at(1).isString())
-            {
-                TempBeam.Node2Name = Jbeam.at(1).toString();
-                TempBeam.Node1GlobalID = FindNodeByName(&TempBeam.Node1Name);
-                TempBeam.Node2GlobalID = FindNodeByName(&TempBeam.Node2Name);
-                TempBeam.BeamGroupID = BeamGroupID;
-                if((TempBeam.Node1GlobalID<0)||(TempBeam.Node2GlobalID<0)) TempBeam.draw=0;
-                else TempBeam.draw=1;
-
-                AddBeamT(0);
-            }
-
-        }
-        else if((*JbeamBeamsArray).at(i).isObject())
-        {
-            if((*JbeamBeamsArray).at(i).toObject().contains("BNE"))
-            {
-                JBEAM_ParseComment((*JbeamBeamsArray).at(i).toObject().value("BNE").toString());
-                BeamGroupID = NewBeamGroup("");
-            }
-        }
-    }
-    return true;
-}
-
-bool NodeBeam::JBEAM_ParseOtherArray(QJsonArray JbeamArray, int ListType_id)
-{
-    int TotalNodeAmount = Nodes.size();
-    for(int i=0; i<JbeamArray.count();i++)
-    {
-        //If it's an array, it's a part
-        if(JbeamArray.at(i).isArray())
-        {
-            QVector <int> node_ids;
-
-            QJsonArray Jbeam;
-            Jbeam = JbeamArray.at(i).toArray();
-
-            bool ok=1;
-
-            for(int i2=0; i2<ListTypes.at(ListType_id).nodeamount; i2++)
-            {
-                if(Jbeam.at(ListTypes.at(ListType_id).node_positions.at(i2)).isString())
-                {
-                    node_ids.append(FindBeamNodeByName(Jbeam.at(ListTypes.at(ListType_id).node_positions.at(i2)).toString()));
-                    if(node_ids.at(i2)>=TotalNodeAmount) ok = 0;
-                }
-            }
-            if(ok)
-            {
-                //qDebug() << "Adding " << node_ids;
-                ListTypes[ListType_id].Add(node_ids);
-            }
-
-        }
-        else if(JbeamArray.at(i).isObject())
-        {
-            if(JbeamArray.at(i).toObject().contains("BNE"))
-            {
-                //JBEAM_ParseComment(JbeamBeamsArray.at(i).toObject().value("BNE").toString());
-
-            }
-        }
-    }
-    return true;
-}
-
-/* Functions to fix JBEAM to valid JSON */
-void NodeBeam::JBEAM_FixCommas_NextChar(QString &sample, QChar &nextchar, int &nextchar_i)
-{
-    //Find the next character other than comma, space, or line change
-    for(int i=nextchar_i; i<sample.length();i++)
-    {
-        if(sample.at(i) == ' ');
-        else if(sample.at(i) == '\n');
-        else if(sample.at(i) == '	');
-        else
-        {
-            nextchar = sample.at(i);
-            nextchar_i = i;
-            break;
-        }
-    }
-}
-
-void NodeBeam::JBEAM_FixCommas_PrevChar(QString &sample, QChar &prevchar, int &prevchar_i)
-{
-    //Find the previous character other than space, or line change
-    for(int i=prevchar_i; i>0;i--)
-    {
-        //qDebug() << "checking p " << sample[i];
-        if(sample.at(i) == ' ');
-        else if(sample.at(i) == '\n');
-        else if(sample.at(i) == '	');
-        else
-        {
-            prevchar = sample.at(i);
-            prevchar_i = i;
-            break;
-        }
-    }
-}
-
-QByteArray NodeBeam::JBEAM_FixCommas(QByteArray JbeamText)
-{
-    QString temp1;
-    QString JbeamTextSTR = JbeamText.constData();
-
-    QList <int> CommaMissingPos;
-
-    bool CommaFound = 0;
-    bool InsideString = 0;
-    QChar char1 = QChar(0x00F6);   //no character yet
-    QChar char2 = QChar(0x00F6);
-    bool space = 0;
-
-    for(int i=0; i<JbeamTextSTR.length(); i++)
-    {
-        char2 = JbeamTextSTR.at(i);
-
-        if((char2 == ' ') || ( char2 == '\n') || (char2 == '\r') || (char2 == '\u0009')) space = 1;
-        else if(CommaFound && (char2 == ',') && (!InsideString)) JbeamTextSTR.replace(i,1,' ');
-        else if((char2 == ',') && !InsideString) CommaFound = 1;
-        else
-        {
-            if((char1 == '}') || (char1 == ']') || (char1 == '"') || char1.isDigit())
-            {
-                if((char2 == '{') || (char2 == '[') || (char2 == '"') || char2.isDigit())
-                {
-                    if(char1.isDigit() && char2.isDigit())
-                    {
-                        if(space && (!CommaFound) && (!InsideString))
-                        {
-                            CommaMissingPos.append(i-1);
-                        }
-                    }
-                    else if((!CommaFound) && (!InsideString))
-                    {
-                        CommaMissingPos.append(i);
-                    }
-                }
-            }
-            CommaFound=0;
-            space=0;
-
-            if(char2 == '"') InsideString = !InsideString;
-            char1 = char2;
-        }
-    }
-    for(int i=0; i<CommaMissingPos.size();i++)
-    {
-        //JbeamTextSTR.replace(CommaMissingPos.at(i), 1, ',');
-        JbeamTextSTR.insert(CommaMissingPos.at(i)+i, ',');
-    }
-
-    for(int i=0; i<JbeamTextSTR.length(); i++)
-    {
-        //qDebug() << "tarkistus " << JbeamTextSTR[i];
-        if((JbeamTextSTR.at(i) == ']')||(JbeamTextSTR.at(i) == '}'))
-        {
-            QChar prevchar = QChar(0x00F6);
-            int prevchar_i=0;
-            if (i>0) prevchar_i = i-1;
-            //qDebug() << "aloituspiste " << JbeamTextSTR[i-1]<<JbeamTextSTR[prevchar_i]<<JbeamTextSTR[i+1];
-            JBEAM_FixCommas_PrevChar(JbeamTextSTR, prevchar, prevchar_i);
-            if(prevchar == ',')
-            {
-                int comma_i = prevchar_i;
-                prevchar_i--;
-
-                JBEAM_FixCommas_PrevChar(JbeamTextSTR, prevchar, prevchar_i);
-                JbeamTextSTR.replace(comma_i, 1, " ");
-            }
-        }
-    }
-
-    //missing commas after true / false / numbers before an object
-    QRegularExpression regex("true\\s+\\\"");
-    QRegularExpressionMatch m = regex.match(JbeamTextSTR);
-    while(m.hasMatch())
-    {
-        JbeamTextSTR.replace(m.capturedStart()+4, 1, ",");
-        m = regex.match(JbeamTextSTR, m.capturedEnd());
-    }
-    regex.setPattern("false\\s+\\\"");
-    m = regex.match(JbeamTextSTR);
-    while(m.hasMatch())
-    {
-        JbeamTextSTR.insert(m.capturedStart()+5,",");
-        m = regex.match(JbeamTextSTR, m.capturedEnd());
-    }
-    regex.setPattern("\\d(\\s*)\\{");
-    m = regex.match(JbeamTextSTR);
-    while(m.hasMatch())
-    {
-        JbeamTextSTR.insert(m.capturedStart()+1,",");
-        m = regex.match(JbeamTextSTR, m.capturedEnd());
-    }
-
-    JbeamText.clear();
-    JbeamText.append(JbeamTextSTR.toUtf8());
-    return JbeamText;
-}
-/*
-QByteArray NodeBeam::JBEAM_FixCommas2(QByteArray JbeamText)
-{
-    QString temp1;
-    bool checking = 0;
-
-    QString JbeamTextSTR = JbeamText.constData();
-
-    for(int i=0; i<JbeamTextSTR.length(); i++)
-    {
-        if((JbeamTextSTR[i] == ']')||(JbeamTextSTR[i] == '}'))
-        {
-            QChar nextchar = 'ö';
-            int nextchar_i = i+1;
-            JBEAM_FixCommas_NextChar(JbeamTextSTR, nextchar, nextchar_i);
-            //qDebug() << JbeamTextSTR[nextchar_i];
-            //qDebug() << "next char is " << nextchar;
-            if((nextchar == '[')||(nextchar == '{'))
-            {
-                JbeamTextSTR.insert(i+1,',');
-                i++;
-                //qDebug() << "Inserting letter";
-            }
-            else if(nextchar == '"')
-            {
-                JbeamTextSTR.insert(i+1,',');
-                i++;
-                //qDebug() << "Inserting letter";
-            }
-        }
-
-    }
-
-    for(int i=0; i<JbeamTextSTR.length(); i++)
-    {
-        if((JbeamTextSTR[i] == ']')||(JbeamTextSTR[i] == '}'))
-        {
-            QChar prevchar = QChar(0x00F6);
-            int prevchar_i=0;
-            if (i>0) prevchar_i = i-1;
-            //qDebug() << "aloituspiste " << JbeamTextSTR[i-1]<<JbeamTextSTR[prevchar_i]<<JbeamTextSTR[i+1];
-            JBEAM_FixCommas_PrevChar(JbeamTextSTR, prevchar, prevchar_i);
-            if(prevchar == ',')
-            {
-                int comma_i = prevchar_i;
-                prevchar_i--;
-
-                JBEAM_FixCommas_PrevChar(JbeamTextSTR, prevchar, prevchar_i);
-                //qDebug() << JbeamTextSTR[prevchar_i];
-                //qDebug() << "prev char is " << prevchar;
-                /*
-                if((prevchar == ']') || (prevchar == '}'))
-                {
-                    JbeamTextSTR.replace(comma_i, 1, " ");
-                    qDebug() << "Removing letter";
-                }
-                *//*
-                JbeamTextSTR.replace(comma_i, 1, " ");
-            }
-        }
-    }
-
-    JbeamText.clear();
-    JbeamText.append(JbeamTextSTR.toUtf8());
-    return JbeamText;
-}
-*/
-
-
-QByteArray NodeBeam::JBEAM_RemoveComments(QByteArray JbeamText)
-{
-    //qDebug() << "Removing comments";
-    QString JbeamTextSTR = JbeamText.constData();
-
-    bool commentfound=0;
-    int commentcheck = 0;
-    bool parsecomments=0;
-    QStringList comments;
-    QList <int> commentlocations;
-    int commentstotallength = 0;
-
-    if(JbeamTextSTR.contains("//BNE")) parsecomments=1; //Parse comments only if needed
-
-    for(int i=0; i<JbeamTextSTR.length(); i++)
-    {
-        if(JbeamTextSTR[i] == '/') commentcheck++;
-        else if((JbeamTextSTR.at(i) == '*') && (commentcheck == 1))
-        {
-            int i2;
-            for(i2=i; i2<JbeamTextSTR.length()-1;i2++)
-            {
-                if(( JbeamTextSTR.at(i2)=='*' ) && ( JbeamTextSTR.at(i2+1)=='/' )) break;
-            }
-            JbeamTextSTR.replace(i-1,i2-i+1,' ');
-        }
-        else commentcheck = 0;
-        if(commentcheck==2)
-        {
-            commentcheck=0;
-            commentfound=1;
-            int i2;
-            for(i2=i; i2<JbeamTextSTR.length();i2++)
-            {
-                if(JbeamTextSTR[i2]=='\n') break;
-            }
-            if(parsecomments)
-            {
-                //Change to comment to JSON for JSON parser
-                QString Comment = JbeamTextSTR.mid(i-1,i2-i+1);
-                if(Comment.contains("//BNE"))
-                {
-                    Comment = "{\"BNE\":\"" + Comment + "\"},";
-                    commentlocations.append(i-1+commentstotallength);
-                    commentstotallength+= Comment.length();
-                    comments.append(Comment);
-                }
-                JbeamTextSTR.replace(i-1,i2-i+1,' ');
-            }
-            else JbeamTextSTR.replace(i-1,i2-i+1,' ');
-        }
-
-    }
-    if(commentfound)
-    {
-        if(parsecomments)
-        {
-            for(int i=0; i<commentlocations.length();i++)
-            {
-                JbeamTextSTR.insert(commentlocations[i],comments[i]);
-            }
-        }
-        JbeamText.clear();
-        JbeamText.append(JbeamTextSTR.toUtf8());
-        return JbeamText;
-    }
-    else return JbeamText;
-}
-
-/* Parse the C comment, to find possible editor groups and colors */
-void NodeBeam::JBEAM_ParseComment(QString comment)
-{
-    if(comment.contains("//BNEcolor:"))
-    {
-        comment.replace("//BNEcolor:","");
-
-        QStringList values = comment.split(',');
-        if(values.length()==3)
-        {
-            //qDebug() << "colors are RED:" << values[0] << ", GREEN:" << values[1] << ", BLUE:" << values[2];
-            NewBeamArguments();
-            TempBeam.BeamDefsID = BeamDefaults.size()-1;
-            TempBeam.HasBeamDefs=1;
-            BeamDefaults[BeamDefaults.size()-1].RGB_Color[0]= values[0].toInt();
-            BeamDefaults[BeamDefaults.size()-1].RGB_Color[1]= values[1].toInt();
-            BeamDefaults[BeamDefaults.size()-1].RGB_Color[2]= values[2].toInt();
-        }
-    }
-}
-
-/* Save JBEAM textbox contents in BeamNG JBEAM format */
-bool NodeBeam::JBEAM_SaveAs(const QString &fileName, QString JBEAM_Text, QString &why)
-{
-    /* Check that proposed file name has correct suffix */
-    QString FileName1 = fileName;
-    if(!fileName.endsWith(".jbeam", Qt::CaseInsensitive)) FileName1.append(".jbeam");
-    JBEAM_Text.replace("\n", "\r\n");   //windows line ends
-    return WriteFile(FileName1, JBEAM_Text.toUtf8(), why);
-}
-
-/* Two phase parsing for multiple JBEAMS in same context */
-//1. Parse nodes of each jbeam
-//2. Parse everything else
-// Part 1
-QJsonParseError NodeBeam::ParseJBEAM_TextEditP1(QString JbeamTextStr)
-{
-    QByteArray JbeamInputText;
-    JbeamInputText.append(JbeamTextStr.toUtf8());
-
-    //Remove C style comments
-    JbeamInputText = JBEAM_RemoveComments(JbeamInputText);
-
-    //Fix commas to make valid JSON
-    JbeamInputText = JBEAM_FixCommas(JbeamInputText);
-
-    //Parse error
-    QJsonParseError JBEAM_ParseError;
-
-    //Parse textbox text to JSON
-    QJsonDocument Jbeam = QJsonDocument::fromJson(JbeamInputText, &JBEAM_ParseError);
-
-    //Error messages
-    //qDebug() << "JSON parsing result: " << ", " << JBEAM_ParseError.errorString();
-
-    //Convert Json document to json object
-    QJsonObject JbeamObject = Jbeam.object();
-
-    //qDebug() << "Object is empty:" << Jbeam.object().isEmpty();
-
-    //Parse JSON object, find nodes and beams.
-    if(!JbeamObject.isEmpty())
-    {
-        QList <QJsonObject> Jbeam_slots;
-
-        for(int i=0; i<JbeamObject.keys().length(); i++)
-        {
-            //qDebug() << "Parsing slot " << JbeamObject.keys()[i];
-            QJsonObject JbeamObject_slot;
-            QJsonValue slot = JbeamObject.value(JbeamObject.keys()[i]);
-
-            if(slot.isObject())
-            {
-                JbeamObject_slot = slot.toObject();
-                Jbeam_slots.append(JbeamObject_slot); // Add in list to parse beams later
-                //qDebug() << "Keys in slot: " << JbeamObject_slot.keys();
-
-                //Get nodes from slot
-                QJsonObject::iterator slot_iterator = JbeamObject_slot.find("nodes");
-                if (slot_iterator != JbeamObject_slot.end())
-                {
-                    QJsonArray Jbeam_nodes;
-                    Jbeam_nodes = JbeamObject_slot.value("nodes").toArray();
-                    //qDebug() << "nodes found " << Jbeam_nodes.count();
-                    JBEAM_ParseNodesArray(Jbeam_nodes);
-
-                }
-            }
-        }
-
-        JbeamParsingTemp.append(Jbeam_slots);
-    }
-    else qDebug() << "JBEAM object not found.";
-
-    if((JBEAM_ParseError.offset > 0) && (JBEAM_ParseError.offset < JbeamInputText.length()))
-    {
-        int linecount = 1;
-        for(int i=0; i<JBEAM_ParseError.offset;i++)
-        {
-            if(JbeamInputText.at(i) == '\n') linecount++;
-        }
-        JbeamErrorLine = linecount;
-        return JBEAM_ParseError;
-    }
-
-    return JBEAM_ParseError;
-
-}
-//Part2
-void NodeBeam::ParseJBEAM_TextEditP2()
-{
-    for(int i3=0; i3<JbeamParsingTemp.size(); ++i3)
-    {
-        for(int i=0; i<JbeamParsingTemp.at(i3).size(); ++i)
-        {
-            //Get beams from slot
-            QJsonObject::iterator slot_iterator = JbeamParsingTemp[i3][i].find("beams");
-            if (slot_iterator != JbeamParsingTemp.at(i3).at(i).end())
-            {
-                QJsonArray Jbeam_beams;
-                Jbeam_beams = JbeamParsingTemp.at(i3).at(i).value("beams").toArray();
-                //qDebug() << "beams found " << Jbeam_beams.count();
-                JBEAM_ParseBeamsArray(&Jbeam_beams);
-
-            }
-            //Get other parts from slot
-            for(int i2=0;i2<ListTypes.size();++i2)
-            {
-                slot_iterator = JbeamParsingTemp[i3][i].find(ListTypes.at(i2).keyword);
-                if (slot_iterator != JbeamParsingTemp.at(i3).at(i).end())
-                {
-                    QJsonArray Jbeam_other;
-                    Jbeam_other = JbeamParsingTemp.at(i3).at(i).value(ListTypes.at(i2).keyword).toArray();
-                    JBEAM_ParseOtherArray(Jbeam_other, i2);
-                }
-            }
-        }
-    }
 }
 
 /* == 3D Editing, cursor == */
@@ -6083,15 +3923,6 @@ bool NodeBeam::Editing3D_CalculateSelectionCenter()
 
     //qDebug() << "Selection center is " << SelectionCenterPos.x() << ", " << SelectionCenterPos.y() << ", " << SelectionCenterPos.z();
     return true;
-}
-
-/* Put selected nodes to delete queue, but don't delete */
-void NodeBeam::cutNodes()
-{
-    for(int i=0; i<SelectedNodes.size(); ++i)
-    {
-        JBEAM_temp.DeleteNode(Nodes.at(SelectedNodes.at(i)));
-    }
 }
 
 /* A set_beam_defaults block that exists: a deleted one gives the block before it */
@@ -6138,62 +3969,72 @@ QVector<const RoRBeamAttr*> NodeBeam::RoRAttrList() const
     return list;
 }
 
-/* Beam defaults and RoR fields of the beams as text (for undo) */
-QString NodeBeam::RoRBeamStateText() const
+/* The vehicle as it is now, for undo. The lists share their data with the
+   vehicle until one of the two changes, so a state costs little. */
+NodeBeamState NodeBeam::State() const
 {
-    QJsonObject o;
-    QJsonArray defs;
-    for(const RoRBeamDefaults &d : RoRExtra.Info.BeamDefaults)
-        defs.append(QJsonArray({d.Args, d.OrigArgs, d.Deleted}));
-    o["defs"] = defs;
-    QJsonObject attrs;
-    for(auto it = RoRExtra.Info.BeamAttrs.constBegin(); it != RoRExtra.Info.BeamAttrs.constEnd(); ++it)
-    {
-        QJsonArray a;
-        for(const RoRBeamAttr &x : it.value()) a.append(QJsonArray({x.Props, x.Block, x.Detacher}));
-        attrs[it.key()] = a;
-    }
-    o["attrs"] = attrs;
-    QJsonObject nodes;
-    for(auto it = RoRExtra.Info.NodeOptions.constBegin(); it != RoRExtra.Info.NodeOptions.constEnd(); ++it) nodes[it.key()] = it.value();
-    o["nodes"] = nodes;
-    o["order"] = QJsonArray::fromStringList(RoRExtra.Info.NodeOrder);
-    o["new"] = RoRNewBeamBlock;
-    return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact));
+    return { Nodes, Beams, NodeGroups, BeamGroups, RoRExtra.Info, RoRNewBeamBlock, VehicleName };
 }
 
-void NodeBeam::SetRoRBeamStateText(const QString &text)
+void NodeBeam::SetState(const NodeBeamState &state)
 {
-    const QJsonObject o = QJsonDocument::fromJson(text.toUtf8()).object();
-    if(o.isEmpty()) return;
-    QVector<RoRBeamDefaults> defs;
-    for(const QJsonValue &v : o.value("defs").toArray())
+    //groups shown or hidden: as it is on the screen now
+    QHash<QString, bool> nodesShown, beamsShown;
+    for(const NodeGroup &g : NodeGroups) { nodesShown.insert(g.NodeGroupName, g.draw); }
+    for(const BeamGroup &g : BeamGroups) { beamsShown.insert(g.BeamGroupName, g.draw); }
+
+    SelectedNodes.clear();
+    SelectedNodes2.clear();
+    SelectedBeams.clear();
+    ActiveNode = 0;
+    ActiveBeam = 0;
+    Nodes = state.Nodes;
+    Beams = state.Beams;
+    NodeGroups = state.NodeGroups;
+    BeamGroups = state.BeamGroups;
+    for(NodeGroup &g : NodeGroups) { g.draw = nodesShown.value(g.NodeGroupName, g.draw); }
+    for(BeamGroup &g : BeamGroups) { g.draw = beamsShown.value(g.BeamGroupName, g.draw); }
+    RoRNewBeamBlock = state.NewBeamBlock;
+    VehicleName = state.VehicleName;
+
+    //the file the vehicle was read from or saved to is not undone
+    const bool elements = state.File.WorkText != RoRExtra.Info.WorkText;
+    RoRFileState file = state.File;
+    file.SourceFile = RoRExtra.Info.SourceFile;
+    file.SourceText = RoRExtra.Info.SourceText;
+    file.SourceUtf8 = RoRExtra.Info.SourceUtf8;
+    static_cast<RoRFileState&>(RoRExtra.Info) = file;
+    if(elements) { ReparseRoRElements(); }
+
+    emit nodeCountChanged(Nodes.size());
+    emit beamCountChanged(Beams.size());
+}
+
+/* Is it the same vehicle? What only belongs to the screen does not count. */
+bool NodeBeamState::operator==(const NodeBeamState &o) const
+{
+    auto same = [](const auto &a, const auto &b, auto equal)
     {
-        const QJsonArray a = v.toArray();
-        RoRBeamDefaults d;
-        d.Args = a.at(0).toString(); d.OrigArgs = a.at(1).toString(); d.Deleted = a.at(2).toBool();
-        defs.append(d);
-    }
-    if(defs.isEmpty()) defs.append(RoRBeamDefaults());
-    QHash<QString, QVector<RoRBeamAttr>> attrs;
-    const QJsonObject ao = o.value("attrs").toObject();
-    for(auto it = ao.constBegin(); it != ao.constEnd(); ++it)
-        for(const QJsonValue &v : it.value().toArray())
-        {
-            RoRBeamAttr x;
-            x.Props = v.toArray().at(0).toString();
-            x.Block = v.toArray().at(1).toInt();
-            //older projects do not have it: as in the file
-            x.Detacher = v.toArray().size() > 2 ? v.toArray().at(2).toInt()
-                                                : RoRExtra.Info.BeamAttrs.value(it.key()).value(attrs.value(it.key()).size()).Detacher;
-            attrs[it.key()].append(x);
-        }
-    RoRExtra.Info.BeamDefaults = defs;
-    RoRExtra.Info.BeamAttrs = attrs;
-    RoRExtra.Info.NodeOptions.clear();
-    const QJsonObject nodes = o.value("nodes").toObject();
-    for(auto it = nodes.constBegin(); it != nodes.constEnd(); ++it) RoRExtra.Info.NodeOptions.insert(it.key(), it.value().toString());
-    RoRExtra.Info.NodeOrder.clear();
-    for(const QJsonValue &v : o.value("order").toArray()) RoRExtra.Info.NodeOrder << v.toString();
-    RoRNewBeamBlock = o.value("new").toInt();
+        if(a.size() != b.size()) { return false; }
+        if(a.constData() == b.constData()) { return true; }   //the same data
+        for(int i=0; i<a.size(); i++) { if(!equal(a.at(i), b.at(i))) { return false; } }
+        return true;
+    };
+    return same(Nodes, o.Nodes, [](const Node &a, const Node &b)
+           {
+               return a.NodeName == b.NodeName && a.locX == b.locX && a.locY == b.locY && a.locZ == b.locZ
+                   && a.Properties == b.Properties && a.GroupID == b.GroupID && a.RoRNodeType == b.RoRNodeType;
+           })
+        && same(Beams, o.Beams, [](const Beam &a, const Beam &b)
+           {
+               return a.Node1GlobalID == b.Node1GlobalID && a.Node2GlobalID == b.Node2GlobalID
+                   && a.Properties == b.Properties && a.BeamGroupID == b.BeamGroupID;
+           })
+        && same(NodeGroups, o.NodeGroups, [](const NodeGroup &a, const NodeGroup &b)
+           { return a.NodeGroupName == b.NodeGroupName && a.NodeAmount == b.NodeAmount; })
+        && same(BeamGroups, o.BeamGroups, [](const BeamGroup &a, const BeamGroup &b)
+           { return a.BeamGroupName == b.BeamGroupName && a.BeamAmount == b.BeamAmount; })
+        && File.BeamDefaults == o.File.BeamDefaults && File.BeamAttrs == o.File.BeamAttrs
+        && File.NodeOptions == o.File.NodeOptions && File.NodeOrder == o.File.NodeOrder
+        && File.WorkText == o.File.WorkText;
 }

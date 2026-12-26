@@ -61,15 +61,11 @@ signals:
 private slots:
     void on_buttonBox_accepted();
 
-    void on_pushButton_clicked();
-
     void on_pushButton_2_clicked();
 
     void on_listWidget_currentRowChanged(int currentRow);
 
     void on_pushButton_3_clicked();
-
-    void on_pushButton_4_clicked();
 
 private:
     Ui::settings *ui;
@@ -80,10 +76,6 @@ private:
     void BuildPages();
     void LoadBinds();
     void showEvent(QShowEvent *);
-
-
-    //Vehicle type the editor starts with: Rigs of Rods or BeamNG (menus, tabs)
-    class QRadioButton *VehicleRoR = nullptr, *VehicleBeamNG = nullptr;
 
     //Colors
     QColor bg_color;
