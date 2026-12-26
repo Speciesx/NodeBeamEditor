@@ -5268,7 +5268,7 @@ void NodeBeam::AddHubWheel()
     Hubwheels[Hubwheels.size()-1].nodeArm = Nodes[TempHubwheel.nodeArmid].NodeName;
 
     Hubwheels[Hubwheels.size()-1].wheelDir = 1;   
-    Hubwheels[Hubwheels.size()-1].radius = 0.35;
+    Hubwheels[Hubwheels.size()-1].radius = 0.35f;
     Hubwheels[Hubwheels.size()-1].arguments = 0;
     qDebug() << "Added hubwheel";
     qDebug() << "node1" << Hubwheels[Hubwheels.size()-1].node1;

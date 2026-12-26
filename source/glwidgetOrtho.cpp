@@ -87,8 +87,8 @@ GLWidgetOrtho::GLWidgetOrtho(QWidget *parent)
     /*For scaling tool*/
     StartDistanceFromOrigin.resize(2);
 
-    qtGreen = QColor::fromCmykF(0.40, 0.0, 1.0, 0.0);
-    qtPurple = QColor::fromCmykF(0.39, 0.39, 0.0, 0.0);
+    qtGreen = QColor::fromCmykF(0.40f, 0.0, 1.0, 0.0);
+    qtPurple = QColor::fromCmykF(0.39f, 0.39f, 0.0, 0.0);
     qtGrey = QColor::fromCmykF(0.25, 0.25, 0.25, 0.0);
     setMouseTracking(1);
     //setAutoFillBackground(false);
@@ -133,15 +133,15 @@ GLWidgetOrtho::GLWidgetOrtho(QWidget *parent)
     pii = 2*qAsin(1);
 
     backgroundcolor.resize(4);
-    backgroundcolor[0] = 0.15;
-    backgroundcolor[1] = 0.15;
-    backgroundcolor[2] = 0.15;
-    backgroundcolor[3] = 0.15;
+    backgroundcolor[0] = 0.15f;
+    backgroundcolor[1] = 0.15f;
+    backgroundcolor[2] = 0.15f;
+    backgroundcolor[3] = 0.15f;
     gridcolor.resize(4);
     gridcolor[0] = 1.0;
     gridcolor[1] = 1.0;
     gridcolor[2] = 1.0;
-    gridcolor[3] = 0.3;
+    gridcolor[3] = 0.3f;
 
     //Draw UI
     ButtonHeight = 23;
@@ -629,7 +629,7 @@ void GLWidgetOrtho::paintGL()
     //glRectf(Rx0, Ry0, Rx1, Ry1);
     glDisable(GL_BLEND);
 
-    glColor3f(0.6, 0.6, 0.6);
+    glColor3f(0.6f, 0.6f, 0.6f);
     if(TextOverlay.length()>0) renderText(10, yHeight-20, TextOverlay, QFont(  "Arial", 14, QFont::Bold, 0 ) );
 
     FlushText();   //renderText of this frame
@@ -1501,43 +1501,43 @@ void GLWidgetOrtho::DrawAxisArrows()
     glVertex3f(1, 0, 0);
     glVertex3f(0.9f, -0.05f, 0.05f);
 
-    glVertex3f(0.9, 0.05, 0.05);
+    glVertex3f(0.9f, 0.05f, 0.05f);
     glVertex3f(1, 0, 0);
-    glVertex3f(0.9, 0.05, -0.05);
+    glVertex3f(0.9f, 0.05f, -0.05f);
 
-    glVertex3f(0.9, 0.05, 0.05);
-    glVertex3f(0.9, 0.05, -0.05);
-    glVertex3f(0.9, -0.05, 0.05);
-    glVertex3f(0.9, -0.05, 0.05);
-    glVertex3f(0.9, 0.05, -0.05);
-    glVertex3f(0.9, -0.05, -0.05);
+    glVertex3f(0.9f, 0.05f, 0.05f);
+    glVertex3f(0.9f, 0.05f, -0.05f);
+    glVertex3f(0.9f, -0.05f, 0.05f);
+    glVertex3f(0.9f, -0.05f, 0.05f);
+    glVertex3f(0.9f, 0.05f, -0.05f);
+    glVertex3f(0.9f, -0.05f, -0.05f);
     glEnd();
 
     //Tall arrow
     glBegin(GL_TRIANGLES);
     glColor3f(1.0, 0.0, 0.0);
-    glVertex3f(0.1, -0.05, 0.05);
+    glVertex3f(0.1f, -0.05f, 0.05f);
     glVertex3f(1, 0, 0);
-    glVertex3f(0.1, 0.05, 0.05);
+    glVertex3f(0.1f, 0.05f, 0.05f);
 
-    glVertex3f(0.1, 0.05, -0.05);
+    glVertex3f(0.1f, 0.05f, -0.05f);
     glVertex3f(1, 0, 0);
-    glVertex3f(0.1, -0.05, -0.05);
+    glVertex3f(0.1f, -0.05f, -0.05f);
 
-    glVertex3f(0.1, -0.05, -0.05);
+    glVertex3f(0.1f, -0.05f, -0.05f);
     glVertex3f(1, 0, 0);
-    glVertex3f(0.1, -0.05, 0.05);
+    glVertex3f(0.1f, -0.05f, 0.05f);
 
-    glVertex3f(0.1, 0.05, 0.05);
+    glVertex3f(0.1f, 0.05f, 0.05f);
     glVertex3f(1, 0, 0);
-    glVertex3f(0.1, 0.05, -0.05);
+    glVertex3f(0.1f, 0.05f, -0.05f);
 
-    glVertex3f(0.1, 0.05, 0.05);
-    glVertex3f(0.1, 0.05, -0.05);
-    glVertex3f(0.1, -0.05, 0.05);
-    glVertex3f(0.1, -0.05, 0.05);
-    glVertex3f(0.1, 0.05, -0.05);
-    glVertex3f(0.1, -0.05, -0.05);
+    glVertex3f(0.1f, 0.05f, 0.05f);
+    glVertex3f(0.1f, 0.05f, -0.05f);
+    glVertex3f(0.1f, -0.05f, 0.05f);
+    glVertex3f(0.1f, -0.05f, 0.05f);
+    glVertex3f(0.1f, 0.05f, -0.05f);
+    glVertex3f(0.1f, -0.05f, -0.05f);
 
     glEnd();
     //Y-Arrow
@@ -1545,28 +1545,28 @@ void GLWidgetOrtho::DrawAxisArrows()
     glBegin(GL_TRIANGLES);
     glColor3f(0.0, 1.0, 0.0);
 
-    glVertex3f(0.05, 0.9, 0.05);
+    glVertex3f(0.05f, 0.9f, 0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(-0.05, 0.9, 0.05);
+    glVertex3f(-0.05f, 0.9f, 0.05f);
 
-    glVertex3f(-0.05, 0.9, -0.05);
+    glVertex3f(-0.05f, 0.9f, -0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(0.05,0.9,  -0.05);
+    glVertex3f(0.05f,0.9f,  -0.05f);
 
-    glVertex3f(-0.05,0.9,  0.05);
+    glVertex3f(-0.05f,0.9f,  0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(-0.05, 0.9, -0.05);
+    glVertex3f(-0.05f, 0.9f, -0.05f);
 
-    glVertex3f(0.05, 0.9, -0.05);
+    glVertex3f(0.05f, 0.9f, -0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(0.05, 0.9, 0.05);
+    glVertex3f(0.05f, 0.9f, 0.05f);
 
-    glVertex3f(-0.05, 0.9, 0.05);
-    glVertex3f(0.05, 0.9, -0.05);
-    glVertex3f(0.05, 0.9, 0.05);
-    glVertex3f(-0.05, 0.9, -0.05);
-    glVertex3f(0.05, 0.9, -0.05);
-    glVertex3f(-0.05, 0.9, 0.05);
+    glVertex3f(-0.05f, 0.9f, 0.05f);
+    glVertex3f(0.05f, 0.9f, -0.05f);
+    glVertex3f(0.05f, 0.9f, 0.05f);
+    glVertex3f(-0.05f, 0.9f, -0.05f);
+    glVertex3f(0.05f, 0.9f, -0.05f);
+    glVertex3f(-0.05f, 0.9f, 0.05f);
 
     glEnd();
 
@@ -1576,26 +1576,26 @@ void GLWidgetOrtho::DrawAxisArrows()
 
     glVertex3f(0.05f, 0.1f, 0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(-0.05, 0.1, 0.05);
+    glVertex3f(-0.05f, 0.1f, 0.05f);
 
-    glVertex3f(-0.05, 0.1, -0.05);
+    glVertex3f(-0.05f, 0.1f, -0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(0.05,0.1,  -0.05);
+    glVertex3f(0.05f,0.1f,  -0.05f);
 
-    glVertex3f(-0.05,0.1,  0.05);
+    glVertex3f(-0.05f,0.1f,  0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(-0.05, 0.1, -0.05);
+    glVertex3f(-0.05f, 0.1f, -0.05f);
 
-    glVertex3f(0.05, 0.1, -0.05);
+    glVertex3f(0.05f, 0.1f, -0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(0.05, 0.1, 0.05);
+    glVertex3f(0.05f, 0.1f, 0.05f);
 
-    glVertex3f(-0.05, 0.1, 0.05);
-    glVertex3f(0.05, 0.1, -0.05);
-    glVertex3f(0.05, 0.1, 0.05);
-    glVertex3f(-0.05, 0.1, -0.05);
-    glVertex3f(0.05, 0.1, -0.05);
-    glVertex3f(-0.05, 0.1, 0.05);
+    glVertex3f(-0.05f, 0.1f, 0.05f);
+    glVertex3f(0.05f, 0.1f, -0.05f);
+    glVertex3f(0.05f, 0.1f, 0.05f);
+    glVertex3f(-0.05f, 0.1f, -0.05f);
+    glVertex3f(0.05f, 0.1f, -0.05f);
+    glVertex3f(-0.05f, 0.1f, 0.05f);
 
     glEnd();
 
@@ -1603,28 +1603,28 @@ void GLWidgetOrtho::DrawAxisArrows()
     glBegin(GL_TRIANGLES);
     glColor3f(0.0, 0.0, 1.0);
 
-    glVertex3f(-0.05, 0.05, 0.9);
+    glVertex3f(-0.05f, 0.05f, 0.9f);
     glVertex3f(0, 0, 1);
-    glVertex3f(0.05, 0.05, 0.9);
+    glVertex3f(0.05f, 0.05f, 0.9f);
 
-    glVertex3f(0.05, -0.05, 0.9);
+    glVertex3f(0.05f, -0.05f, 0.9f);
     glVertex3f(0, 0, 1);
-    glVertex3f(-0.05, -0.05, 0.9);
+    glVertex3f(-0.05f, -0.05f, 0.9f);
 
-    glVertex3f(-0.05, -0.05, 0.9);
+    glVertex3f(-0.05f, -0.05f, 0.9f);
     glVertex3f(0, 0, 1);
-    glVertex3f(-0.05, 0.05, 0.9);
+    glVertex3f(-0.05f, 0.05f, 0.9f);
 
-    glVertex3f(0.05, 0.05, 0.9);
+    glVertex3f(0.05f, 0.05f, 0.9f);
     glVertex3f(0, 0, 1);
-    glVertex3f(0.05, -0.05, 0.9);
+    glVertex3f(0.05f, -0.05f, 0.9f);
 
-    glVertex3f(0.05, -0.05, 0.9);
-    glVertex3f(-0.05, 0.05, 0.9);
-    glVertex3f(0.05, 0.05, 0.9);
-    glVertex3f(-0.05, -0.05, 0.9);
-    glVertex3f(-0.05, 0.05, 0.9);
-    glVertex3f(0.05, -0.05, 0.9);
+    glVertex3f(0.05f, -0.05f, 0.9f);
+    glVertex3f(-0.05f, 0.05f, 0.9f);
+    glVertex3f(0.05f, 0.05f, 0.9f);
+    glVertex3f(-0.05f, -0.05f, 0.9f);
+    glVertex3f(-0.05f, 0.05f, 0.9f);
+    glVertex3f(0.05f, -0.05f, 0.9f);
 
     glEnd();
 
@@ -1632,28 +1632,28 @@ void GLWidgetOrtho::DrawAxisArrows()
     glBegin(GL_TRIANGLES);
     glColor3f(0.0, 0.0, 1.0);
 
-    glVertex3f(-0.05, 0.05, 0.1);
+    glVertex3f(-0.05f, 0.05f, 0.1f);
     glVertex3f(0, 0, 1);
-    glVertex3f(0.05, 0.05, 0.1);
+    glVertex3f(0.05f, 0.05f, 0.1f);
 
-    glVertex3f(0.05, -0.05, 0.1);
+    glVertex3f(0.05f, -0.05f, 0.1f);
     glVertex3f(0, 0, 1);
-    glVertex3f(-0.05, -0.05, 0.1);
+    glVertex3f(-0.05f, -0.05f, 0.1f);
 
-    glVertex3f(-0.05, -0.05, 0.1);
+    glVertex3f(-0.05f, -0.05f, 0.1f);
     glVertex3f(0, 0, 1);
-    glVertex3f(-0.05, 0.05, 0.1);
+    glVertex3f(-0.05f, 0.05f, 0.1f);
 
-    glVertex3f(0.05, 0.05, 0.1);
+    glVertex3f(0.05f, 0.05f, 0.1f);
     glVertex3f(0, 0, 1);
-    glVertex3f(0.05, -0.05, 0.1);
+    glVertex3f(0.05f, -0.05f, 0.1f);
 
-    glVertex3f(0.05, -0.05, 0.1);
-    glVertex3f(-0.05, 0.05, 0.1);
-    glVertex3f(0.05, 0.05, 0.1);
-    glVertex3f(-0.05, -0.05, 0.1);
-    glVertex3f(-0.05, 0.05, 0.1);
-    glVertex3f(0.05, -0.05, 0.1);
+    glVertex3f(0.05f, -0.05f, 0.1f);
+    glVertex3f(-0.05f, 0.05f, 0.1f);
+    glVertex3f(0.05f, 0.05f, 0.1f);
+    glVertex3f(-0.05f, -0.05f, 0.1f);
+    glVertex3f(-0.05f, 0.05f, 0.1f);
+    glVertex3f(0.05f, -0.05f, 0.1f);
     glEnd();
 
 }
@@ -1848,7 +1848,7 @@ void GLWidgetOrtho::DrawUI_Button(QString text, int ButtonLocX, int ButtonLocY, 
         glEnd();
         glEnable(GL_DEPTH_TEST);
     }
-    glColor4f(0.6,0.6,0.6,1);
+    glColor4f(0.6f,0.6f,0.6f,1);
     glTranslatef(-ButtonLocX*ScaleFactor, ButtonLocY*ScaleFactor, 0.0);
 
     //Button text

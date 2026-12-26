@@ -79,8 +79,8 @@ GLWidget::GLWidget(QWidget *parent)
     BeamSuggestion = 0;
     PrintPickedNodeName = 0;
 
-    qtGreen = QColor::fromCmykF(0.40, 0.0, 1.0, 0.0);
-    qtPurple = QColor::fromCmykF(0.39, 0.39, 0.0, 0.0);
+    qtGreen = QColor::fromCmykF(0.40f, 0.0, 1.0, 0.0);
+    qtPurple = QColor::fromCmykF(0.39f, 0.39f, 0.0, 0.0);
     qtGrey = QColor::fromCmykF(0.25, 0.25, 0.25, 0.0);
     RotationMode = true;
 
@@ -95,13 +95,13 @@ GLWidget::GLWidget(QWidget *parent)
     pii = 2*qAsin(1);
 
     backgroundcolor.resize(4);
-    backgroundcolor[0] = 0.15;
-    backgroundcolor[1] = 0.15;
-    backgroundcolor[2] = 0.15;
-    backgroundcolor[3] = 0.15;
+    backgroundcolor[0] = 0.15f;
+    backgroundcolor[1] = 0.15f;
+    backgroundcolor[2] = 0.15f;
+    backgroundcolor[3] = 0.15f;
     gridcolor.resize(4);
     gridcolor[3] = 1.0;
-    MeshOpacity = 0.8;
+    MeshOpacity = 0.8f;
 
     //View offset in begin
     ViewOffsetX = 0;
@@ -706,55 +706,55 @@ void GLWidget::DrawAxisArrows()
     glBegin(GL_TRIANGLES);
     glColor3f(1.0, 0.0, 0.0);
     //X-Arrow
-    glVertex3f(0.9, -0.05, 0.05);
+    glVertex3f(0.9f, -0.05f, 0.05f);
     glVertex3f(1, 0, 0);
-    glVertex3f(0.9, 0.05, 0.05);
+    glVertex3f(0.9f, 0.05f, 0.05f);
 
-    glVertex3f(0.9, 0.05, -0.05);
+    glVertex3f(0.9f, 0.05f, -0.05f);
     glVertex3f(1, 0, 0);
-    glVertex3f(0.9, -0.05, -0.05);
+    glVertex3f(0.9f, -0.05f, -0.05f);
 
-    glVertex3f(0.9, -0.05, -0.05);
+    glVertex3f(0.9f, -0.05f, -0.05f);
     glVertex3f(1, 0, 0);
-    glVertex3f(0.9, -0.05, 0.05);
+    glVertex3f(0.9f, -0.05f, 0.05f);
 
-    glVertex3f(0.9, 0.05, 0.05);
+    glVertex3f(0.9f, 0.05f, 0.05f);
     glVertex3f(1, 0, 0);
-    glVertex3f(0.9, 0.05, -0.05);
+    glVertex3f(0.9f, 0.05f, -0.05f);
 
-    glVertex3f(0.9, 0.05, 0.05);
-    glVertex3f(0.9, 0.05, -0.05);
-    glVertex3f(0.9, -0.05, 0.05);
-    glVertex3f(0.9, -0.05, 0.05);
-    glVertex3f(0.9, 0.05, -0.05);
-    glVertex3f(0.9, -0.05, -0.05);
+    glVertex3f(0.9f, 0.05f, 0.05f);
+    glVertex3f(0.9f, 0.05f, -0.05f);
+    glVertex3f(0.9f, -0.05f, 0.05f);
+    glVertex3f(0.9f, -0.05f, 0.05f);
+    glVertex3f(0.9f, 0.05f, -0.05f);
+    glVertex3f(0.9f, -0.05f, -0.05f);
     glEnd();
 
     //Tall arrow
     glBegin(GL_TRIANGLES);
     glColor3f(1.0, 0.0, 0.0);
-    glVertex3f(0.1, -0.05, 0.05);
+    glVertex3f(0.1f, -0.05f, 0.05f);
     glVertex3f(1, 0, 0);
-    glVertex3f(0.1, 0.05, 0.05);
+    glVertex3f(0.1f, 0.05f, 0.05f);
 
-    glVertex3f(0.1, 0.05, -0.05);
+    glVertex3f(0.1f, 0.05f, -0.05f);
     glVertex3f(1, 0, 0);
-    glVertex3f(0.1, -0.05, -0.05);
+    glVertex3f(0.1f, -0.05f, -0.05f);
 
-    glVertex3f(0.1, -0.05, -0.05);
+    glVertex3f(0.1f, -0.05f, -0.05f);
     glVertex3f(1, 0, 0);
-    glVertex3f(0.1, -0.05, 0.05);
+    glVertex3f(0.1f, -0.05f, 0.05f);
 
-    glVertex3f(0.1, 0.05, 0.05);
+    glVertex3f(0.1f, 0.05f, 0.05f);
     glVertex3f(1, 0, 0);
-    glVertex3f(0.1, 0.05, -0.05);
+    glVertex3f(0.1f, 0.05f, -0.05f);
 
-    glVertex3f(0.1, 0.05, 0.05);
-    glVertex3f(0.1, 0.05, -0.05);
-    glVertex3f(0.1, -0.05, 0.05);
-    glVertex3f(0.1, -0.05, 0.05);
-    glVertex3f(0.1, 0.05, -0.05);
-    glVertex3f(0.1, -0.05, -0.05);
+    glVertex3f(0.1f, 0.05f, 0.05f);
+    glVertex3f(0.1f, 0.05f, -0.05f);
+    glVertex3f(0.1f, -0.05f, 0.05f);
+    glVertex3f(0.1f, -0.05f, 0.05f);
+    glVertex3f(0.1f, 0.05f, -0.05f);
+    glVertex3f(0.1f, -0.05f, -0.05f);
 
     glEnd();
     //Y-Arrow
@@ -762,28 +762,28 @@ void GLWidget::DrawAxisArrows()
     glBegin(GL_TRIANGLES);
     glColor3f(0.0, 1.0, 0.0);
 
-    glVertex3f(0.05, 0.9, 0.05);
+    glVertex3f(0.05f, 0.9f, 0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(-0.05, 0.9, 0.05);
+    glVertex3f(-0.05f, 0.9f, 0.05f);
 
-    glVertex3f(-0.05, 0.9, -0.05);
+    glVertex3f(-0.05f, 0.9f, -0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(0.05,0.9,  -0.05);
+    glVertex3f(0.05f,0.9f,  -0.05f);
 
-    glVertex3f(-0.05,0.9,  0.05);
+    glVertex3f(-0.05f,0.9f,  0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(-0.05, 0.9, -0.05);
+    glVertex3f(-0.05f, 0.9f, -0.05f);
 
-    glVertex3f(0.05, 0.9, -0.05);
+    glVertex3f(0.05f, 0.9f, -0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(0.05, 0.9, 0.05);
+    glVertex3f(0.05f, 0.9f, 0.05f);
 
-    glVertex3f(-0.05, 0.9, 0.05);
-    glVertex3f(0.05, 0.9, -0.05);
-    glVertex3f(0.05, 0.9, 0.05);
-    glVertex3f(-0.05, 0.9, -0.05);
-    glVertex3f(0.05, 0.9, -0.05);
-    glVertex3f(-0.05, 0.9, 0.05);
+    glVertex3f(-0.05f, 0.9f, 0.05f);
+    glVertex3f(0.05f, 0.9f, -0.05f);
+    glVertex3f(0.05f, 0.9f, 0.05f);
+    glVertex3f(-0.05f, 0.9f, -0.05f);
+    glVertex3f(0.05f, 0.9f, -0.05f);
+    glVertex3f(-0.05f, 0.9f, 0.05f);
 
     glEnd();
 
@@ -791,28 +791,28 @@ void GLWidget::DrawAxisArrows()
     glBegin(GL_TRIANGLES);
     glColor3f(0.0, 1.0, 0.0);
 
-    glVertex3f(0.05, 0.1, 0.05);
+    glVertex3f(0.05f, 0.1f, 0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(-0.05, 0.1, 0.05);
+    glVertex3f(-0.05f, 0.1f, 0.05f);
 
-    glVertex3f(-0.05, 0.1, -0.05);
+    glVertex3f(-0.05f, 0.1f, -0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(0.05,0.1,  -0.05);
+    glVertex3f(0.05f,0.1f,  -0.05f);
 
-    glVertex3f(-0.05,0.1,  0.05);
+    glVertex3f(-0.05f,0.1f,  0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(-0.05, 0.1, -0.05);
+    glVertex3f(-0.05f, 0.1f, -0.05f);
 
-    glVertex3f(0.05, 0.1, -0.05);
+    glVertex3f(0.05f, 0.1f, -0.05f);
     glVertex3f(0, 1, 0);
-    glVertex3f(0.05, 0.1, 0.05);
+    glVertex3f(0.05f, 0.1f, 0.05f);
 
-    glVertex3f(-0.05, 0.1, 0.05);
-    glVertex3f(0.05, 0.1, -0.05);
-    glVertex3f(0.05, 0.1, 0.05);
-    glVertex3f(-0.05, 0.1, -0.05);
-    glVertex3f(0.05, 0.1, -0.05);
-    glVertex3f(-0.05, 0.1, 0.05);
+    glVertex3f(-0.05f, 0.1f, 0.05f);
+    glVertex3f(0.05f, 0.1f, -0.05f);
+    glVertex3f(0.05f, 0.1f, 0.05f);
+    glVertex3f(-0.05f, 0.1f, -0.05f);
+    glVertex3f(0.05f, 0.1f, -0.05f);
+    glVertex3f(-0.05f, 0.1f, 0.05f);
 
     glEnd();
 
@@ -820,28 +820,28 @@ void GLWidget::DrawAxisArrows()
     glBegin(GL_TRIANGLES);
     glColor3f(0.0, 0.0, 1.0);
 
-    glVertex3f(-0.05, 0.05, 0.9);
+    glVertex3f(-0.05f, 0.05f, 0.9f);
     glVertex3f(0, 0, 1);
-    glVertex3f(0.05, 0.05, 0.9);
+    glVertex3f(0.05f, 0.05f, 0.9f);
 
-    glVertex3f(0.05, -0.05, 0.9);
+    glVertex3f(0.05f, -0.05f, 0.9f);
     glVertex3f(0, 0, 1);
-    glVertex3f(-0.05, -0.05, 0.9);
+    glVertex3f(-0.05f, -0.05f, 0.9f);
 
-    glVertex3f(-0.05, -0.05, 0.9);
+    glVertex3f(-0.05f, -0.05f, 0.9f);
     glVertex3f(0, 0, 1);
-    glVertex3f(-0.05, 0.05, 0.9);
+    glVertex3f(-0.05f, 0.05f, 0.9f);
 
-    glVertex3f(0.05, 0.05, 0.9);
+    glVertex3f(0.05f, 0.05f, 0.9f);
     glVertex3f(0, 0, 1);
-    glVertex3f(0.05, -0.05, 0.9);
+    glVertex3f(0.05f, -0.05f, 0.9f);
 
-    glVertex3f(0.05, -0.05, 0.9);
-    glVertex3f(-0.05, 0.05, 0.9);
-    glVertex3f(0.05, 0.05, 0.9);
-    glVertex3f(-0.05, -0.05, 0.9);
-    glVertex3f(-0.05, 0.05, 0.9);
-    glVertex3f(0.05, -0.05, 0.9);
+    glVertex3f(0.05f, -0.05f, 0.9f);
+    glVertex3f(-0.05f, 0.05f, 0.9f);
+    glVertex3f(0.05f, 0.05f, 0.9f);
+    glVertex3f(-0.05f, -0.05f, 0.9f);
+    glVertex3f(-0.05f, 0.05f, 0.9f);
+    glVertex3f(0.05f, -0.05f, 0.9f);
 
     glEnd();
 
@@ -849,28 +849,28 @@ void GLWidget::DrawAxisArrows()
     glBegin(GL_TRIANGLES);
     glColor3f(0.0, 0.0, 1.0);
 
-    glVertex3f(-0.05, 0.05, 0.1);
+    glVertex3f(-0.05f, 0.05f, 0.1f);
     glVertex3f(0, 0, 1);
-    glVertex3f(0.05, 0.05, 0.1);
+    glVertex3f(0.05f, 0.05f, 0.1f);
 
-    glVertex3f(0.05, -0.05, 0.1);
+    glVertex3f(0.05f, -0.05f, 0.1f);
     glVertex3f(0, 0, 1);
-    glVertex3f(-0.05, -0.05, 0.1);
+    glVertex3f(-0.05f, -0.05f, 0.1f);
 
-    glVertex3f(-0.05, -0.05, 0.1);
+    glVertex3f(-0.05f, -0.05f, 0.1f);
     glVertex3f(0, 0, 1);
-    glVertex3f(-0.05, 0.05, 0.1);
+    glVertex3f(-0.05f, 0.05f, 0.1f);
 
-    glVertex3f(0.05, 0.05, 0.1);
+    glVertex3f(0.05f, 0.05f, 0.1f);
     glVertex3f(0, 0, 1);
-    glVertex3f(0.05, -0.05, 0.1);
+    glVertex3f(0.05f, -0.05f, 0.1f);
 
-    glVertex3f(0.05, -0.05, 0.1);
-    glVertex3f(-0.05, 0.05, 0.1);
-    glVertex3f(0.05, 0.05, 0.1);
-    glVertex3f(-0.05, -0.05, 0.1);
-    glVertex3f(-0.05, 0.05, 0.1);
-    glVertex3f(0.05, -0.05, 0.1);
+    glVertex3f(0.05f, -0.05f, 0.1f);
+    glVertex3f(-0.05f, 0.05f, 0.1f);
+    glVertex3f(0.05f, 0.05f, 0.1f);
+    glVertex3f(-0.05f, -0.05f, 0.1f);
+    glVertex3f(-0.05f, 0.05f, 0.1f);
+    glVertex3f(0.05f, -0.05f, 0.1f);
     glEnd();
 
 }
@@ -1012,7 +1012,7 @@ void GLWidget::paintGL()
     else if(ScalingNodes > 0) Draw3DCursor_Scale();
     else if(RotatingNodes > 0) Draw3DCursor_Rotate();
     else if(ShowArrows); //DrawAxisArrows();
-    glColor3f(0.6, 0.6, 0.6);  //Set text color
+    glColor3f(0.6f, 0.6f, 0.6f);  //Set text color
     renderText(10, yHeight-20, TextOverlay, QFont( "Arial", 14, QFont::Bold, 0 ) );
 
     if(MoveAxis > 0)
@@ -3292,156 +3292,156 @@ void GLWidget::Draw3DCursor_Scale()
     glBegin(GL_TRIANGLES);
     glColor3f(0.0, 1.0, 0.0);
 
-    glVertex3f(0.05, 0.05, -0.05);
-    glVertex3f(-0.05, 0.05, -0.05);
-    glVertex3f(0.05, 1, -0.05);
+    glVertex3f(0.05f, 0.05f, -0.05f);
+    glVertex3f(-0.05f, 0.05f, -0.05f);
+    glVertex3f(0.05f, 1, -0.05f);
 
-    glVertex3f(-0.05, 0.05, -0.05);
-    glVertex3f(-0.05, 1, -0.05);
-    glVertex3f(0.05, 1, -0.05);
+    glVertex3f(-0.05f, 0.05f, -0.05f);
+    glVertex3f(-0.05f, 1, -0.05f);
+    glVertex3f(0.05f, 1, -0.05f);
 
-    glVertex3f(0.05, 0.05, 0.05);
-    glVertex3f(0.05, 1, 0.05);
-    glVertex3f(-0.05, 0.05, 0.05);
+    glVertex3f(0.05f, 0.05f, 0.05f);
+    glVertex3f(0.05f, 1, 0.05f);
+    glVertex3f(-0.05f, 0.05f, 0.05f);
 
-    glVertex3f(-0.05, 0.05, 0.05);
-    glVertex3f(0.05, 1, 0.05);
-    glVertex3f(-0.05, 1, 0.05);
+    glVertex3f(-0.05f, 0.05f, 0.05f);
+    glVertex3f(0.05f, 1, 0.05f);
+    glVertex3f(-0.05f, 1, 0.05f);
 
-    glVertex3f(0.05, 0.05, 0.05);
-    glVertex3f(0.05, 0.05, -0.05);
-    glVertex3f(0.05, 1, 0.05);
+    glVertex3f(0.05f, 0.05f, 0.05f);
+    glVertex3f(0.05f, 0.05f, -0.05f);
+    glVertex3f(0.05f, 1, 0.05f);
 
-    glVertex3f(0.05, 0.05, -0.05);
-    glVertex3f(0.05, 1, -0.05);
-    glVertex3f(0.05, 1, 0.05);
+    glVertex3f(0.05f, 0.05f, -0.05f);
+    glVertex3f(0.05f, 1, -0.05f);
+    glVertex3f(0.05f, 1, 0.05f);
 
-    glVertex3f(-0.05, 0.05, 0.05);
-    glVertex3f(-0.05, 1, 0.05);
-    glVertex3f(-0.05, 0.05, -0.05);
+    glVertex3f(-0.05f, 0.05f, 0.05f);
+    glVertex3f(-0.05f, 1, 0.05f);
+    glVertex3f(-0.05f, 0.05f, -0.05f);
 
-    glVertex3f(-0.05, 0.05, -0.05);
-    glVertex3f(-0.05, 1, 0.05);
-    glVertex3f(-0.05, 1, -0.05);
+    glVertex3f(-0.05f, 0.05f, -0.05f);
+    glVertex3f(-0.05f, 1, 0.05f);
+    glVertex3f(-0.05f, 1, -0.05f);
 
-    glVertex3f(-0.05, 1, 0.05);
-    glVertex3f(0.05, 1, 0.05);
-    glVertex3f(-0.05, 1, -0.05);
+    glVertex3f(-0.05f, 1, 0.05f);
+    glVertex3f(0.05f, 1, 0.05f);
+    glVertex3f(-0.05f, 1, -0.05f);
 
-    glVertex3f(-0.05, 1, -0.05);
-    glVertex3f(0.05, 1, 0.05);
-    glVertex3f(0.05, 1, -0.05);
+    glVertex3f(-0.05f, 1, -0.05f);
+    glVertex3f(0.05f, 1, 0.05f);
+    glVertex3f(0.05f, 1, -0.05f);
 
-    glVertex3f(-0.05, 0.05, 0.05);
-    glVertex3f(-0.05, 0.05, -0.05);
-    glVertex3f(0.05, 0.05, 0.05);
+    glVertex3f(-0.05f, 0.05f, 0.05f);
+    glVertex3f(-0.05f, 0.05f, -0.05f);
+    glVertex3f(0.05f, 0.05f, 0.05f);
 
-    glVertex3f(-0.05, 0.05, -0.05);
-    glVertex3f(0.05, 0.05, -0.05);
-    glVertex3f(0.05, 0.05, 0.05);
+    glVertex3f(-0.05f, 0.05f, -0.05f);
+    glVertex3f(0.05f, 0.05f, -0.05f);
+    glVertex3f(0.05f, 0.05f, 0.05f);
 
 
     //X-arrow
     glColor3f(1.0, 0.0, 0.0);
 
-    glVertex3f(0.05, 0.05, -0.05);
-    glVertex3f(1, 0.05, -0.05);
-    glVertex3f(0.05, -0.05, -0.05);
+    glVertex3f(0.05f, 0.05f, -0.05f);
+    glVertex3f(1, 0.05f, -0.05f);
+    glVertex3f(0.05f, -0.05f, -0.05f);
 
-    glVertex3f(0.05, -0.05, -0.05);
-    glVertex3f(1, 0.05, -0.05);
-    glVertex3f(1, -0.05, -0.05);
+    glVertex3f(0.05f, -0.05f, -0.05f);
+    glVertex3f(1, 0.05f, -0.05f);
+    glVertex3f(1, -0.05f, -0.05f);
 
-    glVertex3f(0.05, 0.05, 0.05);
-    glVertex3f(0.05, -0.05, 0.05);
-    glVertex3f(1, 0.05, 0.05);
+    glVertex3f(0.05f, 0.05f, 0.05f);
+    glVertex3f(0.05f, -0.05f, 0.05f);
+    glVertex3f(1, 0.05f, 0.05f);
 
-    glVertex3f(0.05, -0.05, 0.05);
-    glVertex3f(1, -0.05, 0.05);
-    glVertex3f(1, 0.05, 0.05);
+    glVertex3f(0.05f, -0.05f, 0.05f);
+    glVertex3f(1, -0.05f, 0.05f);
+    glVertex3f(1, 0.05f, 0.05f);
 
-    glVertex3f(0.05, 0.05, 0.05);
-    glVertex3f(1, 0.05, 0.05);
-    glVertex3f(0.05, 0.05, -0.05);
+    glVertex3f(0.05f, 0.05f, 0.05f);
+    glVertex3f(1, 0.05f, 0.05f);
+    glVertex3f(0.05f, 0.05f, -0.05f);
 
-    glVertex3f(0.05, 0.05, -0.05);
-    glVertex3f(1, 0.05, 0.05);
-    glVertex3f(1, 0.05, -0.05);
+    glVertex3f(0.05f, 0.05f, -0.05f);
+    glVertex3f(1, 0.05f, 0.05f);
+    glVertex3f(1, 0.05f, -0.05f);
 
-    glVertex3f(0.05, -0.05, 0.05);
-    glVertex3f(0.05, -0.05, -0.05);
-    glVertex3f(1, -0.05, 0.05);
+    glVertex3f(0.05f, -0.05f, 0.05f);
+    glVertex3f(0.05f, -0.05f, -0.05f);
+    glVertex3f(1, -0.05f, 0.05f);
 
-    glVertex3f(0.05, -0.05, -0.05);
-    glVertex3f(1, -0.05, -0.05);
-    glVertex3f(1, -0.05, 0.05);
+    glVertex3f(0.05f, -0.05f, -0.05f);
+    glVertex3f(1, -0.05f, -0.05f);
+    glVertex3f(1, -0.05f, 0.05f);
 
-    glVertex3f(1, -0.05, 0.05);
-    glVertex3f(1, -0.05, -0.05);
-    glVertex3f(1, 0.05, 0.05);
+    glVertex3f(1, -0.05f, 0.05f);
+    glVertex3f(1, -0.05f, -0.05f);
+    glVertex3f(1, 0.05f, 0.05f);
 
-    glVertex3f(1, -0.05, -0.05);
-    glVertex3f(1, 0.05, -0.05);
-    glVertex3f(1, 0.05, 0.05);
+    glVertex3f(1, -0.05f, -0.05f);
+    glVertex3f(1, 0.05f, -0.05f);
+    glVertex3f(1, 0.05f, 0.05f);
 
-    glVertex3f(0.05, -0.05, 0.05);
-    glVertex3f(0.05, 0.05, 0.05);
-    glVertex3f(0.05, -0.05, -0.05);
+    glVertex3f(0.05f, -0.05f, 0.05f);
+    glVertex3f(0.05f, 0.05f, 0.05f);
+    glVertex3f(0.05f, -0.05f, -0.05f);
 
-    glVertex3f(0.05, -0.05, -0.05);
-    glVertex3f(0.05, 0.05, 0.05);
-    glVertex3f(0.05, 0.05, -0.05);
+    glVertex3f(0.05f, -0.05f, -0.05f);
+    glVertex3f(0.05f, 0.05f, 0.05f);
+    glVertex3f(0.05f, 0.05f, -0.05f);
 
     //Z-arrow
     glColor3f(0.0, 0.0, 1.0);
 
-    glVertex3f(0.05, -0.05, 0.05);
-    glVertex3f(-0.05, -0.05, 0.05);
-    glVertex3f(0.05, -0.05, 1);
+    glVertex3f(0.05f, -0.05f, 0.05f);
+    glVertex3f(-0.05f, -0.05f, 0.05f);
+    glVertex3f(0.05f, -0.05f, 1);
 
-    glVertex3f(-0.05, -0.05, 0.05);
-    glVertex3f(-0.05, -0.05, 1);
-    glVertex3f(0.05,  -0.05, 1);
+    glVertex3f(-0.05f, -0.05f, 0.05f);
+    glVertex3f(-0.05f, -0.05f, 1);
+    glVertex3f(0.05f,  -0.05f, 1);
 
-    glVertex3f(0.05, 0.05, 0.05);
-    glVertex3f(0.05,  0.05, 1);
-    glVertex3f(-0.05, 0.05, 0.05);
+    glVertex3f(0.05f, 0.05f, 0.05f);
+    glVertex3f(0.05f,  0.05f, 1);
+    glVertex3f(-0.05f, 0.05f, 0.05f);
 
-    glVertex3f(-0.05, 0.05, 0.05);
-    glVertex3f(0.05, 0.05, 1);
-    glVertex3f(-0.05, 0.05, 1);
+    glVertex3f(-0.05f, 0.05f, 0.05f);
+    glVertex3f(0.05f, 0.05f, 1);
+    glVertex3f(-0.05f, 0.05f, 1);
 
-    glVertex3f(0.05, 0.05, 0.05);
-    glVertex3f(0.05, -0.05, 0.05);
-    glVertex3f(0.05,  0.05, 1);
+    glVertex3f(0.05f, 0.05f, 0.05f);
+    glVertex3f(0.05f, -0.05f, 0.05f);
+    glVertex3f(0.05f,  0.05f, 1);
 
-    glVertex3f(0.05, -0.05, 0.05);
-    glVertex3f(0.05,  -0.05, 1);
-    glVertex3f(0.05,  0.05, 1);
+    glVertex3f(0.05f, -0.05f, 0.05f);
+    glVertex3f(0.05f,  -0.05f, 1);
+    glVertex3f(0.05f,  0.05f, 1);
 
-    glVertex3f(-0.05, 0.05, 0.05);
-    glVertex3f(-0.05,  0.05, 1);
-    glVertex3f(-0.05, -0.05, 0.05);
+    glVertex3f(-0.05f, 0.05f, 0.05f);
+    glVertex3f(-0.05f,  0.05f, 1);
+    glVertex3f(-0.05f, -0.05f, 0.05f);
 
-    glVertex3f(-0.05, -0.05, 0.05);
-    glVertex3f(-0.05,  0.05, 1);
-    glVertex3f(-0.05,  -0.05, 1);
+    glVertex3f(-0.05f, -0.05f, 0.05f);
+    glVertex3f(-0.05f,  0.05f, 1);
+    glVertex3f(-0.05f,  -0.05f, 1);
 
-    glVertex3f(-0.05,  0.05, 1);
-    glVertex3f(0.05, 0.05, 1);
-    glVertex3f(-0.05, -0.05, 1);
+    glVertex3f(-0.05f,  0.05f, 1);
+    glVertex3f(0.05f, 0.05f, 1);
+    glVertex3f(-0.05f, -0.05f, 1);
 
-    glVertex3f(-0.05, -0.05, 1);
-    glVertex3f(0.05, 0.05, 1);
-    glVertex3f(0.05, -0.05, 1);
+    glVertex3f(-0.05f, -0.05f, 1);
+    glVertex3f(0.05f, 0.05f, 1);
+    glVertex3f(0.05f, -0.05f, 1);
 
-    glVertex3f(-0.05, 0.05, 0.05);
-    glVertex3f(-0.05, -0.05, 0.05);
-    glVertex3f(0.05, 0.05, 0.05);
+    glVertex3f(-0.05f, 0.05f, 0.05f);
+    glVertex3f(-0.05f, -0.05f, 0.05f);
+    glVertex3f(0.05f, 0.05f, 0.05f);
 
-    glVertex3f(-0.05, -0.05, 0.05);
-    glVertex3f(0.05, -0.05, 0.05);
-    glVertex3f(0.05, 0.05, 0.05);
+    glVertex3f(-0.05f, -0.05f, 0.05f);
+    glVertex3f(0.05f, -0.05f, 0.05f);
+    glVertex3f(0.05f, 0.05f, 0.05f);
 
     glEnd();
 
@@ -3471,35 +3471,35 @@ void GLWidget::Draw3DCursor_Rotate()
     glColor3f(1.0, 0.0, 0.0);
     for(int i=0; i<24; i++)
     {
-        glVertex3f(-0.05, qSin(angle*i)*1.00, qCos(angle*i)*1.00);
+        glVertex3f(-0.05f, qSin(angle*i)*1.00, qCos(angle*i)*1.00);
         glVertex3f(0.0, qSin(angle*i)*1.05, qCos(angle*i)*1.05);
-        glVertex3f(-0.05, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
+        glVertex3f(-0.05f, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
 
-        glVertex3f(-0.05, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
+        glVertex3f(-0.05f, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
         glVertex3f(0.0, qSin(angle*i)*1.05, qCos(angle*i)*1.05);
         glVertex3f(0.0, qSin(angle*(i+1))*1.05, qCos(angle*(i+1))*1.05);
 
-        glVertex3f(-0.05, qSin(angle*i)*1.00, qCos(angle*i)*1.00);
-        glVertex3f(-0.05, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
+        glVertex3f(-0.05f, qSin(angle*i)*1.00, qCos(angle*i)*1.00);
+        glVertex3f(-0.05f, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
         glVertex3f(0.0, qSin(angle*i)*0.95, qCos(angle*i)*0.95);
 
-        glVertex3f(-0.05, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
+        glVertex3f(-0.05f, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
         glVertex3f(0.0, qSin(angle*(i+1))*0.95, qCos(angle*(i+1))*0.95);
         glVertex3f(0.0, qSin(angle*i)*0.95, qCos(angle*i)*0.95);
 
-        glVertex3f(0.05, qSin(angle*i)*1.00, qCos(angle*i)*1.00);
-        glVertex3f(0.05, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
+        glVertex3f(0.05f, qSin(angle*i)*1.00, qCos(angle*i)*1.00);
+        glVertex3f(0.05f, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
         glVertex3f(0.0, qSin(angle*i)*1.05, qCos(angle*i)*1.05);
 
-        glVertex3f(0.05, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
+        glVertex3f(0.05f, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
         glVertex3f(0.0, qSin(angle*(i+1))*1.05, qCos(angle*(i+1))*1.05);
         glVertex3f(0.0, qSin(angle*i)*1.05, qCos(angle*i)*1.05);
 
-        glVertex3f(0.05, qSin(angle*i)*1.00, qCos(angle*i)*1.00);
+        glVertex3f(0.05f, qSin(angle*i)*1.00, qCos(angle*i)*1.00);
         glVertex3f(0.0, qSin(angle*i)*0.95, qCos(angle*i)*0.95);
-        glVertex3f(0.05, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
+        glVertex3f(0.05f, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
 
-        glVertex3f(0.05, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
+        glVertex3f(0.05f, qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00);
         glVertex3f(0.0, qSin(angle*i)*0.95, qCos(angle*i)*0.95);
         glVertex3f(0.0, qSin(angle*(i+1))*0.95, qCos(angle*(i+1))*0.95);
     }
@@ -3508,35 +3508,35 @@ void GLWidget::Draw3DCursor_Rotate()
     glColor3f(0.0, 1.0, 0.0);
     for(int i=0; i<24; i++)
     {
-        glVertex3f(qSin(angle*i)*1.00,-0.05, qCos(angle*i)*1.00);
+        glVertex3f(qSin(angle*i)*1.00,-0.05f, qCos(angle*i)*1.00);
         glVertex3f(qSin(angle*i)*1.05,0.0, qCos(angle*i)*1.05);
-        glVertex3f(qSin(angle*(i+1))*1.00,-0.05, qCos(angle*(i+1))*1.00);
+        glVertex3f(qSin(angle*(i+1))*1.00,-0.05f, qCos(angle*(i+1))*1.00);
 
-        glVertex3f(qSin(angle*(i+1))*1.00,-0.05, qCos(angle*(i+1))*1.00);
+        glVertex3f(qSin(angle*(i+1))*1.00,-0.05f, qCos(angle*(i+1))*1.00);
         glVertex3f(qSin(angle*i)*1.05,0.0, qCos(angle*i)*1.05);
         glVertex3f(qSin(angle*(i+1))*1.05,0.0, qCos(angle*(i+1))*1.05);
 
-        glVertex3f(qSin(angle*i)*1.00,-0.05, qCos(angle*i)*1.00);
-        glVertex3f(qSin(angle*(i+1))*1.00,-0.05, qCos(angle*(i+1))*1.00);
+        glVertex3f(qSin(angle*i)*1.00,-0.05f, qCos(angle*i)*1.00);
+        glVertex3f(qSin(angle*(i+1))*1.00,-0.05f, qCos(angle*(i+1))*1.00);
         glVertex3f(qSin(angle*i)*0.95,0.0, qCos(angle*i)*0.95);
 
-        glVertex3f(qSin(angle*(i+1))*1.00,-0.05, qCos(angle*(i+1))*1.00);
+        glVertex3f(qSin(angle*(i+1))*1.00,-0.05f, qCos(angle*(i+1))*1.00);
         glVertex3f(qSin(angle*(i+1))*0.95,0.0, qCos(angle*(i+1))*0.95);
         glVertex3f(qSin(angle*i)*0.95,0.0, qCos(angle*i)*0.95);
 
-        glVertex3f(qSin(angle*i)*1.00, 0.05,  qCos(angle*i)*1.00);
-        glVertex3f(qSin(angle*(i+1))*1.00, 0.05,  qCos(angle*(i+1))*1.00);
+        glVertex3f(qSin(angle*i)*1.00, 0.05f,  qCos(angle*i)*1.00);
+        glVertex3f(qSin(angle*(i+1))*1.00, 0.05f,  qCos(angle*(i+1))*1.00);
         glVertex3f(qSin(angle*i)*1.05 ,0.0 , qCos(angle*i)*1.05);
 
-        glVertex3f(qSin(angle*(i+1))*1.00, 0.05,  qCos(angle*(i+1))*1.00);
+        glVertex3f(qSin(angle*(i+1))*1.00, 0.05f,  qCos(angle*(i+1))*1.00);
         glVertex3f(qSin(angle*(i+1))*1.05, 0.0,  qCos(angle*(i+1))*1.05);
         glVertex3f(qSin(angle*i)*1.05, 0.0,  qCos(angle*i)*1.05);
 
-        glVertex3f(qSin(angle*i)*1.00, 0.05,  qCos(angle*i)*1.00);
+        glVertex3f(qSin(angle*i)*1.00, 0.05f,  qCos(angle*i)*1.00);
         glVertex3f(qSin(angle*i)*0.95, 0.0,  qCos(angle*i)*0.95);
-        glVertex3f(qSin(angle*(i+1))*1.00, 0.05,  qCos(angle*(i+1))*1.00);
+        glVertex3f(qSin(angle*(i+1))*1.00, 0.05f,  qCos(angle*(i+1))*1.00);
 
-        glVertex3f(qSin(angle*(i+1))*1.00, 0.05,  qCos(angle*(i+1))*1.00);
+        glVertex3f(qSin(angle*(i+1))*1.00, 0.05f,  qCos(angle*(i+1))*1.00);
         glVertex3f(qSin(angle*i)*0.95, 0.0,  qCos(angle*i)*0.95);
         glVertex3f(qSin(angle*(i+1))*0.95, 0.0,  qCos(angle*(i+1))*0.95);
     }
@@ -3544,35 +3544,35 @@ void GLWidget::Draw3DCursor_Rotate()
     glColor3f(0.0, 0.0, 1.0);
     for(int i=0; i<24; i++)
     {
-        glVertex3f(qSin(angle*i)*1.00, qCos(angle*i)*1.00, -0.05);
+        glVertex3f(qSin(angle*i)*1.00, qCos(angle*i)*1.00, -0.05f);
         glVertex3f(qSin(angle*i)*1.05, qCos(angle*i)*1.05, 0.0);
-        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, -0.05);
+        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, -0.05f);
 
-        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, -0.05);
+        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, -0.05f);
         glVertex3f(qSin(angle*i)*1.05, qCos(angle*i)*1.05, 0.0);
         glVertex3f(qSin(angle*(i+1))*1.05, qCos(angle*(i+1))*1.05, 0.0);
 
-        glVertex3f(qSin(angle*i)*1.00, qCos(angle*i)*1.00, -0.05);
-        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, -0.05);
+        glVertex3f(qSin(angle*i)*1.00, qCos(angle*i)*1.00, -0.05f);
+        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, -0.05f);
         glVertex3f(qSin(angle*i)*0.95, qCos(angle*i)*0.95, 0.0);
 
-        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, -0.05);
+        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, -0.05f);
         glVertex3f(qSin(angle*(i+1))*0.95, qCos(angle*(i+1))*0.95, 0.0);
         glVertex3f(qSin(angle*i)*0.95, qCos(angle*i)*0.95, 0.0);
 
-        glVertex3f(qSin(angle*i)*1.00, qCos(angle*i)*1.00, 0.05);
-        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, 0.05);
+        glVertex3f(qSin(angle*i)*1.00, qCos(angle*i)*1.00, 0.05f);
+        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, 0.05f);
         glVertex3f(qSin(angle*i)*1.05, qCos(angle*i)*1.05, 0.0);
 
-        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, 0.05);
+        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, 0.05f);
         glVertex3f(qSin(angle*(i+1))*1.05, qCos(angle*(i+1))*1.05, 0.0);
         glVertex3f(qSin(angle*i)*1.05, qCos(angle*i)*1.05, 0.0);
 
-        glVertex3f(qSin(angle*i)*1.00, qCos(angle*i)*1.00, 0.05);
+        glVertex3f(qSin(angle*i)*1.00, qCos(angle*i)*1.00, 0.05f);
         glVertex3f(qSin(angle*i)*0.95, qCos(angle*i)*0.95, 0.0);
-        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, 0.05);
+        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, 0.05f);
 
-        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, 0.05);
+        glVertex3f(qSin(angle*(i+1))*1.00, qCos(angle*(i+1))*1.00, 0.05f);
         glVertex3f(qSin(angle*i)*0.95, qCos(angle*i)*0.95, 0.0);
         glVertex3f(qSin(angle*(i+1))*0.95, qCos(angle*(i+1))*0.95, 0.0);
     }
