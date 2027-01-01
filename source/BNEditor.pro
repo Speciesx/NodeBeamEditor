@@ -53,6 +53,7 @@ HEADERS  += mainwindow.h \
     RoRPhysics.h \
     RoRSyntax.h \
     RoRSections.h \
+    RoRWheels.h \
     RoRAnimation.h \
     RoREvents.h \
     RoRTexture.h \

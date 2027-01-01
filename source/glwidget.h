@@ -74,6 +74,7 @@ public:
     bool NodePicking = false;
 
     float ZoomFactor = 0;
+    QMatrix4x4 Projection() const;   //perspective of the current zoom
     int PickedNode1 = 0;
 
     int BeamNode1 = 0;

@@ -13,6 +13,7 @@
 
 #include "mainwindow.h"
 #include "RoRSections.h"
+#include "RoRWheels.h"
 #include "EditorPrefs.h"
 #include <QDateTime>
 #include <QMenu>
@@ -895,6 +896,7 @@ MainWindow::MainWindow(QWidget *parent) :
     QSplitter *splitter3 = new QSplitter;
     splitter3->addWidget(ui->frame);
     splitter3->addWidget(ui->frame_11);
+    splitter3->setStretchFactor(1, 1);     //a larger window: the views grow, the panel keeps its width
     ui->horizontalLayout_2->addWidget(splitter3);
 
     /* Colors of the user interface (light, as in the concept). Set again
@@ -3658,7 +3660,19 @@ void MainWindow::ShowRoRPage(int page)
     ui->tabWidget->setCurrentIndex(index);
     //Drivetrain, Aircraft, Boat on top: their panel stays (no tabs on the left)
     QWidget *panel = LeftPanelOfTop(ui->EditorTab->currentWidget());
-    LeftStackWidget->setCurrentWidget(panel ? panel : ui->tabWidget);
+    if(panel) { ShowLeftPanel(panel); }
+    else { LeftStackWidget->setCurrentWidget(ui->tabWidget); }
+}
+
+/* Show the panel of a top tab on the left. The panels are built only while
+   they are shown, so it gets the values of the vehicle that is open now. */
+void MainWindow::ShowLeftPanel(QWidget *panel)
+{
+    LeftStackWidget->setCurrentWidget(panel);
+    if(panel == RoREngineView) { UpdateRoREngine(); }
+    else if(panel == RoRWheelsView) { UpdateWheelsPanel(); }
+    else if(panel == RoRVehicleView) { UpdateRoRVehicle(); }
+    else { for(int i=0; i<ListTabCount; i++) { if(panel == ListViews[i]) { UpdateListPanel(i); } } }
 }
 
 /* Only the tabs that fit the type of the vehicle (.truck, .boat, .airplane, ...) */
@@ -4933,12 +4947,8 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
         QWidget *panel = LeftPanelOfTop(top);
         if(panel)
         {
-            LeftStackWidget->setCurrentWidget(panel);
-            if(top == DrivetrainTopPage) UpdateRoREngine();
-            else if(ListIndexOfTop(top) >= 0) UpdateListPanel(ListIndexOfTop(top));
-            else if(panel == RoRWheelsView) UpdateWheelsPanel();
-            else if(panel == RoRVehicleView) UpdateRoRVehicle();
-            else if(top == ChecksTopPage) RunRoRChecksUI();   //the vehicle may have changed since the last run
+            ShowLeftPanel(panel);
+            if(top == ChecksTopPage) RunRoRChecksUI();   //the vehicle may have changed since the last run
         }
         if(top != ListTopPages[ListTabIndex("Meshes")]) UpdateAnimBar();   //hidden there
         //what was lit up belongs to the tab it was clicked in
@@ -4948,7 +4958,7 @@ QWidget *MainWindow::BuildDrivetrainTopPage()
             CurrentNodeBeam->RoRGlowNodes.clear();
             ChecksGlowItem = nullptr;
             if(RoRIssueTree) RoRIssueTree->clearSelection();
-            if(ListIndexOfTop(top) >= 0) UpdateListPanel(ListIndexOfTop(top));
+            if(panel) ShowLeftPanel(panel);
             RefreshGLViews();
         }
         bool listShown = false;
@@ -5279,7 +5289,7 @@ static void RoRValueIssues(const NodeBeam *nb, QVector<RoRIssue> &issues)
 
 static RoRElementKind RoRKindOfSection(const QString &s)
 {
-    if(s == "wheels" || s == "wheels2" || s == "meshwheels" || s == "meshwheels2" || s == "flexbodywheels") return RoRWheelKind;
+    if(RoRWheels::IsType(s)) return RoRWheelKind;
     if(s == "axles") return RoRAxleKind;
     return RoRNone;
 }
@@ -5323,9 +5333,12 @@ void MainWindow::ShowVehiclePanels()
 /* Wheels tab: buttons to add RoR wheels/axles and the values for new wheels */
 void MainWindow::BuildRoRWheelPanel()
 {
-    RoRWheelPanel = new QWidget(ui->tab_4);
+    QVBoxLayout *fill = new QVBoxLayout(ui->tab_4);
+    fill->setContentsMargins(0, 0, 0, 0);
+    RoRWheelPanel = new QWidget;
+    fill->addWidget(RoRWheelPanel, 0, Qt::AlignTop);
     QHBoxLayout *row = new QHBoxLayout(RoRWheelPanel);
-    row->setContentsMargins(4, 0, 4, 0);
+    row->setContentsMargins(4, 2, 4, 2);
     row->setSpacing(8);
 
     auto icon = [](int style) -> QIcon
@@ -5388,7 +5401,10 @@ void MainWindow::BuildRoRWheelPanel()
         b->setIconSize(QSize(30, 30));
         b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
         b->setCheckable(true);
-        b->setFixedSize(104, 74);
+        b->setFixedHeight(74);
+        b->setMinimumWidth(94);
+        b->setMaximumWidth(104);
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         QObject::connect(b, &QToolButton::clicked, this, [this, b, section]()
         {
             NodeBeam *nb = CurrentNodeBeam;
@@ -5408,15 +5424,91 @@ void MainWindow::BuildRoRWheelPanel()
         RoRWheelButtons.append(b);
         groupRow->addWidget(b);
     }
-    row->addSpacing(10);
-    QLabel *legend = new QLabel(tr("<span style='color:#2a9d4b'>&#9679;</span> blue: in the vehicle, count below<br>"
-                                   "<b style='color:#2f7fc1'>+</b> grey: missing - click starts picking the nodes<br>"
-                                   "Click: the block in the panel on the left"));
-    legend->setStyleSheet("color: #555;");
-    row->addWidget(legend);
-    row->addStretch();
-    RoRDisplayRefresh.append([this]()
+    /* What else belongs to the wheels. Power transfer, brakes and the driving
+       aids are blocks of the Drivetrain tab: the button opens them there */
+    struct Further { QString key, group, icon, label, tip; };
+    const QVector<Further> further = {
+        {"interaxles", tr("Power transfer"), "interaxle", tr("interaxles"), tr("Differentials between the axles (Drivetrain tab)")},
+        {"transfercase", tr("Power transfer"), "transfer", tr("transfercase"), tr("2WD / 4WD and low gear (Drivetrain tab)")},
+        {"brakes", tr("Brakes and grip"), "brake", tr("brakes"), tr("Brake and parking brake force (Drivetrain tab)")},
+        {"abs", tr("Brakes and grip"), "abs", tr("ABS"), tr("AntiLockBrakes (Drivetrain tab)")},
+        {"tc", tr("Brakes and grip"), "tc", tr("Traction"), tr("TractionControl (Drivetrain tab)")},
+        {"wheeldetachers", tr("Breaking"), "detach", tr("detachers"), tr("wheeldetachers: wheels that come off with a detacher group")},
+        {"upgrade", tr("Change"), "upgrade", tr("Upgrade\nwheels"), tr("Turn wheels into another type, e.g. wheels into wheels2")},
+    };
+    QVector<QPair<QToolButton*, QString>> furtherButtons;
+    for(int i=0; i<further.size(); i++)
     {
+        const Further &d = further.at(i);
+        if(i == 0 || further.at(i - 1).group != d.group)
+        {
+            QFrame *sep = new QFrame;
+            sep->setFrameShape(QFrame::VLine);
+            sep->setFrameShadow(QFrame::Sunken);
+            row->addWidget(sep);
+            QVBoxLayout *g = new QVBoxLayout;
+            g->setSpacing(1);
+            groupRow = new QHBoxLayout;
+            groupRow->setSpacing(4);
+            g->addLayout(groupRow);
+            QLabel *t = new QLabel(d.group);
+            t->setAlignment(Qt::AlignCenter);
+            t->setStyleSheet("color: #555; border-top: 1px solid #d6d6d6;");
+            g->addWidget(t);
+            row->addLayout(g);
+        }
+        QToolButton *b = new QToolButton;
+        b->setIcon(RoRCreateIcon(d.icon));
+        b->setIconSize(QSize(30, 30));
+        b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        b->setFixedHeight(74);
+        b->setMinimumWidth(78);
+        b->setMaximumWidth(104);
+        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        b->setToolTip(d.tip);
+        b->setText(d.label);
+        const QString key = d.key;
+        QObject::connect(b, &QToolButton::clicked, this, [this, key]()
+        {
+            if(CurrentNodeBeam->RoRExtra.Info.WorkText.isEmpty()) { ui->statusBar->showMessage(tr("Open a Rigs of Rods vehicle first"), 6000); return; }
+            if(key == "upgrade") { OpenWheelUpgrade(QString()); }
+            else if(key == "wheeldetachers")
+            {
+                WheelsHighlight = key;
+                WheelsScrollTo = true;
+                if(LeftStackWidget && RoRWheelsView) { LeftStackWidget->setCurrentWidget(RoRWheelsView); }
+                UpdateWheelsPanel();
+            }
+            else { ShowDrivetrainBlock(key); }
+        });
+        groupRow->addWidget(b);
+        furtherButtons << qMakePair(b, key + "|" + d.label);
+    }
+    row->addStretch();
+    RoRDisplayRefresh.append([this, furtherButtons]()
+    {
+        for(const auto &p : furtherButtons)
+        {
+            const QString key = p.second.section('|', 0, 0), label = p.second.section('|', 1);
+            NodeBeam *nb = CurrentNodeBeam;
+            const bool open = !nb->RoRExtra.Info.WorkText.isEmpty();
+            bool present = false;
+            if(key == "upgrade")
+            {
+                present = false;
+                p.first->setEnabled(open && !nb->RoRExtra.Wheels.isEmpty());
+            }
+            else
+            {
+                const int n = !open ? 0 : key == "wheeldetachers" || key == "interaxles" ? int(nb->RoRSectionLineNumbers(key).size())
+                                                                                           : (DrivetrainLine(nb, DrivetrainDefOf(key)) >= 0 ? 1 : 0);
+                present = n > 0;
+                p.first->setText(label + "\n" + (!n ? QString("+ ") + tr("add") : key == "wheeldetachers" || key == "interaxles" ? QString::number(n) : tr("present")));
+            }
+            p.first->setStyleSheet(present ? "QToolButton { border: 2px solid #2f7fc1; background: #dbe9f6; color: #1d1d1d; border-radius: 4px; }"
+                                           : "QToolButton { border: 1px solid #cdcdcd; background: #fafafa; color: #666; border-radius: 4px; }"
+                                             "QToolButton:hover { background: #eef4fb; } QToolButton:disabled { color: #aaa; }");
+        }
         NodeBeam *nb = CurrentNodeBeam;
         const bool open = !nb->RoRExtra.Info.WorkText.isEmpty();
         for(QToolButton *b : RoRWheelButtons)
@@ -5447,7 +5539,6 @@ void MainWindow::BuildRoRWheelPanel()
     RoRWheelPropulsion->setCurrentIndex(1);
     RoRWheelSide = new QComboBox(values); RoRWheelSide->addItems({"l - left", "r - right"});
 
-    RoRWheelPanel->setGeometry(0, 0, 1250, 100);
 }
 
 /* Values of the selected wheel into the panel, so the next wheel is alike */
@@ -5615,6 +5706,8 @@ static QIcon RoRCreateIcon(const QString &name)
         {"abs", "c 18 18 10;a 2 6 12 24 110 140;a 22 6 12 24 -70 140;t 18 18 7 ABS"},
         //traction control: car with skid lines under the wheels
         {"tc", "p 8 15 11 9 25 9 28 15;r 6 15 24 7;c 11 24 2.5;c 25 24 2.5;p 9 34 12 31 9 28;p 25 34 28 31 25 28"},
+        {"brake", "c 15 18 12;c 15 18 4;p 24 9 31 11 31 25 24 27 24 9"},
+        {"upgrade", "c 12 22 9;c 12 22 4;l 28 31 28 8;p 22 14 28 7 34 14"},
         {"cruise", "p 6 24 9 15 18 12 27 15 30 24;l 18 24 23 15"},
         {"limit", "c 18 18 12;l 12 18 24 18"},
         {"slope", "p 4 28 32 12 32 28 4 28;c 16 20 3"},
@@ -10872,17 +10965,7 @@ void MainWindow::UpdateListPanel(int which)
     view->setWidget(page);
     if(tab == "Meshes") UpdateAnimBar();
     //wide enough for the tables (the splitter gives the left side that much)
-    const int need = qMin(page->sizeHint().width() + view->verticalScrollBar()->sizeHint().width() + 12, 760);
-    QTimer::singleShot(0, this, [this, need]()
-    {
-        QSplitter *splitter = qobject_cast<QSplitter*>(ui->frame->parentWidget());
-        if(!splitter || splitter->count() < 2) return;
-        QList<int> sizes = splitter->sizes();
-        const int total = sizes.at(0) + sizes.at(1);
-        const int want = qMin(need, total*55/100);
-        if(sizes.at(0) >= want) return;
-        splitter->setSizes(QList<int>() << want << total - want);
-    });
+    FitLeftPanel(view);
     view->verticalScrollBar()->setValue(scroll);
     const QByteArray propName = QString("listScroll%1").arg(which).toLatin1();
     const char *prop = propName.constData();
@@ -10925,6 +11008,8 @@ void MainWindow::UpdateWheelsPanel()
     //RoR wheel number (all wheel sections in file order) of a line
     QHash<int, int> wheelOfLine;
     for(int i=0; i<nb->RoRElementCount(RoRWheelKind); i++) wheelOfLine.insert(nb->RoRElementLine(RoRWheelKind, i), i);
+    //the number RoR gives a wheel: first all "wheels", then "wheels2", ... (not the order in the file)
+    const QVector<int> rorOrder = RoRWheels::Order(RoRSyntax::Classify(nb->RoRWorkLines()));
     QFrame *marked = nullptr;
     auto block = [&](const QString &key, const QString &title, int count) -> QVBoxLayout*
     {
@@ -10984,8 +11069,7 @@ void MainWindow::UpdateWheelsPanel()
     };
 
     /* wheel sections */
-    const QStringList types = {"wheels", "wheels2", "meshwheels", "meshwheels2", "flexbodywheels"};
-    for(const QString &sec : types)
+    for(const QString &sec : RoRWheels::Types())
     {
         const QVector<int> lines = nb->RoRSectionLineNumbers(sec);
         if(lines.isEmpty() && WheelsHighlight != sec) continue;   //missing: only after its button was clicked
@@ -11021,7 +11105,7 @@ void MainWindow::UpdateWheelsPanel()
             const QString n1 = tok.value(w.n1), n2 = tok.value(w.n2);
             num->setToolTip(tr("Wheel %1 (RoR wheel id %2), nodes %3 / %4, arm %5\n"
                                "Click: light it up, select its nodes, new wheels take its values; again: off")
-                            .arg(index + 1).arg(index).arg(n1, n2, tok.value(w.arm)));
+                            .arg(index + 1).arg(rorOrder.indexOf(line)).arg(n1, n2, tok.value(w.arm)));
             g->addWidget(num, r + 1, 0);
             g->addWidget(removeButton(line), r + 1, 1);
             QObject::connect(num, &QToolButton::clicked, this, [lightUp, line, n1, n2, index]()
@@ -11076,17 +11160,32 @@ void MainWindow::UpdateWheelsPanel()
             }
         }
         g->setColumnStretch(cols.size() + 3, 1);
+        QLabel *about = new QLabel(RoRWheels::About(sec));
+        about->setStyleSheet("color: #666;");
+        about->setWordWrap(true);
+        bl->addWidget(about);
         bl->addLayout(g);
+        if(!lines.isEmpty())
+        {
+            const int line = lines.contains(nb->RoRGlowLine) ? nb->RoRGlowLine : lines.first();
+            AddWheelValues(bl, sec, line, lines, wheelOfLine.value(line, 0) + 1);
+        }
         QHBoxLayout *ab = new QHBoxLayout;
         QPushButton *add = new QPushButton(tr("+ Wheel (pick node 1, node 2, arm node)"));
         add->setToolTip(tr("New wheels take the values of the wheel marked with its number"));
         ab->addWidget(add);
+        if(!lines.isEmpty())
+        {
+            QPushButton *upgrade = new QPushButton(tr("Upgrade to another type ..."));
+            QObject::connect(upgrade, &QPushButton::clicked, this, [this, sec]() { OpenWheelUpgrade(sec); });
+            ab->addWidget(upgrade);
+        }
         ab->addStretch();
         bl->addLayout(ab);
         QObject::connect(add, &QPushButton::clicked, this, [this, sec]() { WheelsHighlight = sec; StartRoRAdd(sec); });
         if(!lines.isEmpty())
         {
-            QLabel *hint = new QLabel(tr("Number: light up in 3D, new wheels take these values. Nodes in its tooltip."));
+            QLabel *hint = new QLabel(tr("Number: light the wheel up in 3D and show all its values; new wheels take them over."));
             hint->setStyleSheet("color: #666;");
             hint->setWordWrap(true);
             bl->addWidget(hint);
@@ -11189,20 +11288,85 @@ void MainWindow::UpdateWheelsPanel()
         bl->addLayout(ab);
         QObject::connect(add, &QPushButton::clicked, this, [this]() { WheelsHighlight = "axles"; StartRoRAdd("axles"); });
     }
+
+    /* wheeldetachers: wheel (RoR's number), detacher group */
+    const QVector<int> detachers = nb->RoRSectionLineNumbers("wheeldetachers");
+    if(!detachers.isEmpty() || WheelsHighlight == "wheeldetachers")
+    {
+        QVBoxLayout *bl = block("wheeldetachers", "wheeldetachers", detachers.size());
+        QLabel *about = new QLabel(tr("The wheel comes off when a beam of the detacher group breaks."));
+        about->setStyleSheet("color: #666;");
+        about->setWordWrap(true);
+        bl->addWidget(about);
+        QGridLayout *g = new QGridLayout;
+        g->setHorizontalSpacing(6);
+        g->setVerticalSpacing(3);
+        if(!detachers.isEmpty())
+        {
+            g->addWidget(new QLabel("<b>" + tr("Wheel") + "</b>"), 0, 1);
+            g->addWidget(new QLabel("<b>" + tr("Detacher group") + "</b>"), 0, 2);
+        }
+        for(int r=0; r<detachers.size(); r++)
+        {
+            const int line = detachers.at(r);
+            const QStringList tok = RoRTokenize(nb->RoRLine(line)).tok;
+            g->addWidget(removeButton(line), r + 1, 0);
+            struct NoWheelCombo : public QComboBox { void wheelEvent(QWheelEvent *ev) override { ev->ignore(); } };
+            QComboBox *cb = new NoWheelCombo;
+            for(int id=0; id<rorOrder.size(); id++)
+            {
+                const int index = wheelOfLine.value(rorOrder.at(id), -1);
+                cb->addItem(index < 0 ? tr("RoR wheel %1").arg(id) : tr("%1 (%2)").arg(index + 1).arg(nb->RoRExtra.Wheels.at(index).Kind), id);
+            }
+            bool ok = false;
+            const int id = tok.value(0).toInt(&ok);
+            cb->setCurrentIndex(ok ? cb->findData(id) : -1);
+            if(cb->currentIndex() < 0) { cb->setPlaceholderText(tr("%1: no such wheel").arg(tok.value(0))); }
+            cb->setFixedSize(150, 24);
+            QObject::connect(cb, QOverload<int>::of(&QComboBox::activated), cb, [this, cb, line, refresh]()
+            {
+                const QString why = RoRChangeValue(CurrentNodeBeam, line, 0, cb->currentData().toString());
+                if(!why.isEmpty()) { ui->statusBar->showMessage(why, 8000); }
+                refresh();
+            });
+            g->addWidget(cb, r + 1, 1);
+            const QString group = tok.value(1);
+            QLineEdit *le = new QLineEdit(group);
+            le->setFixedSize(60, 24);
+            le->setToolTip(RoRDetacherTip());
+            QObject::connect(le, &QLineEdit::editingFinished, le, [this, le, line, group, refresh]()
+            {
+                const QString t = le->text().trimmed();
+                if(t == group) { return; }
+                const QString why = RoRChangeValue(CurrentNodeBeam, line, 1, t);
+                if(!why.isEmpty()) { ui->statusBar->showMessage(tr("'%1': %2").arg(t, why), 8000); le->setText(group); return; }
+                refresh();
+            });
+            g->addWidget(le, r + 1, 2);
+        }
+        g->setColumnStretch(3, 1);
+        bl->addLayout(g);
+        QHBoxLayout *ab = new QHBoxLayout;
+        QPushButton *add = new QPushButton(tr("+ Wheel detacher"));
+        add->setEnabled(!rorOrder.isEmpty());
+        QObject::connect(add, &QPushButton::clicked, this, [this, rorOrder, refresh]()
+        {
+            //the wheel marked in the tables, else the first one
+            const int id = qMax(0, int(rorOrder.indexOf(CurrentNodeBeam->RoRGlowLine)));
+            WheelsHighlight = "wheeldetachers";
+            CurrentNodeBeam->RoRGlowLine = -1;     //line numbers move
+            CurrentNodeBeam->RoRGlowNodes.clear();
+            CurrentNodeBeam->RoRInsertLine("wheeldetachers", QString("%1, 1").arg(id));
+            refresh();
+        });
+        ab->addWidget(add);
+        ab->addStretch();
+        bl->addLayout(ab);
+    }
     v->addStretch();
     view->setWidget(page);
     //wide enough for the tables
-    const int need = qMin(page->sizeHint().width() + view->verticalScrollBar()->sizeHint().width() + 12, 760);
-    QTimer::singleShot(0, this, [this, need]()
-    {
-        QSplitter *splitter = qobject_cast<QSplitter*>(ui->frame->parentWidget());
-        if(!splitter || splitter->count() < 2) return;
-        QList<int> sizes = splitter->sizes();
-        const int total = sizes.at(0) + sizes.at(1);
-        const int want = qMin(need, total*55/100);
-        if(sizes.at(0) >= want) return;
-        splitter->setSizes(QList<int>() << want << total - want);
-    });
+    FitLeftPanel(view);
     view->verticalScrollBar()->setValue(scroll);
     if(WheelsScrollTo && marked)
     {
@@ -11210,6 +11374,399 @@ void MainWindow::UpdateWheelsPanel()
         QPointer<QFrame> box = marked;
         QTimer::singleShot(0, this, [view, box]() { if(box) { view->ensureWidgetVisible(box, 0, 12); view->horizontalScrollBar()->setValue(0); } });
     }
+}
+
+/* Widen the left side for the tables of a panel (its size is known once it
+   is shown with its fonts) */
+void MainWindow::FitLeftPanel(QScrollArea *view)
+{
+    QTimer::singleShot(0, this, [this, view]()
+    {
+        QSplitter *splitter = qobject_cast<QSplitter*>(ui->frame->parentWidget());
+        if(!splitter || splitter->count() < 2 || !view->widget() || !view->isVisible()) { return; }
+        //the fonts of the style sheets, they come with the first drawing only
+        for(QWidget *w : view->widget()->findChildren<QWidget*>()) { w->ensurePolished(); }
+        for(QLayout *l : view->widget()->findChildren<QLayout*>()) { l->invalidate(); }
+        const int need = qMin(view->widget()->minimumSizeHint().width() + view->verticalScrollBar()->sizeHint().width() + 12, 760);
+        QList<int> sizes = splitter->sizes();
+        const int total = sizes.at(0) + sizes.at(1);
+        const int want = qMin(need, total*55/100);
+        if(sizes.at(0) >= want) { return; }
+        splitter->setSizes(QList<int>() << want << total - want);
+    });
+}
+
+/* All values of one wheel under the table of its type, by RoRSections.h */
+void MainWindow::AddWheelValues(QVBoxLayout *to, const QString &section, int line, const QVector<int> &lines, int number)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    const QStringList tok = RoRTokenize(nb->RoRLine(line)).tok;
+    const RoRSectionDef def = RoRSyntax::Section(section, tok);
+    const RoRWheelFields w = RoRWheelLayout(section);
+    QFrame *box = new QFrame;
+    box->setObjectName("whValues");
+    box->setStyleSheet("QFrame#whValues { background: #f6f8fa; border: 1px solid #dde3e8; border-radius: 4px; }");
+    QVBoxLayout *bl = new QVBoxLayout(box);
+    bl->setContentsMargins(8, 5, 8, 6);
+    bl->setSpacing(4);
+    QHBoxLayout *head = new QHBoxLayout;
+    head->addWidget(new QLabel(tr("<b>Wheel %1: all values</b>").arg(number)));
+    head->addStretch();
+    if(lines.size() > 1)
+    {
+        QCheckBox *all = new QCheckBox(tr("change all %1 wheels").arg(lines.size()));
+        all->setToolTip(tr("A changed value goes to every wheel of \"%1\" (not the nodes and the side)").arg(section));
+        all->setChecked(WheelValuesForAll);
+        QObject::connect(all, &QCheckBox::toggled, this, [this](bool on) { WheelValuesForAll = on; });
+        head->addWidget(all);
+    }
+    bl->addLayout(head);
+    auto store = [this, line, lines, def](int k, const QString &text) -> bool
+    {
+        NodeBeam *nb = CurrentNodeBeam;
+        const bool own = def.fields.at(k).type == 'N' || def.fields.at(k).label == "Side";
+        const QVector<int> targets = (WheelValuesForAll && !own) ? lines : QVector<int>() << line;
+        for(int l : targets)
+        {
+            if(RoRTokenize(nb->RoRLine(l)).tok.value(k) == text) { continue; }
+            const QString why = RoRChangeValue(nb, l, k, text);
+            if(!why.isEmpty()) { ui->statusBar->showMessage(tr("'%1': %2").arg(text, why), 8000); return false; }
+        }
+        QTimer::singleShot(0, this, [this]() { UpdateRoRAll(); RefreshGLViews(); UndoCheckpoint(); });
+        return true;
+    };
+    QGridLayout *g = new QGridLayout;
+    g->setHorizontalSpacing(8);
+    g->setVerticalSpacing(1);
+    int cell = 0;
+    for(int k=0; k<def.fields.size(); k++)
+    {
+        const RoRFieldDef &f = def.fields.at(k);
+        const QString value = tok.value(k);
+        const bool text = f.type == 's';
+        if(text && cell%4 == 3) { cell++; }          //names take two cells
+        QLabel *label = new QLabel(tr(f.label.toUtf8().constData()));
+        label->setStyleSheet("color: #555;");
+        g->addWidget(label, (cell/4)*2, cell%4, 1, text ? 2 : 1);
+        QWidget *editor = nullptr;
+        if(f.type == 'e')
+        {
+            struct NoWheelCombo : public QComboBox { void wheelEvent(QWheelEvent *ev) override { ev->ignore(); } };
+            QComboBox *cb = new NoWheelCombo;
+            cb->addItems(f.options);
+            int at = -1;
+            for(int i=0; i<f.options.size(); i++) { if(f.options.at(i).section(' ', 0, 0).compare(value, Qt::CaseInsensitive) == 0) { at = i; } }
+            if(at < 0) { cb->addItem(value); at = cb->count() - 1; }
+            cb->setCurrentIndex(at);
+            cb->setFixedSize(112, 24);
+            cb->view()->setMinimumWidth(cb->view()->sizeHintForColumn(0) + 24);
+            QObject::connect(cb, QOverload<int>::of(&QComboBox::activated), cb, [cb, store, k]() { store(k, cb->currentText().section(' ', 0, 0)); });
+            editor = cb;
+        }
+        else
+        {
+            QLineEdit *le = new QLineEdit(value);
+            le->setFixedHeight(24);
+            if(!text) { le->setFixedWidth(f.type == 'N' ? 84 : 112); }
+            le->setToolTip(k == w.arm ? tr("Arm node: takes up the drive and brake forces of the wheel") :
+                           f.label == "Rigidity node" ? tr("Rigidity node: extra beams against wobbling go to this node; 9999: none") :
+                           k == w.width ? tr("Width: RoR takes the distance of the two axis nodes instead, a value has to be here") : RoRFieldTip(f));
+            QObject::connect(le, &QLineEdit::editingFinished, le, [le, store, k, value]()
+            {
+                const QString t = le->text().trimmed();
+                if(t != value && !store(k, t)) { le->setText(value); }
+            });
+            editor = le;
+            if(f.type == 'N')
+            {
+                editor = new QWidget;
+                QHBoxLayout *h = new QHBoxLayout(editor);
+                h->setContentsMargins(0, 0, 0, 0);
+                h->setSpacing(2);
+                h->addWidget(le);
+                QToolButton *pick = new QToolButton;
+                pick->setText(QString(QChar(0x25CE)));
+                pick->setToolTip(tr("Pick the node in the 3D view"));
+                pick->setFixedSize(24, 24);
+                const QString name = f.label;
+                QObject::connect(pick, &QToolButton::clicked, this, [this, le, name, store, k, value]()
+                {
+                    //the picked node arrives as text while the field is not being typed in
+                    QObject::connect(le, &QLineEdit::textChanged, le, [le, store, k, value](const QString &t)
+                    {
+                        if(!le->hasFocus() && t != value) { store(k, t); }
+                    });
+                    RoRPendingNodeField = le;
+                    RoRPendingPointerWas = glWidgetViews[0]->PointerSelect;
+                    for(int v=0; v<2; v++) { glWidgetViews[v]->PointerSelect = true; }
+                    SetViewsOverlay(tr("Click the node for \"%1\"").arg(name));
+                });
+                h->addWidget(pick);
+                h->addStretch();
+            }
+        }
+        g->addWidget(editor, (cell/4)*2 + 1, cell%4, 1, text ? 2 : 1);
+        cell += text ? 2 : 1;
+    }
+    g->setColumnStretch(4, 1);
+    bl->addLayout(g);
+    const double node = RoRWheels::LightestNode(section, tok.value(w.mass).toDouble(), tok.value(w.rays).toInt());
+    QLabel *info = new QLabel(tr("Lightest tire node: %1 kg (from mass and rays; very light ones let a driven wheel swing and break)").arg(node, 0, 'f', 1));
+    info->setStyleSheet("color: #666;");
+    info->setWordWrap(true);
+    bl->addWidget(info);
+    to->addWidget(box);
+}
+
+/* A wheel of the vehicle as another type: its values, the changed ones on top */
+static RoRWheels::Values ConvertedWheel(const NodeBeam *nb, int line, const QString &type, const RoRWheels::Values &values, bool swapSides)
+{
+    const QString section = nb->RoRSectionOfLine(line);
+    RoRWheels::Values v = RoRWheels::Convert(RoRWheels::Read(section, RoRSyntax::Args(nb->RoRLine(line))), section, type);
+    if(v.contains("Side"))
+    {
+        QString side = v.value("Side").toLower();
+        if(side.isEmpty())
+        {
+            //no side yet: from the half of the vehicle the wheel is in
+            float z = 0.0f;
+            for(const Node &n : nb->Nodes)
+            {
+                if(n.NodeName == v.value("Node 1")) { z = RoRFilePos(QVector3D(n.locX, n.locY, n.locZ)).z(); }
+            }
+            float middle = 0.0f;
+            for(const Node &n : nb->Nodes) { middle += RoRFilePos(QVector3D(n.locX, n.locY, n.locZ)).z()/nb->Nodes.size(); }
+            side = z > middle ? "r" : "l";
+        }
+        if(swapSides) { side = side == "r" ? "l" : "r"; }
+        v.insert("Side", side);
+    }
+    for(auto it=values.constBegin(); it!=values.constEnd(); ++it) { v.insert(it.key(), it.value()); }
+    return v;
+}
+
+bool MainWindow::ConvertWheels(const QVector<int> &lines, const QString &type, const QMap<QString, QString> &values, bool swapSides, QString &why)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    QMap<int, QPair<QString, QString>> changes;
+    for(int line : lines)
+    {
+        QStringList missing;
+        QString text = RoRWheels::Line(type, ConvertedWheel(nb, line, type, values, swapSides), &missing);
+        if(!missing.isEmpty()) { why = tr("check: %1").arg(missing.join(", ")); return false; }
+        const QString comment = RoRSyntax::Tokenize(nb->RoRLine(line)).comment;
+        if(!comment.isEmpty()) { text += " " + comment; }
+        changes.insert(line, qMakePair(type, text));
+    }
+    if(changes.isEmpty()) { why = tr("no wheel is chosen"); return false; }
+    if(!nb->RoRConvertLines(changes, why)) { return false; }
+    nb->RoRGlowLine = -1;
+    nb->RoRGlowNodes.clear();
+    nb->RoRSelectedKind = RoRNone;
+    WheelsHighlight = type;
+    return true;
+}
+
+/* Wheels > Upgrade: choose the wheels and the new type, check the values */
+void MainWindow::OpenWheelUpgrade(const QString &section)
+{
+    NodeBeam *nb = CurrentNodeBeam;
+    const QVector<RoRWheel> wheels = nb->RoRExtra.Wheels;
+    if(wheels.isEmpty()) { return; }
+    const QString first = section.isEmpty() ? wheels.first().Kind : section;
+    static const QMap<QString, QString> better = { {"wheels", "wheels2"}, {"wheels2", "flexbodywheels"}, {"meshwheels", "meshwheels2"},
+                                                   {"meshwheels2", "flexbodywheels"}, {"flexbodywheels", "wheels2"} };
+    QDialog d(this);
+    d.setObjectName("wheelUpgrade");
+    d.setWindowTitle(tr("Upgrade wheels"));
+    QVBoxLayout *main = new QVBoxLayout(&d);
+    QHBoxLayout *typeRow = new QHBoxLayout;
+    typeRow->addWidget(new QLabel(tr("New type")));
+    QComboBox *type = new QComboBox;
+    type->addItems(RoRWheels::Types());
+    type->setCurrentText(better.value(first));
+    typeRow->addWidget(type);
+    QLabel *about = new QLabel;
+    about->setStyleSheet("color: #555;");
+    typeRow->addWidget(about, 1);
+    main->addLayout(typeRow);
+
+    QTableWidget *table = new QTableWidget(wheels.size(), 5);
+    table->setHorizontalHeaderLabels({tr("Wheel"), tr("Type now"), tr("Axis nodes"), tr("Lightest tire node now"), tr("after")});
+    table->verticalHeader()->hide();
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionMode(QAbstractItemView::NoSelection);
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setStretchLastSection(true);
+    table->setMaximumHeight(60 + 30*qMin(6, int(wheels.size())));
+    for(int i=0; i<wheels.size(); i++)
+    {
+        const RoRWheel &w = wheels.at(i);
+        QTableWidgetItem *it = new QTableWidgetItem(QString::number(i + 1));
+        it->setFlags(Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+        it->setCheckState(w.Kind == first ? Qt::Checked : Qt::Unchecked);
+        table->setItem(i, 0, it);
+        table->setItem(i, 1, new QTableWidgetItem(w.Kind));
+        table->setItem(i, 2, new QTableWidgetItem(w.Node1 + " / " + w.Node2));
+        const double mass = RoRWheels::Read(w.Kind, RoRSyntax::Args(nb->RoRLine(w.Line))).value("Mass").toDouble();
+        table->setItem(i, 3, new QTableWidgetItem(tr("%1 kg").arg(RoRWheels::LightestNode(w.Kind, mass, w.Rays), 0, 'f', 1)));
+        table->setItem(i, 4, new QTableWidgetItem);
+    }
+    main->addWidget(table);
+
+    QGroupBox *valueBox = new QGroupBox(tr("Values for all chosen wheels (empty: each wheel its own)"));
+    QGridLayout *grid = new QGridLayout(valueBox);
+    main->addWidget(valueBox);
+    QCheckBox *swap = new QCheckBox(tr("Swap the sides l and r (when the rims face inwards)"));
+    main->addWidget(swap);
+    QLabel *note = new QLabel;
+    note->setWordWrap(true);
+    note->setStyleSheet("color: #8a5a00;");
+    main->addWidget(note);
+    QLabel *preview = new QLabel;
+    preview->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    preview->setWordWrap(true);
+    preview->setStyleSheet("background: #263033; color: #cfe3ee; padding: 6px; font-family: Consolas, 'DejaVu Sans Mono', monospace;");
+    main->addWidget(preview);
+    QDialogButtonBox *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    box->button(QDialogButtonBox::Ok)->setText(tr("Upgrade"));
+    main->addWidget(box);
+
+    //meshes next to the vehicle and those it uses already
+    QStringList meshes;
+    if(!nb->RoRExtra.Info.SourceFile.isEmpty())
+    {
+        meshes = QFileInfo(nb->RoRExtra.Info.SourceFile).absoluteDir().entryList({"*.mesh"}, QDir::Files, QDir::Name);
+    }
+    for(const RoRWheel &w : wheels) { for(const QString &m : {w.RimMesh, w.TireMesh}) { if(!m.isEmpty() && !meshes.contains(m)) { meshes << m; } } }
+
+    QMap<QString, QLineEdit*> edits;       //by label
+    QMap<QString, QString> shown;          //what was proposed
+    bool filling = false;
+    auto chosen = [&]()
+    {
+        QVector<int> lines;
+        for(int i=0; i<wheels.size(); i++)
+        {
+            if(wheels.at(i).Kind != type->currentText() && table->item(i, 0)->checkState() == Qt::Checked) { lines << wheels.at(i).Line; }
+        }
+        return lines;
+    };
+    auto changed = [&]()
+    {
+        QMap<QString, QString> v;
+        for(auto it=edits.constBegin(); it!=edits.constEnd(); ++it)
+        {
+            const QString t = it.value()->text().trimmed();
+            if(!t.isEmpty() && t != shown.value(it.key())) { v.insert(it.key(), t); }
+        }
+        return v;
+    };
+    auto update = [&]()
+    {
+        if(filling) { return; }
+        const QString to = type->currentText();
+        const QVector<int> lines = chosen();
+        QStringList text, missing;
+        for(int i=0; i<wheels.size(); i++)
+        {
+            table->item(i, 4)->setText(QString());
+            if(!lines.contains(wheels.at(i).Line)) { continue; }
+            const RoRWheels::Values v = ConvertedWheel(nb, wheels.at(i).Line, to, changed(), swap->isChecked());
+            text << RoRWheels::Line(to, v, &missing);
+            table->item(i, 4)->setText(tr("%1 kg").arg(RoRWheels::LightestNode(to, v.value("Mass").toDouble(), v.value("Rays").toInt()), 0, 'f', 1));
+        }
+        missing.removeDuplicates();
+        const int more = text.size() - 6;
+        if(more > 0) { text = text.mid(0, 6) << tr("... and %1 more").arg(more); }
+        preview->setText(to + "\n" + text.join("\n"));
+        QStringList notes;
+        if(lines.isEmpty()) { notes << tr("Choose at least one wheel of another type."); }
+        if(!missing.isEmpty()) { notes << tr("Still to fill in or to correct: %1").arg(missing.join(", ")); }
+        if(to == "meshwheels2") { notes << tr("meshwheels2 takes the springs of the tread from the set_beam_defaults above the wheels."); }
+        if(nb->RoRExtra.Axles.isEmpty() && lines.size() < wheels.size())
+        {
+            notes << tr("The vehicle has no axles section: RoR pairs the driven wheels by their order, which can change. Add the axles if it drives oddly.");
+        }
+        note->setText(notes.join("\n"));
+        note->setVisible(!notes.isEmpty());
+        box->button(QDialogButtonBox::Ok)->setEnabled(!lines.isEmpty() && missing.isEmpty());
+    };
+    auto fill = [&]()
+    {
+        //what the chosen wheels get: one value for all of them or empty
+        filling = true;
+        const QString to = type->currentText();
+        about->setText(RoRWheels::About(to));
+        for(int i=0; i<wheels.size(); i++)
+        {
+            const bool can = wheels.at(i).Kind != to;
+            table->item(i, 0)->setFlags(can ? Qt::ItemIsEnabled | Qt::ItemIsUserCheckable : Qt::NoItemFlags);
+        }
+        while(QLayoutItem *it = grid->takeAt(0)) { delete it->widget(); delete it; }
+        edits.clear();
+        shown.clear();
+        const QVector<int> lines = chosen();
+        int cell = 0;
+        for(const RoRFieldDef &f : RoRSyntax::Section(to, QStringList()).fields)
+        {
+            if(f.type == 'N' || f.type == 'e') { continue; }     //nodes, brake, drive, side: each wheel its own
+            QStringList all;
+            for(int l : lines) { all << ConvertedWheel(nb, l, to, QMap<QString, QString>(), false).value(f.label); }
+            all.removeDuplicates();
+            const QString value = all.size() == 1 ? all.first() : QString();
+            QLineEdit *le = new QLineEdit(value);
+            le->setObjectName(f.label);
+            if(all.size() > 1) { le->setPlaceholderText(tr("%1 different").arg(all.size())); le->setToolTip(all.join("\n")); }
+            if(f.label.endsWith("esh") && !meshes.isEmpty())
+            {
+                QCompleter *c = new QCompleter(meshes, le);
+                c->setCaseSensitivity(Qt::CaseInsensitive);
+                c->setFilterMode(Qt::MatchContains);
+                le->setCompleter(c);
+                le->setToolTip(tr("In the folder of the vehicle:\n%1").arg(meshes.mid(0, 30).join("\n")));
+            }
+            const bool name = f.type == 's';
+            if(name && cell%4 == 3) { cell++; }
+            QLabel *label = new QLabel(tr(f.label.toUtf8().constData()));
+            label->setStyleSheet("color: #555;");
+            grid->addWidget(label, (cell/4)*2, cell%4, 1, name ? 2 : 1);
+            grid->addWidget(le, (cell/4)*2 + 1, cell%4, 1, name ? 2 : 1);
+            cell += name ? 2 : 1;
+            edits.insert(f.label, le);
+            shown.insert(f.label, value);
+            QObject::connect(le, &QLineEdit::textChanged, &d, [&]() { update(); });
+        }
+        swap->setVisible(!lines.isEmpty() && ConvertedWheel(nb, lines.first(), to, QMap<QString, QString>(), false).contains("Side"));
+        filling = false;
+        update();
+    };
+    QObject::connect(type, QOverload<int>::of(&QComboBox::currentIndexChanged), &d, [&]() { fill(); });
+    QObject::connect(table, &QTableWidget::itemChanged, &d, [&](QTableWidgetItem *it) { if(!filling && it->column() == 0) { fill(); } });
+    QObject::connect(swap, &QCheckBox::toggled, &d, [&]() { update(); });
+    QObject::connect(box, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    QObject::connect(box, &QDialogButtonBox::accepted, &d, [&]()
+    {
+        QString why;
+        const int count = chosen().size();
+        const QString to = type->currentText();
+        if(!ConvertWheels(chosen(), to, changed(), swap->isChecked(), why))
+        {
+            note->setText(tr("Not possible: %1").arg(why));
+            note->setVisible(true);
+            return;
+        }
+        d.accept();
+        ui->statusBar->showMessage(tr("%1 wheels are now %2 (Undo: Ctrl+Z)").arg(count).arg(to), 8000);
+    });
+    fill();
+    d.resize(720, d.sizeHint().height());
+    if(d.exec() != QDialog::Accepted) { return; }
+    WheelsScrollTo = true;
+    if(LeftStackWidget && RoRWheelsView) { LeftStackWidget->setCurrentWidget(RoRWheelsView); }
+    UpdateRoRAll();
+    RefreshGLViews();
+    UndoCheckpoint();
 }
 
 /* ===== New project: which kind of vehicle ===== */

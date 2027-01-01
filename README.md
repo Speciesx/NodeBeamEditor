@@ -126,7 +126,7 @@ it lights up in the view.
 | Tab | Parts |
 |---|---|
 | Vehicle | Name, globals, GUID, fileinfo, authors, description, node and inertia defaults, options |
-| Wheels | wheels, wheels2, meshwheels, meshwheels2, flexbodywheels, axles with their differential modes |
+| Wheels | wheels, wheels2, meshwheels, meshwheels2, flexbodywheels with all their values, axles with their differential modes, wheel detachers; turns wheels into another type (e.g. wheels into wheels2) |
 | Drivetrain | Engine, engoption, turbo, torque curve, brakes, ABS, traction control, cruise control, speed limiter, interaxle differentials, transfer case |
 | Hydraulics | shocks, shocks2, shocks3, hydros, commands, animators, rotators, triggers |
 | Aircraft | Wings, turboprops, piston props, turbojets, airbrakes, fuselage drag |
@@ -227,8 +227,7 @@ Tools
 - Some sections have no table yet (texcoords, forvert, guisettings,
   customdashboardinputs, scripts, assetpacks, ...). They stay in the file
   unchanged.
-- Files of BeamNG (`.jbeam`) and the old `.beamproj` projects are no longer
-  supported from version 0.38 on.
+- The old `.beamproj` projects are no longer supported from version 0.38 on.
 
 ## License
 

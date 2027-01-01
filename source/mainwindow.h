@@ -319,7 +319,15 @@ private:
     QScrollArea *RoRWheelsView = nullptr;
     QString WheelsHighlight;               //block marked on the left (wheels, axles, ...)
     bool WheelsScrollTo = false;
+    bool WheelValuesForAll = false;        //"all values": a change goes to every wheel of the type
     void UpdateWheelsPanel();
+    void FitLeftPanel(QScrollArea *view);
+    void ShowLeftPanel(QWidget *panel);
+    void AddWheelValues(class QVBoxLayout *to, const QString &section, int line, const QVector<int> &lines, int number);
+    /* Wheels to another type (RoRWheels.h). values: by label, for all of them
+       instead of what the old type gives; swapSides: l <-> r */
+    bool ConvertWheels(const QVector<int> &lines, const QString &type, const QMap<QString, QString> &values, bool swapSides, QString &why);
+    void OpenWheelUpgrade(const QString &section);
     /* Top tabs to create further RoR elements (Drivetrain, Hydraulics, ...) */
     int RoRAddSpec = -1;                   //element type being added (RoRCreateSpecs), -1 = wheels/axles
     QList<QWidget*> RoRCreatePages;

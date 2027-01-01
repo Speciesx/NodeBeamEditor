@@ -213,7 +213,7 @@ EditorSettings::EditorSettings(const QString &editorPath, const QString &userPat
         Editor->remove(k);
         moved = true;
     }
-    //settings of the BeamNG and JBEAM parts, which the editor had before
+    //settings that no longer exist
     for(const char *k : { "beamnglocation", "currentvehicle", "currentlevel", "editor_mode", "vehicle_mode" })
         for(QSettings *s : { Editor, User })
             if(s->contains(k)) { s->remove(k); moved = true; }

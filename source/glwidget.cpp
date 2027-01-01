@@ -1775,15 +1775,23 @@ void GLWidget::ApplyProjection()
     glViewport(0, 0, width, height);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
-    // Zoom moves the camera (distance 10*ZoomFactor) instead of widening the
-    // field of view; near/far scale with the distance so the view at 100%
-    // stays the same as before and large vehicles are not distorted
-    GLfloat x = (GLfloat(width) / height)*ZoomFactor;
-    glFrustum(-x, x, -ZoomFactor, ZoomFactor, 4.0*ZoomFactor, 1000.0*ZoomFactor);
+    m_projectionmatrix = Projection();
+    glMultMatrixf(m_projectionmatrix.constData());
     glMatrixMode(GL_MODELVIEW);
+}
 
-    m_projectionmatrix.setToIdentity();
-    m_projectionmatrix.frustum(-x, x, -ZoomFactor, ZoomFactor, 4.0*ZoomFactor, 1000.0*ZoomFactor);
+/* Zoom moves the camera (distance 10*ZoomFactor) instead of widening the
+   field of view (half height 1/4 of the distance), so large vehicles are not
+   distorted. The view starts right in front of the camera: what is between it
+   and the point it turns around must not be cut off when zoomed in, and the
+   far end of a large vehicle must not either. */
+QMatrix4x4 GLWidget::Projection() const
+{
+    const float nearPlane = 0.1f*ZoomFactor, farPlane = qMax(1000.0f*ZoomFactor, 1000.0f);
+    const float y = 0.25f*nearPlane, x = y*float(qMax(1, width()))/qMax(1, height());
+    QMatrix4x4 m;
+    m.frustum(-x, x, -y, y, nearPlane, farPlane);
+    return m;
 }
 
 void GLWidget::mousePressEvent(QMouseEvent *event)
@@ -3572,12 +3580,8 @@ void GLWidget::GetViewMatrices(QMatrix4x4 * ModelviewMatrix, QMatrix4x4 * Projec
     modelview.rotate(zRot / 16.0f, 0.0f, 0.0f, 1.0f);
     modelview.translate(ViewOffsetX, ViewOffsetY, ViewOffsetZ);
 
-    QMatrix4x4 projection;
-    const float x = (float(xWidth) / qMax(1, yHeight))*ZoomFactor;
-    projection.frustum(-x, x, -ZoomFactor, ZoomFactor, 4.0f*ZoomFactor, 1000.0f*ZoomFactor);
-
     *ModelviewMatrix = modelview;
-    *ProjectionMatrix = projection;
+    *ProjectionMatrix = Projection();
 }
 
 /* Scene point to widget coordinates (logical pixels); false if behind the camera */
@@ -5249,8 +5253,8 @@ void GLWidget::ResetView()
 
 /* Centre the vehicle and move the camera so that all of it is seen in the
    current direction: nodes plus the tyres around the wheel axes. The camera
-   is 10*ZoomFactor away, the frustum has a half height of 1/4 at the near
-   plane (see resizeGL). */
+   is 10*ZoomFactor away, the view has a half height of 1/4 of the distance
+   (see Projection). */
 void GLWidget::FitView()
 {
     if(!NBPointer || NBPointer->Nodes.isEmpty()) return;

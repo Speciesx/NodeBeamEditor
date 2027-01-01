@@ -433,6 +433,11 @@ public:
     bool RoRRemoveLine(int line, bool reparse = true);
     /* Remove lines; a section left without values goes too (header, legend) */
     bool RoRRemoveLines(const QVector<int> &lines, bool reparse = true);
+    /* Turn lines into lines of other sections where they are (line -> section,
+       text): headers are added and renamed as needed, so the defaults in
+       front of them stay the same, and the numbers of wheels and of the nodes
+       RoR makes for them follow. Refused (why) where that is not possible. */
+    bool RoRConvertLines(const QMap<int, QPair<QString, QString>> &changes, QString &why, bool reparse = true);
     QString RoRSectionOfLine(int line) const;
     QStringList RoRSectionLines(const QString &section) const; //lines with data of a section
     QVector <int> RoRSectionLineNumbers(const QString &section) const;

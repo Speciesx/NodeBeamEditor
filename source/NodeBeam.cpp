@@ -456,6 +456,143 @@ bool NodeBeam::RoRRemoveLines(const QVector<int> &remove, bool reparse)
     return true;
 }
 
+/* Nodes of a text in RoR's order as (line, n-th node of this line) */
+static QVector<QPair<int, int>> RoRCountedNodes(const QStringList &lines, const QVector<RoRSyntax::LineInfo> &info)
+{
+    QVector<QPair<int, int>> out;
+    for(int i=0; i<lines.size(); i++)
+    {
+        if(!info.at(i).data) { continue; }
+        const QStringList a = RoRSyntax::Args(lines.at(i));
+        const bool node = info.at(i).block == "nodes" || info.at(i).block == "nodes2";
+        const int count = node ? (a.size() >= 4 ? 1 : 0) : RoRSyntax::GeneratedNodes(info.at(i).block, a);
+        for(int k=0; k<count; k++) { out << qMakePair(i, k); }
+    }
+    return out;
+}
+
+bool NodeBeam::RoRConvertLines(const QMap<int, QPair<QString, QString>> &changes, QString &why, bool reparse)
+{
+    const QStringList lines = RoRWorkLines();
+    const QVector<RoRSyntax::LineInfo> info = RoRSyntax::Classify(lines);
+    QStringList out;
+    QVector<int> map(lines.size(), -1);
+    QString current;                 //section the next line of out belongs to
+    int header = -1;                 //its header in out, -1 when it has data already
+    for(int i=0; i<lines.size(); i++)
+    {
+        const RoRSyntax::LineInfo &l = info.at(i);
+        const bool change = changes.contains(i);
+        if(l.data && (change || (!current.isEmpty() && current != l.block)))
+        {
+            const QString section = change ? changes.value(i).first : l.block;
+            if(section != current)
+            {
+                if(header >= 0) { out[header] = section; }      //nothing under it yet
+                else { out << section; }
+                current = section;
+            }
+            header = -1;
+        }
+        else if(l.data) { header = -1; }
+        else if(l.kind == RoRSyntax::Block)
+        {
+            current = l.keyword;
+            header = out.size();
+        }
+        else if(l.kind == RoRSyntax::EndBlock) { current.clear(); header = -1; }
+        map[i] = out.size();
+        out << (change ? changes.value(i).second : lines.at(i));
+    }
+
+    /* Node numbers count the nodes of the wheels too. Lines that use such
+       nodes (the forset of a flexbody tire, ...) get the new numbers. */
+    const QVector<RoRSyntax::LineInfo> newInfo = RoRSyntax::Classify(out);
+    const QVector<QPair<int, int>> was = RoRCountedNodes(lines, info), now = RoRCountedNodes(out, newInfo);
+    QHash<QPair<int, int>, int> number;
+    for(int n=0; n<now.size(); n++) { number.insert(now.at(n), n); }
+    //rim nodes of a wheel: they come in front of the tire nodes (none: the tire is the only ring)
+    auto rimNodes = [](const QString &block, const QString &line) -> int
+    {
+        return block == "wheels2" || block == "flexbodywheels" ? RoRSyntax::GeneratedNodes(block, RoRSyntax::Args(line))/2 : 0;
+    };
+    //new number of node n, -1: there is none any more
+    auto moved = [&](int n) -> int
+    {
+        if(n < 0 || n >= was.size()) { return n; }              //no node of the file before either
+        const int line = was.at(n).first, to = map.at(line);
+        int k = was.at(n).second;
+        if(changes.contains(line))
+        {
+            const int before = rimNodes(info.at(line).block, lines.at(line)), after = rimNodes(newInfo.at(to).block, out.at(to));
+            if(k >= before) { k += after - before; }            //tire node
+            else if(!after) { return -1; }                      //rim node, the new wheel has none
+        }
+        return number.value(qMakePair(to, k), -1);
+    };
+    QSet<QString> named;
+    for(int i=0; i<lines.size(); i++) { if(info.at(i).data && info.at(i).block == "nodes2") { named.insert(RoRSyntax::Args(lines.at(i)).value(0)); } }
+    for(int n=0; n<was.size(); n++)
+    {
+        if(info.at(was.at(n).first).block == "nodes" && moved(n) != n)
+        {
+            why = QObject::tr("line %1: node %2 comes after the wheels, its number would change").arg(was.at(n).first + 1).arg(n);
+            return false;
+        }
+    }
+    for(int i=0; i<lines.size(); i++)
+    {
+        const RoRSyntax::LineInfo &l = info.at(i);
+        if(!l.data && l.kind != RoRSyntax::Directive) { continue; }
+        QString &text = out[map.at(i)];
+        int lost = -1;
+        if(l.kind == RoRSyntax::Directive && l.keyword == "forset")
+        {
+            QVector<int> nodes = RoRSyntax::ForsetNodes(text);
+            bool changed = false;
+            for(int &n : nodes)
+            {
+                const int to = moved(n);
+                if(to < 0) { lost = n; }
+                if(to != n) { n = to; changed = true; }
+            }
+            if(changed && lost < 0)
+            {
+                const int at = text.indexOf("forset", 0, Qt::CaseInsensitive), c = text.indexOf(';');
+                text = text.left(at) + "forset " + RoRSyntax::ForsetText(nodes) + (c >= 0 ? " " + text.mid(c) : QString());
+            }
+        }
+        else
+        {
+            RoRSyntax::Tokens t = RoRSyntax::Tokenize(text);
+            const QString block = changes.contains(i) ? changes.value(i).first : l.block;
+            bool changed = false;
+            for(int k : (l.data ? RoRSyntax::NodeRefs(block, t.tok) : RoRSyntax::DirectiveNodeRefs(l.keyword, t.tok)))
+            {
+                const QString ref = t.tok.value(k);
+                bool ok = false;
+                const int n = ref.toInt(&ok);
+                if(!ok || named.contains(ref) || moved(qAbs(n)) == qAbs(n)) { continue; }
+                const int to = moved(qAbs(n));
+                //beams live in the editor too, by the names of their nodes
+                if(to < 0 || l.block == "beams") { lost = qAbs(n); break; }
+                t.tok[k] = (ref.startsWith('-') ? "-" : "") + QString::number(to);
+                changed = true;
+            }
+            if(changed && lost < 0) { text = t.Join(); }
+        }
+        if(lost >= 0)
+        {
+            why = QObject::tr("line %1 uses node %2, a node RoR makes for a wheel or cinecam, and it would be another one").arg(i + 1).arg(lost);
+            return false;
+        }
+    }
+    RoRFollowNumbers(lines, map, out);
+    SetRoRWorkLines(out);
+    if(reparse) { ReparseRoRElements(); }
+    return true;
+}
+
 bool NodeBeam::RoRRemoveLine(int line, bool reparse)
 {
     return RoRRemoveLines(QVector<int>() << line, reparse);
